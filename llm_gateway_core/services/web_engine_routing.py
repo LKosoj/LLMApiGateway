@@ -37,10 +37,12 @@ ENGINE_CONCURRENCY: dict[str, int] = {
     "ddg_html": 1,
     "ddg_lite": 1,
     "searxng": 1,
+    "tavily_keyless": 2,
     "anysearch": 2,
     "youcom": 2,
     "firecrawl": 2,
     "keenable": 2,
+    "hn": 2,
 }
 
 # Semaphores are bound to the loop they were created on; keying the cache by

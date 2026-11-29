@@ -40,7 +40,7 @@ _HOST_REQUIRED_SCHEMES = frozenset({"http", "https", "ftp", "ws", "wss"})
 
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 _CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff]")
-_ASCII_SPLIT_RE = re.compile(r"[^a-z0-9]+")
+_WORD_SPLIT_RE = re.compile(r"[\W_]+")
 _DIGITS_ONLY_RE = re.compile(r"[0-9]+")
 
 
@@ -79,7 +79,7 @@ def strip_tracking_params(url: str) -> str:
 
 
 def query_overlap_tokens(query: str) -> list[str]:
-    """CJK bigrams plus lowercase ASCII words of length >= 2, deduped in order."""
+    """CJK bigrams plus lowercase Unicode words of length >= 2, deduped in order."""
     tokens: dict[str, None] = {}
     for run in _CJK_RUN_RE.findall(query):
         # Single characters (年/月/日) appear on almost any page; keep bigrams only.
@@ -87,7 +87,8 @@ def query_overlap_tokens(query: str) -> list[str]:
             tokens[run] = None
         for i in range(len(run) - 1):
             tokens[run[i : i + 2]] = None
-    for word in _ASCII_SPLIT_RE.split(query.lower()):
+    non_cjk = _CJK_RUN_RE.sub(" ", query.lower())
+    for word in _WORD_SPLIT_RE.split(non_cjk):
         if len(word) >= 2:
             tokens[word] = None
     return list(tokens)

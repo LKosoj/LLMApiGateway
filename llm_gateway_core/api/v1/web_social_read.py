@@ -108,7 +108,13 @@ async def _get_json(
     client: httpx.AsyncClient, url: str, *, source: str, params: dict[str, str] | None = None
 ) -> dict[str, Any] | None:
     try:
-        response = await client.get(url, params=params, headers=_API_HEADERS, timeout=SOCIAL_READ_TIMEOUT_SECONDS)
+        response = await client.get(
+            url,
+            params=params,
+            headers=_API_HEADERS,
+            timeout=SOCIAL_READ_TIMEOUT_SECONDS,
+            follow_redirects=True,
+        )
     except httpx.HTTPError as exc:
         logger.warning("%s: request to %s failed: %s", source, url, exc)
         return None

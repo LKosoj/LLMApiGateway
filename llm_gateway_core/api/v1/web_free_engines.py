@@ -247,6 +247,7 @@ async def search_tavily_keyless(
         json={"query": query, "max_results": min(max_results, 20), "search_depth": "basic"},
         headers={"Accept": "application/json", "x-tavily-access-mode": "keyless"},
         timeout=20.0,
+        follow_redirects=False,
     )
     _raise_for_http_status(response, "tavily_keyless")
     data = _json_object(response, "tavily_keyless")
@@ -418,6 +419,7 @@ async def search_youcom(
         params={"query": query, "count": str(min(max_results, 20))},
         headers={"Accept": "application/json", "User-Agent": USER_AGENT},
         timeout=15.0,
+        follow_redirects=False,
     )
     _raise_for_http_status(response, "youcom")
     data = _json_object(response, "youcom")
@@ -445,6 +447,7 @@ async def search_firecrawl(
         json={"query": query, "limit": min(max(max_results, 1), 10)},
         headers={"Accept": "application/json"},
         timeout=20.0,
+        follow_redirects=False,
     )
     if response.status_code == 403 and _FIRECRAWL_KEYLESS_REFUSAL_RE.search(response.text):
         raise BotWallError("firecrawl: keyless tier refused from this egress (VPN/proxy)")
@@ -520,6 +523,7 @@ async def search_keenable(
         },
         headers={"Accept": "application/json, text/event-stream"},
         timeout=25.0,
+        follow_redirects=False,
     )
     _raise_for_http_status(response, "keenable")
     envelope = _parse_mcp_response_text(response.text)
@@ -564,6 +568,7 @@ async def search_hn(client: httpx.AsyncClient, query: str, max_results: int, *, 
         params={"query": query, "tags": "story", "hitsPerPage": str(min(max(max_results, 1), 50))},
         headers={"Accept": "application/json"},
         timeout=12.0,
+        follow_redirects=False,
     )
     _raise_for_http_status(response, "hn")
     hits = _json_object(response, "hn").get("hits")

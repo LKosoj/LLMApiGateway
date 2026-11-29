@@ -279,7 +279,7 @@ class Settings(BaseSettings):
     # chain; paid adapters stay as the fallback. Comma lists are parsed at use site.
     web_free_search_enabled: bool = _get_bool_env("WEB_FREE_SEARCH_ENABLED", True)
     web_free_search_engines: str = os.getenv(
-        "WEB_FREE_SEARCH_ENGINES", "bing,tavily_keyless,anysearch,youcom,firecrawl,keenable,ddg_html,searxng,hn"
+        "WEB_FREE_SEARCH_ENGINES", "bing,tavily_keyless,anysearch,youcom,firecrawl,keenable,ddg_html,hn"
     )
     web_free_search_budget_seconds: float = _get_positive_float_env("WEB_FREE_SEARCH_BUDGET_SECONDS", 12.0)
     searxng_instances: str = os.getenv(

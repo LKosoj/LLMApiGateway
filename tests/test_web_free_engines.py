@@ -836,6 +836,22 @@ def test_hn_empty_hits_returns_empty_list() -> None:
     assert _run("hn", lambda request: httpx.Response(200, json={"hits": []})) == []
 
 
+def test_tavily_keyless_does_not_follow_redirects_even_when_client_enables_them() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(302, headers={"location": "https://elsewhere.example/"})
+
+    async def invoke() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=True) as client:
+            await engines.search_tavily_keyless(client, "python", 5)
+
+    with pytest.raises(InvalidResponseError):
+        run_async(invoke())
+    assert len(requests) == 1
+
+
 # --- registry -----------------------------------------------------------------
 
 

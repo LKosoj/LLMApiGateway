@@ -593,3 +593,32 @@ def test_read_reddit_thread_rejects_unsupported_url_without_request(caplog: pyte
     assert _read(social.read_reddit_thread, "https://redd.it/abc123", handler) is None
 
     assert "not a Reddit thread URL" in caplog.text
+
+
+def test_read_x_post_follows_redirect_even_when_client_disables_redirects() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.url.path == "/2/status/20":
+            return httpx.Response(302, headers={"location": "https://api.fxtwitter.com/2/status/20/"})
+        return _json(
+            {
+                "code": 200,
+                "status": {
+                    "id": "20",
+                    "text": "just setting up my twttr",
+                    "author": {"name": "jack", "screen_name": "jack"},
+                    "created_at": "Tue Mar 21 20:50:14 +0000 2006",
+                },
+            }
+        )
+
+    async def invoke() -> dict[str, Any] | None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler), follow_redirects=False) as client:
+            return await social.read_x_post(client, "https://x.com/jack/status/20")
+
+    result = run_async(invoke())
+    assert result is not None
+    assert "just setting up my twttr" in result["content"]
+    assert len(seen) == 2

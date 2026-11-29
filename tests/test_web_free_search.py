@@ -466,13 +466,13 @@ class WebFreeSearchTests(unittest.TestCase):
             ) as client,
         ):
             response = self._search(client)
+            # The paid tavily adapter stays keyed-only even with the keyless flag on.
+            self.assertFalse(web_adapters._search_adapter_enabled("tavily"))
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual([item["url"] for item in response.json()["data"]], ["https://free.example/1"])
         self.assertEqual(calls[0]["headers"]["x-tavily-access-mode"], "keyless")
         self.assertNotIn("api_key", calls[0]["json"])
-        # The paid tavily adapter stays keyed-only even with the keyless flag on.
-        self.assertFalse(web_adapters._search_adapter_enabled("tavily"))
 
     def test_tavily_keyless_and_keyed_modes_coexist_with_api_key(self):
         calls: list[dict] = []
@@ -616,6 +616,145 @@ class WebFreeSearchTests(unittest.TestCase):
             web_adapters._search_result_url_key("https://example.com/page?id=7"),
             web_adapters._search_result_url_key("https://example.com/page?id=8"),
         )
+
+    def test_include_images_skips_free_pool_when_paid_adapter_enabled(self):
+        bing = _free_engine("bing", ["https://free.example/1"])
+        anysearch = _free_engine("anysearch", ["https://free.example/2"])
+        tavily = AsyncMock(
+            return_value=[
+                {
+                    "url": "https://paid.example/img",
+                    "title": "topic images",
+                    "snippet": "topic",
+                    "images": [{"url": "https://paid.example/pic.jpg"}],
+                }
+            ]
+        )
+        with self._client({"bing": bing, "anysearch": anysearch}, {"tavily": tavily}) as client:
+            response = self._search(client, include_images=True)
+
+        self.assertEqual(response.status_code, 200)
+        data = response.json()["data"]
+        self.assertEqual([item["url"] for item in data], ["https://paid.example/img"])
+        self.assertEqual(data[0]["images"], [{"url": "https://paid.example/pic.jpg", "description": ""}])
+        self.assertEqual(bing.calls, [])
+        self.assertEqual(anysearch.calls, [])
+        tavily.assert_awaited_once()
+
+    def test_free_pool_exits_early_after_quorum_without_waiting_full_budget(self):
+        cancelled = asyncio.Event()
+
+        async def slow(client, query, max_results, *, language="en"):
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            return [_item("https://slow.example/1", title=f"{query} guide", snippet=query)]
+
+        bing = _free_engine("bing", ["https://alpha.example/1"])
+        anysearch = _free_engine("anysearch", ["https://beta.example/2"])
+        with (
+            patch.dict(web_adapters.FREE_ENGINES, {"bing": bing, "anysearch": anysearch, "slow": slow}, clear=True),
+            patch.object(settings, "web_free_search_budget_seconds", 10.0),
+            patch.object(web_adapters, "_FREE_POOL_SETTLE_SECONDS", 0.05),
+        ):
+            results = run_async(
+                web_adapters._run_free_pool(
+                    UpstreamRoutingState(),
+                    Mock(),
+                    ["bing", "anysearch", "slow"],
+                    "topic",
+                    language="en",
+                    max_results=5,
+                    include_domains=[],
+                    exclude_domains=[],
+                )
+            )
+
+        self.assertEqual(set(results), {"bing", "anysearch"})
+        self.assertTrue(cancelled.is_set())
+
+    def test_malformed_engine_payload_in_filter_does_not_crash_pool(self):
+        async def broken_payload(client, query, max_results, *, language="en"):
+            return [{"title": f"{query} guide", "snippet": query, "url": None}]
+
+        bing = _free_engine("bing", ["https://alpha.example/1"])
+        with (
+            patch.dict(web_adapters.FREE_ENGINES, {"broken": broken_payload, "bing": bing}, clear=True),
+            patch.object(
+                web_adapters,
+                "_filter_search_results",
+                side_effect=[RuntimeError("bad payload"), [_item("https://alpha.example/1")]],
+            ),
+        ):
+            results = run_async(
+                web_adapters._run_free_pool(
+                    UpstreamRoutingState(),
+                    Mock(),
+                    ["broken", "bing"],
+                    "topic",
+                    language="en",
+                    max_results=5,
+                    include_domains=[],
+                    exclude_domains=[],
+                )
+            )
+
+        self.assertEqual(set(results), {"bing"})
+
+    def test_cache_hit_returns_copy_and_sets_request_state_provider_model(self):
+        bing = _free_engine("bing", ["https://alpha.example/1"])
+        anysearch = _free_engine("anysearch", ["https://beta.example/2"])
+        seen_models: list[str | None] = []
+        original_update = web_adapters.update_active_request_from_state
+
+        def capture_state(request):
+            seen_models.append(getattr(request.state, "llmgateway_provider_model", None))
+            return original_update(request)
+
+        with (
+            self._client({"bing": bing, "anysearch": anysearch}, {}, cache_ttl=120.0) as client,
+            patch.object(web_adapters, "update_active_request_from_state", side_effect=capture_state),
+        ):
+            first = self._search(client)
+            second = self._search(client)
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(second.status_code, 200)
+        self.assertIn("free:bing,anysearch", seen_models)
+        self.assertIn("cache:free:bing,anysearch", seen_models)
+
+    def test_single_free_plus_paid_respects_per_query_limit_and_marks_paid_in_state(self):
+        bing = _free_engine("bing", ["https://free.example/1", "https://free.example/2", "https://free.example/3"])
+        anysearch = _free_engine("anysearch", [])
+        tavily = AsyncMock(
+            return_value=[
+                _item("https://paid.example/4"),
+                _item("https://paid.example/5"),
+                _item("https://paid.example/6"),
+            ]
+        )
+        seen_models: list[str | None] = []
+        original_update = web_adapters.update_active_request_from_state
+
+        def capture_state(request):
+            seen_models.append(getattr(request.state, "llmgateway_provider_model", None))
+            return original_update(request)
+
+        with (
+            self._client({"bing": bing, "anysearch": anysearch}, {"tavily": tavily}) as client,
+            patch.object(web_adapters, "update_active_request_from_state", side_effect=capture_state),
+        ):
+            response = self._search(client, max_results=4)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()["data"]), 4)
+        self.assertIn("free:bing+tavily", seen_models)
+
+    def test_default_free_engines_exclude_searxng(self):
+        default_engines = [part.strip() for part in settings.web_free_search_engines.split(",") if part.strip()]
+        self.assertNotIn("searxng", default_engines)
 
 
 if __name__ == "__main__":

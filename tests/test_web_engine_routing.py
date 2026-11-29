@@ -94,10 +94,12 @@ def test_engine_concurrency_table_matches_contract() -> None:
         "ddg_html": 1,
         "ddg_lite": 1,
         "searxng": 1,
+        "tavily_keyless": 2,
         "anysearch": 2,
         "youcom": 2,
         "firecrawl": 2,
         "keenable": 2,
+        "hn": 2,
     }
     assert DEFAULT_ENGINE_CONCURRENCY == 2
 

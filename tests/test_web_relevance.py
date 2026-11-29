@@ -175,6 +175,20 @@ class TestLooksRelevant:
     def test_cjk_snippet_only_hit_fails_without_title_match(self) -> None:
         assert looks_relevant("北京天气", [_source(title="上海新闻", snippet="北京")]) is False
 
+    def test_cyrillic_query_rejects_unrelated_results_and_accepts_matches(self) -> None:
+        assert query_overlap_tokens("погода в Москве завтра") == ["погода", "москве", "завтра"]
+        assert looks_relevant("погода в Москве завтра", [_garbage(0), _garbage(1)]) is False
+        relevant_source = _source(
+            title="Погода в Москве на завтра",
+            snippet="Прогноз погоды в Москве: дождь",
+            url="https://pogoda.example/moscow",
+        )
+        assert looks_relevant("погода в Москве завтра", [relevant_source]) is True
+        assert relevance_score("погода в Москве завтра", relevant_source) > 0.5
+
+    def test_mixed_cyrillic_and_latin_tokens(self) -> None:
+        assert query_overlap_tokens("настройка nginx на сервере") == ["настройка", "nginx", "на", "сервере"]
+
 
 class TestRelevanceScore:
     def test_empty_tokens_score_zero(self) -> None:

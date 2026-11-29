@@ -67,6 +67,8 @@ WEB_DEEP_RESEARCH_OPERATION = "web_deep_research"
 WEB_SEARCH_QUERY_CONCURRENCY = 4
 WEB_PAID_SEARCH_PROVIDER = "web_search_paid"
 WEB_PAID_KEY_FINGERPRINT = "default"
+_FREE_POOL_QUORUM = 2
+_FREE_POOL_SETTLE_SECONDS = 1.0
 
 _BUILTIN_SEARCH_ADAPTERS: tuple[str, ...] = ("proxy", "tavily", "jina", "zai")
 _BUILTIN_READ_ADAPTERS: tuple[str, ...] = ("proxy", "tavily", "jina", "zai")
@@ -830,24 +832,52 @@ async def _run_free_pool(
             kwargs["bearer_token"] = settings.searxng_bearer_token
         try:
             results = await run_engine(state, name, lambda: engine(http_client, query, max_results, **kwargs))
+            if not results or not looks_relevant(query, results):
+                return None
+            # Domain filters apply per engine before counting successes, so an engine
+            # fully cut by the filters falls back to the paid chain like an empty one.
+            filtered = _filter_search_results(
+                results,
+                include_domains=include_domains,
+                exclude_domains=exclude_domains,
+                max_results=max_results,
+            )
+            return filtered or None
         except Exception as exc:
             logger.warning("Free search engine '%s' failed for query '%s': %s", name, query, exc)
             return None
-        if not results or not looks_relevant(query, results):
-            return None
-        # Domain filters apply per engine before counting successes, so an engine
-        # fully cut by the filters falls back to the paid chain like an empty one.
-        filtered = _filter_search_results(
-            results,
-            include_domains=include_domains,
-            exclude_domains=exclude_domains,
-            max_results=max_results,
-        )
-        return filtered or None
 
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + settings.web_free_search_budget_seconds
+    settle_deadline: float | None = None
     tasks = {asyncio.create_task(_run_engine(name)): name for name in engines}
+    pending: set[asyncio.Task[list[dict[str, Any]] | None]] = set(tasks)
+    successful: dict[str, list[dict[str, Any]]] = {}
     try:
-        done, pending = await asyncio.wait(tasks, timeout=settings.web_free_search_budget_seconds)
+        while pending:
+            effective_deadline = min(deadline, settle_deadline) if settle_deadline is not None else deadline
+            remaining = effective_deadline - loop.time()
+            if remaining <= 0:
+                break
+            done, pending = await asyncio.wait(
+                pending,
+                timeout=remaining,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if not done:
+                break
+            for task in done:
+                if task.cancelled():
+                    continue
+                exc = task.exception()
+                if exc is not None:
+                    logger.warning("Free search engine '%s' raised unexpectedly for query '%s': %s", tasks[task], query, exc)
+                    continue
+                results = task.result()
+                if results:
+                    successful[tasks[task]] = results
+            if settle_deadline is None and len(successful) >= _FREE_POOL_QUORUM:
+                settle_deadline = loop.time() + _FREE_POOL_SETTLE_SECONDS
     except asyncio.CancelledError:
         # Client disconnect: do not leave engine tasks running in the background.
         for task in tasks:
@@ -858,7 +888,6 @@ async def _run_free_pool(
         task.cancel()
     if pending:
         await asyncio.gather(*pending, return_exceptions=True)
-    successful = {tasks[task]: results for task in done if (results := task.result())}
     return {name: successful[name] for name in engines if name in successful}
 
 
@@ -930,10 +959,24 @@ async def _search_with_model(
         tuple(sorted(exclude_domains or [])),
         include_images,
     )
-    results = await cache.get_or_compute(key, _produce)
+    cache_hit = True
+
+    async def _produce_cached() -> tuple[list[dict[str, Any]], str]:
+        nonlocal cache_hit
+        cache_hit = False
+        produced = await _produce()
+        provider_model = str(getattr(request.state, "llmgateway_provider_model", "") or "")
+        return produced, provider_model
+
+    results, provider_model = await cache.get_or_compute(key, _produce_cached)
     if not results:
         cache.invalidate(key)
-    return results
+    if cache_hit:
+        request.state.llmgateway_provider = "llmgateway"
+        request.state.llmgateway_provider_model = f"cache:{provider_model}" if provider_model else "cache"
+        request.state.llmgateway_target_path = "/v1/web/search"
+        update_active_request_from_state(request)
+    return [dict(item) for item in results]
 
 
 async def _search_with_model_uncached(
@@ -993,8 +1036,10 @@ async def _search_with_model_uncached(
     exclude_domains = exclude_domains or []
     semaphore = asyncio.Semaphore(WEB_SEARCH_QUERY_CONCURRENCY)
     used_free_engines: set[str] = set()
+    used_paid_adapters = False
 
     async def _run_paid_chain(search_query: str) -> list[dict[str, Any]]:
+        nonlocal used_paid_adapters
         query_results: list[dict[str, Any]] | None = []
         for adapter_name in enabled_adapters:
             adapter = _SEARCH_ADAPTERS[adapter_name]
@@ -1041,6 +1086,7 @@ async def _search_with_model_uncached(
                         query_results = []
                         continue
                     query_results = filtered_query_results
+                used_paid_adapters = True
                 logger.info(
                     "Web search adapter '%s' returned %d results for '%s'.",
                     adapter_name,
@@ -1057,7 +1103,7 @@ async def _search_with_model_uncached(
 
     async def _run_search_query(search_query: str) -> list[dict[str, Any]]:
         async with semaphore:
-            if not free_engines:
+            if not free_engines or (include_images and enabled_adapters):
                 return await _run_paid_chain(search_query)
             free_results = await _run_free_pool(
                 routing_state,
@@ -1085,6 +1131,8 @@ async def _search_with_model_uncached(
                         continue
                     seen_urls.add(url_key)
                     combined.append(result)
+                    if len(combined) >= per_query_limit:
+                        break
                 return combined
             return await _run_paid_chain(search_query)
 
@@ -1101,9 +1149,11 @@ async def _search_with_model_uncached(
         if len(collected) >= max_results:
             break
     if used_free_engines:
-        request.state.llmgateway_provider_model = "free:" + ",".join(
-            name for name in free_engines if name in used_free_engines
-        )
+        free_label = "free:" + ",".join(name for name in free_engines if name in used_free_engines)
+        if used_paid_adapters and enabled_adapters:
+            request.state.llmgateway_provider_model = f"{free_label}+{','.join(enabled_adapters)}"
+        else:
+            request.state.llmgateway_provider_model = free_label
         update_active_request_from_state(request)
     return collected
 

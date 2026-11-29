@@ -494,7 +494,7 @@
       },
       {
         "provider": "anymodel",
-        "model": "cx/gpt-6.1-sol",
+        "model": "cx/gpt-6.2-sol",
         "use_provider_order_as_fallback": false,
         "custom_body_params": {},
         "custom_headers": {},
