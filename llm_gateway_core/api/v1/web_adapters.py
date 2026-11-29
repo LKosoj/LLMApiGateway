@@ -48,6 +48,7 @@ from .web_extraction import _cloakbrowser_fetch, _direct_http_fetch
 from .web_free_engines import FREE_ENGINES
 from .web_relevance import looks_relevant, strip_tracking_params
 from .web_search_merge import merge_free_results
+from .web_social_read import read_reddit_thread, read_x_post, reddit_post_id, x_status_id
 
 if TYPE_CHECKING:
     from ...services.runtime_config import AppServices, RuntimeSnapshot
@@ -1158,14 +1159,35 @@ async def _read_with_model(
     _dispatcher, http_client, config_loader, _proxy_http_clients = _get_operation_runtime(request)
     _get_model_config(config_loader, WEB_READ_SECTION, read_model)
     enabled_adapters = [name for name in _BUILTIN_READ_ADAPTERS if _read_adapter_enabled(name)]
+    is_x_post = settings.web_read_social_enabled and x_status_id(url) is not None
+    is_reddit_thread = settings.web_read_social_enabled and reddit_post_id(url) is not None
+    read_chain = ["direct", "cloakbrowser"]
+    if is_x_post:
+        read_chain = ["fxtwitter", "direct", "cloakbrowser"]
+    elif is_reddit_thread:
+        read_chain = ["direct", "arctic-shift", "cloakbrowser"]
     request.state.llmgateway_provider = "llmgateway"
-    request.state.llmgateway_provider_model = ",".join(["direct", "cloakbrowser"] + enabled_adapters)
+    request.state.llmgateway_provider_model = ",".join(read_chain + enabled_adapters)
     request.state.llmgateway_target_path = "/v1/web/read"
     update_active_request_from_state(request)
+
+    # X direct fetch almost always hits a login wall: try the keyless reader first.
+    # A reader failure (None / empty content) never ends the request: the whole
+    # existing chain down to the paid adapters still runs.
+    if is_x_post:
+        social_result = await read_x_post(http_client, url)
+        if social_result is not None and (social_result.get("content") or "").strip():
+            return _format_read_result(social_result, output_format)
 
     direct_result = await _direct_http_fetch(url)
     if direct_result is not None:
         return _format_read_result(direct_result, output_format)
+
+    # Reddit: direct first for freshness, then the archive (cheaper than a browser).
+    if is_reddit_thread:
+        social_result = await read_reddit_thread(http_client, url)
+        if social_result is not None and (social_result.get("content") or "").strip():
+            return _format_read_result(social_result, output_format)
 
     rendered_result = await _cloakbrowser_fetch(url)
     if rendered_result is not None:

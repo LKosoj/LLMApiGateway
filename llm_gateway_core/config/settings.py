@@ -271,12 +271,15 @@ class Settings(BaseSettings):
     zai_api_key: str | None = os.getenv("ZAI_API_KEY") or None
     web_read_cloakbrowser_enabled: bool = _get_bool_env("WEB_READ_CLOAKBROWSER_ENABLED", False)
     web_read_cloakbrowser_no_sandbox: bool = _get_bool_env("WEB_READ_CLOAKBROWSER_NO_SANDBOX", False)
+    # Keyless social readers (FxTwitter for X posts, Arctic Shift for Reddit threads)
+    # in the web_read chain; any failure falls through to the existing paid adapters.
+    web_read_social_enabled: bool = _get_bool_env("WEB_READ_SOCIAL_ENABLED", True)
 
     # Free-first web search: keyless engines run in parallel before the paid adapter
     # chain; paid adapters stay as the fallback. Comma lists are parsed at use site.
     web_free_search_enabled: bool = _get_bool_env("WEB_FREE_SEARCH_ENABLED", True)
     web_free_search_engines: str = os.getenv(
-        "WEB_FREE_SEARCH_ENGINES", "bing,tavily_keyless,anysearch,youcom,firecrawl,keenable,ddg_html,searxng"
+        "WEB_FREE_SEARCH_ENGINES", "bing,tavily_keyless,anysearch,youcom,firecrawl,keenable,ddg_html,searxng,hn"
     )
     web_free_search_budget_seconds: float = _get_positive_float_env("WEB_FREE_SEARCH_BUDGET_SECONDS", 12.0)
     searxng_instances: str = os.getenv(

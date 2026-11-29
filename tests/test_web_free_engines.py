@@ -674,6 +674,168 @@ def test_keenable_429_raises_quota() -> None:
         _run("keenable", lambda request: httpx.Response(429, text="rate limited"))
 
 
+# --- hn ------------------------------------------------------------------------
+
+
+def test_hn_maps_hits_and_sends_story_params() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "hits": [
+                    {
+                        "objectID": "22000507",
+                        "title": "Httpx: A next-generation HTTP client for Python",
+                        "url": "https://www.python-httpx.org/",
+                        "points": 463,
+                        "num_comments": 115,
+                        "created_at": "2020-01-09T12:07:33Z",
+                    },
+                    {"objectID": "2", "title": "No date", "url": "https://b.example/", "points": 1, "num_comments": 0},
+                    "not a hit",
+                    {"title": "no objectID", "url": "https://c.example/"},
+                ]
+            },
+        )
+
+    results = _run("hn", handler)
+    assert results == [
+        {
+            "url": "https://www.python-httpx.org/",
+            "title": "Httpx: A next-generation HTTP client for Python",
+            "snippet": "463 points, 115 comments — Hacker News",
+            "published_at": "2020-01-09T12:07:33Z",
+        },
+        {"url": "https://b.example/", "title": "No date", "snippet": "1 points, 0 comments — Hacker News"},
+    ]
+    assert requests[0].url.host == "hn.algolia.com"
+    assert requests[0].url.path == "/api/v1/search"
+    assert dict(requests[0].url.params) == {"query": "python httpx tutorial", "tags": "story", "hitsPerPage": "10"}
+    assert requests[0].headers["accept"] == "application/json"
+
+
+def test_hn_ask_hn_without_url_links_to_item_and_dedups() -> None:
+    # Live shape: Ask HN hits carry no ``url`` key at all; a second hit may repeat the same objectID.
+    payload = {
+        "hits": [
+            {
+                "objectID": "37392676",
+                "title": "Ask HN: One",
+                "points": 3387,
+                "num_comments": 925,
+                "created_at": "2023-09-05T15:07:21Z",
+            },
+            {"objectID": "10", "title": "Ask HN: Two", "url": None, "points": None, "num_comments": None},
+            {"objectID": "11", "title": "Ask HN: Three", "url": "", "points": 2, "num_comments": 4},
+            {"objectID": "37392676", "title": "Ask HN: One again", "url": None, "points": 1, "num_comments": 1},
+        ]
+    }
+
+    results = _run("hn", lambda request: httpx.Response(200, json=payload))
+    assert results == [
+        {
+            "url": "https://news.ycombinator.com/item?id=37392676",
+            "title": "Ask HN: One",
+            "snippet": "3387 points, 925 comments — Hacker News",
+            "published_at": "2023-09-05T15:07:21Z",
+        },
+        {"url": "https://news.ycombinator.com/item?id=10", "title": "Ask HN: Two", "snippet": "0 points, 0 comments — Hacker News"},
+        {"url": "https://news.ycombinator.com/item?id=11", "title": "Ask HN: Three", "snippet": "2 points, 4 comments — Hacker News"},
+    ]
+
+
+def test_hn_appends_plain_text_story_to_snippet() -> None:
+    # story_text is HTML: entities decoded, tags become spaces, no markup leaks into the snippet.
+    payload = {
+        "hits": [
+            {
+                "objectID": "1",
+                "title": "Ask HN: Text",
+                "points": 12,
+                "num_comments": 3,
+                "story_text": 'Hi &#x27;everyone&#x27;<p>Read <a href="https://x.example">this</a> &amp;   more<p>',
+            }
+        ]
+    }
+
+    results = _run("hn", lambda request: httpx.Response(200, json=payload))
+    assert results[0]["snippet"] == "12 points, 3 comments — Hacker News — Hi 'everyone' Read this & more"
+
+
+def test_hn_clips_story_text_to_200_chars() -> None:
+    payload = {
+        "hits": [
+            {
+                "objectID": "1",
+                "title": "Long",
+                "url": "https://a.example/",
+                "points": 1,
+                "num_comments": 2,
+                "story_text": "<p>" + "word  " * 150 + "</p>",
+            }
+        ]
+    }
+
+    results = _run("hn", lambda request: httpx.Response(200, json=payload))
+    prefix = "1 points, 2 comments — Hacker News — "
+    # 200-char clip lands on a trailing space, which _result's whitespace collapse then removes.
+    expected_text = ("word " * 150)[:200].rstrip()
+    assert results[0]["snippet"] == prefix + expected_text
+    assert len(expected_text) == 199
+    assert "<p>" not in results[0]["snippet"]
+
+
+def test_hn_clamps_hits_per_page() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"hits": []})
+
+    _run("hn", handler, max_results=100)
+    _run("hn", handler, max_results=0)
+    assert [request.url.params["hitsPerPage"] for request in requests] == ["50", "1"]
+
+
+def test_hn_status_mapping() -> None:
+    with pytest.raises(QuotaError):
+        _run("hn", lambda request: httpx.Response(429, text="rate limited"))
+    with pytest.raises(TransientError):
+        _run("hn", lambda request: httpx.Response(503, text="unavailable"))
+    with pytest.raises(AuthError):
+        _run("hn", lambda request: httpx.Response(403, text="forbidden"))
+    with pytest.raises(InvalidResponseError):
+        _run("hn", lambda request: httpx.Response(404, text="not found"))
+
+
+def test_hn_does_not_follow_redirects() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(302, headers={"location": "https://elsewhere.example/"})
+
+    with pytest.raises(InvalidResponseError):
+        _run("hn", handler)
+    assert len(requests) == 1
+
+
+def test_hn_invalid_payload_raises_invalid_response() -> None:
+    with pytest.raises(InvalidResponseError):
+        _run("hn", lambda request: httpx.Response(200, text="<html>not json</html>"))
+    with pytest.raises(InvalidResponseError):
+        _run("hn", lambda request: httpx.Response(200, json={"nbHits": 0}))
+    with pytest.raises(InvalidResponseError, match="no hits list"):
+        _run("hn", lambda request: httpx.Response(200, json={"hits": {"objectID": "1"}}))
+
+
+def test_hn_empty_hits_returns_empty_list() -> None:
+    assert _run("hn", lambda request: httpx.Response(200, json={"hits": []})) == []
+
+
 # --- registry -----------------------------------------------------------------
 
 
@@ -688,6 +850,8 @@ def test_registry_matches_contract() -> None:
         "ddg_html",
         "searxng",
         "ddg_lite",
+        "hn",
     )
     assert set(engines.FREE_ENGINES) == set(engines.FREE_ENGINE_NAMES)
     assert all(callable(engine) for engine in engines.FREE_ENGINES.values())
+    assert engines.FREE_ENGINES["hn"] is engines.search_hn

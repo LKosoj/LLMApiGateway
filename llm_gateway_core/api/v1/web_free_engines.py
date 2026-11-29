@@ -46,6 +46,9 @@ ANYSEARCH_URL = "https://api.anysearch.com/v1/search"
 YOUCOM_URL = "https://api.you.com/v1/agents/search"
 FIRECRAWL_URL = "https://api.firecrawl.dev/v2/search"
 KEENABLE_MCP_URL = "https://api.keenable.ai/mcp"
+HN_ALGOLIA_URL = "https://hn.algolia.com/api/v1/search"
+HN_ITEM_URL = "https://news.ycombinator.com/item?id="
+HN_STORY_TEXT_LIMIT = 200
 
 DEFAULT_SEARXNG_INSTANCES: tuple[str, ...] = (
     "https://opnxng.com",
@@ -89,6 +92,11 @@ def _node_text(node: LexborNode | None) -> str:
 
 def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def _count(value: Any) -> int:
+    """Integer counts only: Algolia reports ``null`` for counts it does not have."""
+    return value if isinstance(value, int) else 0
 
 
 def _result(url: str, title: str, snippet: str, published_at: str | None = None) -> dict[str, Any]:
@@ -544,6 +552,39 @@ async def search_keenable(
     return _unique(sources, max_results)
 
 
+async def search_hn(client: httpx.AsyncClient, query: str, max_results: int, *, language: str = "en") -> list[dict[str, Any]]:
+    """Hacker News stories via the public Algolia API (no key).
+
+    Ported from research-sources (MIT) ``rsrc/channels/hn.py``: ``search`` with ``tags=story``.
+    Text posts (Ask HN) carry no ``url``, so they link to the HN item page instead. ``language``
+    is accepted for registry parity; Algolia has no locale parameter.
+    """
+    response = await client.get(
+        HN_ALGOLIA_URL,
+        params={"query": query, "tags": "story", "hitsPerPage": str(min(max(max_results, 1), 50))},
+        headers={"Accept": "application/json"},
+        timeout=12.0,
+    )
+    _raise_for_http_status(response, "hn")
+    hits = _json_object(response, "hn").get("hits")
+    if not isinstance(hits, list):
+        raise InvalidResponseError("hn: response has no hits list")
+    sources: list[dict[str, Any]] = []
+    for hit in hits:
+        if not isinstance(hit, dict) or not hit.get("objectID"):
+            continue
+        story_url = hit.get("url")
+        url = str(story_url) if story_url else f"{HN_ITEM_URL}{hit['objectID']}"
+        snippet = f"{_count(hit.get('points'))} points, {_count(hit.get('num_comments'))} comments — Hacker News"
+        # story_text is HTML (entities, <p>, <a>); keep its visible text like rsrc's plain_text().
+        story_text = _clean_text(LexborHTMLParser(str(hit.get("story_text") or "")).text(separator=" ", strip=True))
+        if story_text:
+            snippet = f"{snippet} — {story_text[:HN_STORY_TEXT_LIMIT]}"
+        created_at = hit.get("created_at")
+        sources.append(_result(url, str(hit.get("title") or ""), snippet, str(created_at) if created_at else None))
+    return _unique(sources, max_results)
+
+
 FreeEngine = Callable[..., Awaitable[list[dict[str, Any]]]]
 
 FREE_ENGINE_NAMES: tuple[str, ...] = (
@@ -556,6 +597,7 @@ FREE_ENGINE_NAMES: tuple[str, ...] = (
     "ddg_html",
     "searxng",
     "ddg_lite",
+    "hn",
 )
 
 FREE_ENGINES: dict[str, FreeEngine] = {
@@ -568,4 +610,5 @@ FREE_ENGINES: dict[str, FreeEngine] = {
     "ddg_html": search_ddg_html,
     "searxng": search_searxng,
     "ddg_lite": search_ddg_lite,
+    "hn": search_hn,
 }
