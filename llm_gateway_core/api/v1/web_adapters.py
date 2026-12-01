@@ -48,7 +48,7 @@ from .web_extraction import _cloakbrowser_fetch, _direct_http_fetch
 from .web_free_engines import FREE_ENGINES
 from .web_relevance import looks_relevant, strip_tracking_params
 from .web_search_merge import merge_free_results
-from .web_social_read import read_reddit_thread, read_x_post, reddit_post_id, x_status_id
+from .web_social_read import read_reddit_thread, read_x_post, reddit_comment_id, reddit_post_id, x_article_id, x_status_id
 
 if TYPE_CHECKING:
     from ...services.runtime_config import AppServices, RuntimeSnapshot
@@ -1209,17 +1209,31 @@ async def _read_with_model(
     _dispatcher, http_client, config_loader, _proxy_http_clients = _get_operation_runtime(request)
     _get_model_config(config_loader, WEB_READ_SECTION, read_model)
     enabled_adapters = [name for name in _BUILTIN_READ_ADAPTERS if _read_adapter_enabled(name)]
+    is_x_article = settings.web_read_social_enabled and x_article_id(url) is not None
+    is_reddit_comment = settings.web_read_social_enabled and reddit_comment_id(url) is not None
     is_x_post = settings.web_read_social_enabled and x_status_id(url) is not None
     is_reddit_thread = settings.web_read_social_enabled and reddit_post_id(url) is not None
     read_chain = ["direct", "cloakbrowser"]
-    if is_x_post:
+    if is_x_article or is_reddit_comment:
+        read_chain = ["fxtwitter" if is_x_article else "arctic-shift"]
+    elif is_x_post:
         read_chain = ["fxtwitter", "direct", "cloakbrowser"]
     elif is_reddit_thread:
         read_chain = ["direct", "arctic-shift", "cloakbrowser"]
     request.state.llmgateway_provider = "llmgateway"
-    request.state.llmgateway_provider_model = ",".join(read_chain + enabled_adapters)
+    request.state.llmgateway_provider_model = ",".join(
+        read_chain if is_x_article or is_reddit_comment else read_chain + enabled_adapters
+    )
     request.state.llmgateway_target_path = "/v1/web/read"
     update_active_request_from_state(request)
+
+    if is_x_article or is_reddit_comment:
+        reader = read_x_post if is_x_article else read_reddit_thread
+        result = await reader(http_client, url)
+        if result is not None and (result.get("content") or "").strip():
+            return _format_read_result(result, output_format)
+        resource = "X article from FxTwitter" if is_x_article else "Reddit comment from Arctic Shift"
+        raise HTTPException(status_code=503, detail=f"Could not retrieve the requested {resource}.")
 
     # X direct fetch almost always hits a login wall: try the keyless reader first.
     # A reader failure (None / empty content) never ends the request: the whole

@@ -507,7 +507,7 @@ def test_read_reddit_thread_keeps_post_when_comments_phase_raises(
 
 
 def test_read_reddit_thread_collapses_newlines_in_single_line_fields() -> None:
-    post = _post(title="Title\n## Comments (99 shown, by score)", author="u\nser", subreddit="Python\nx")
+    post = _post(title="Title\n## Comments (99 shown, by score)", author="u\nser")
     comments = [_comment("c1", "a\nb", 5, "body\nline")]
 
     result = _read(
@@ -518,7 +518,7 @@ def test_read_reddit_thread_collapses_newlines_in_single_line_fields() -> None:
     assert result["title"] == "Title ## Comments (99 shown, by score)"
     lines = result["content"].splitlines()
     assert lines[0] == "# Title ## Comments (99 shown, by score)"
-    assert lines[2] == "Posted by u/u ser in r/Python x · score 12 · 3 comments · 2006-03-21T20:50:14Z"
+    assert lines[2] == "Posted by u/u ser in r/Python · score 12 · 3 comments · 2006-03-21T20:50:14Z"
     assert "**u/a b** (score 5)" in result["content"]
     assert "> body\n> line" in result["content"]  # comment bodies keep their lines
 
@@ -622,3 +622,89 @@ def test_read_x_post_follows_redirect_even_when_client_disables_redirects() -> N
     assert result is not None
     assert "just setting up my twttr" in result["content"]
     assert len(seen) == 2
+
+
+@pytest.mark.parametrize("url", [X_URL, "https://x.com/jack/article/20"])
+def test_x_article_returns_title_and_ordered_text_blocks(url: str) -> None:
+    article = {
+        "title": "Long article",
+        "content": {
+            "blocks": [
+                {"type": "header-two", "text": "First section"},
+                {"type": "unstyled", "text": "Full article body."},
+                {"type": "blockquote", "text": "A quote."},
+                {"type": "atomic", "text": " ", "entityRanges": [{"key": 0}]},
+            ],
+            "entityMap": [{"key": 0, "value": {"type": "MARKDOWN", "data": {"markdown": "Embedded text."}}}],
+        },
+    }
+    result = _read(social.read_x_post, url, lambda _: _json({"status": _fx_tweet(article=article)}))
+
+    assert result is not None
+    assert result["title"] == "Long article"
+    assert "## First section\n\nFull article body.\n\n> A quote." in result["content"]
+    assert "> A quote.\n\nEmbedded text." in result["content"]
+    assert "just setting up my twttr" not in result["content"]
+
+
+def test_x_article_url_requires_article_body() -> None:
+    result = _read(social.read_x_post, "https://x.com/jack/article/20", lambda _: _json({"status": _fx_tweet()}))
+
+    assert result is None
+    assert social.x_article_id("https://x.com/i/article/20") is None
+
+
+@pytest.mark.parametrize("tree_has_root", [True, False])
+def test_reddit_permalink_returns_linked_comment_and_archived_replies(tree_has_root: bool) -> None:
+    linked = _comment("c1", "first", 1, "Linked text")
+    reply = _comment("c2", "second", 20, "Reply text", parent_id="t1_c1")
+    unrelated = _comment("c3", "third", 30, "Unrelated text", parent_id="t1_c9")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/posts/ids":
+            return _json({"data": [_post()]})
+        if request.url.path == "/api/comments/tree":
+            assert request.url.params["link_id"] == "abc123"
+            assert request.url.params["parent_id"] == "t1_c1"
+            root = {
+                **linked,
+                "replies": {"kind": "Listing", "data": {"children": [
+                    {"kind": "t1", "data": reply}, {"kind": "t1", "data": unrelated},
+                ]}},
+            }
+            return _json({"data": [{"kind": "t1", "data": root}] if tree_has_root else []})
+        assert not tree_has_root
+        assert request.url.path == "/api/comments/ids"
+        assert request.url.params["ids"] == "c1"
+        return _json({"data": [linked]})
+
+    result = _read(social.read_reddit_thread, REDDIT_URL + "c1/?context=3", handler)
+
+    assert result is not None
+    content = result["content"]
+    assert "Body of the post." in content
+    assert "Linked comment and archived replies" in content
+    assert "Linked text" in content
+    if tree_has_root:
+        assert content.index("Linked text") < content.index("Reply text")
+    else:
+        assert "Reply text" not in content
+    assert "Unrelated text" not in content
+
+
+def test_reddit_permalink_rejects_comment_from_another_post() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/posts/ids":
+            return _json({"data": [_post()]})
+        row = _comment("c1", "first", 1, "Wrong post", link_id="t3_different")
+        return _json({"data": [{"kind": "t1", "data": row}]})
+
+    assert _read(social.read_reddit_thread, REDDIT_URL + "c1/", handler) is None
+
+
+def test_reddit_archive_rejects_post_from_another_subreddit() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/posts/ids"
+        return _json({"data": [_post(subreddit="other")]})
+
+    assert _read(social.read_reddit_thread, REDDIT_URL, handler) is None

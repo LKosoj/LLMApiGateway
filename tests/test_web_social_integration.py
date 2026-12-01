@@ -227,6 +227,32 @@ class WebSocialIntegrationTests(unittest.TestCase):
         self.assertEqual(response.json()["content"], "paid fallback content")
         zai.assert_awaited_once()
 
+    def test_reddit_comment_url_reads_specific_comment_before_generic_page(self):
+        url = REDDIT_URL + "c1/"
+        with self._client(
+            direct_result=_article(url, "generic page"),
+            reddit_result=_article(url, "specific comment and replies"),
+        ) as (client, _read_x, read_reddit, direct, cloak):
+            response = self._read(client, url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["content"], "specific comment and replies")
+        read_reddit.assert_awaited_once()
+        direct.assert_not_awaited()
+        cloak.assert_not_awaited()
+
+    def test_unavailable_targeted_social_read_does_not_return_generic_page(self):
+        for url in (REDDIT_URL + "c1/", X_URL.replace("/status/", "/article/")):
+            with self.subTest(url=url):
+                with self._client(direct_result=_article(url, "generic page")) as (
+                    client, _read_x, _read_reddit, direct, cloak
+                ):
+                    response = self._read(client, url)
+
+                self.assertEqual(response.status_code, 503)
+                direct.assert_not_awaited()
+                cloak.assert_not_awaited()
+
     def test_reddit_direct_fail_uses_arctic_shift(self):
         zai = AsyncMock(return_value=_article(REDDIT_URL, "paid content"))
         with self._client(

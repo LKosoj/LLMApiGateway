@@ -29,32 +29,53 @@ _API_HEADERS = {"User-Agent": "LLMApiGateway/web_social_read", "Accept": "applic
 # ``/{handle}/status/{id}`` (legacy ``/statuses/``) or ``/i/web/status/{id}``; anything after the id
 # (``/photo/1``) still points at the post.
 _X_STATUS_PATH_RE = re.compile(r"^/(?:[^/]+/status(?:es)?|i/web/status)/(?P<id>\d{1,20})(?:/.*)?$", re.ASCII)
-_REDDIT_THREAD_PATH_RE = re.compile(r"^/r/(?P<sub>[A-Za-z0-9_]+)/comments/(?P<id>[a-z0-9]+)(?:/.*)?$", re.ASCII)
+_X_ARTICLE_PATH_RE = re.compile(r"^/(?!i/)[^/]+/article/(?P<id>\d{1,20})/?$", re.ASCII)
+_REDDIT_THREAD_PATH_RE = re.compile(
+    r"^/r/(?P<sub>[A-Za-z0-9_]+)/comments/(?P<id>[a-z0-9]+)"
+    r"(?:/[^/]+/(?P<comment>[a-z0-9]+)(?=/|$))?(?:/.*)?$",
+    re.ASCII,
+)
 _FX_DATE_FORMAT = "%a %b %d %H:%M:%S %z %Y"
 _UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def x_status_id(url: str) -> str | None:
+    return _x_post_id(url, _X_STATUS_PATH_RE)
+
+
+def x_article_id(url: str) -> str | None:
+    return _x_post_id(url, _X_ARTICLE_PATH_RE)
+
+
+def _x_post_id(url: str, pattern: re.Pattern[str]) -> str | None:
     parsed = _split(url)
     if parsed is None or not _is_host(parsed, ("x.com", "twitter.com")):
         return None
-    match = _X_STATUS_PATH_RE.match(parsed.path)
+    match = pattern.match(parsed.path)
     return match.group("id") if match else None
 
 
 def reddit_post_id(url: str) -> tuple[str, str] | None:
+    match = _reddit_match(url)
+    return (match["sub"], match["id"]) if match else None
+
+
+def reddit_comment_id(url: str) -> str | None:
+    match = _reddit_match(url)
+    return match["comment"] if match else None
+
+
+def _reddit_match(url: str) -> re.Match[str] | None:
     parsed = _split(url)
     if parsed is None or not _is_host(parsed, ("reddit.com",)):
         return None
-    match = _REDDIT_THREAD_PATH_RE.match(parsed.path)
-    if not match:
-        return None
-    return match.group("sub"), match.group("id")
+    return _REDDIT_THREAD_PATH_RE.match(parsed.path)
 
 
 async def read_x_post(client: httpx.AsyncClient, url: str) -> dict[str, Any] | None:
     """Fetch one X post through FxTwitter; deleted, private and unknown posts give ``None``."""
-    post_id = x_status_id(url)
+    article_id = x_article_id(url)
+    post_id = article_id or x_status_id(url)
     if post_id is None:
         logger.warning("fxtwitter: not an X post URL: %s", url)
         return None
@@ -72,7 +93,11 @@ async def read_x_post(client: httpx.AsyncClient, url: str) -> dict[str, Any] | N
         if tweet.get("id") != post_id:
             logger.warning("fxtwitter: post %s came back as %s", post_id, tweet.get("id"))
             return None
-        return _x_result(url, tweet)
+        article = _x_article_text(tweet.get("article"))
+        if article_id and not article:
+            logger.warning("fxtwitter: article text is unavailable for %s", url)
+            return None
+        return _x_result(url, tweet, article)
     except Exception as exc:
         logger.warning("fxtwitter: unexpected error reading %s: %s", url, exc)
         return None
@@ -84,11 +109,21 @@ async def read_reddit_thread(client: httpx.AsyncClient, url: str) -> dict[str, A
     if parsed is None:
         logger.warning("arctic-shift: not a Reddit thread URL: %s", url)
         return None
-    _, post_id = parsed
+    subreddit, post_id = parsed
+    comment_id = reddit_comment_id(url)
     try:
         post = await _arctic_post(client, post_id)
         if post is None:
             return None
+        if _text(post.get("subreddit")).casefold() != subreddit.casefold():
+            logger.warning("arctic-shift: archived post %s belongs to a different subreddit", post_id)
+            return None
+        if comment_id:
+            branch = await _arctic_comment_branch(client, post_id, comment_id)
+            if branch is None:
+                logger.warning("arctic-shift: archived comment %s is unavailable for post %s", comment_id, post_id)
+                return None
+            return _reddit_result(url, post, branch, linked_comment=True)
         # Comments are a bonus on top of the post body: a failure here must not cost the post.
         try:
             comments = await _arctic_comments(client, post_id)
@@ -149,14 +184,48 @@ def _is_host(parsed: SplitResult, domains: tuple[str, ...]) -> bool:
 # --- X / FxTwitter ----------------------------------------------------------------
 
 
-def _x_result(url: str, tweet: dict[str, Any]) -> dict[str, Any]:
+def _x_article_text(article: Any) -> str:
+    content = _as_dict(_as_dict(article).get("content"))
+    blocks = content.get("blocks")
+    if not isinstance(blocks, list):
+        return ""
+    entities = content.get("entityMap")
+    if isinstance(entities, list):
+        entities = {str(entry.get("key")): entry.get("value") for entry in entities if isinstance(entry, dict)}
+    entities = _as_dict(entities)
+    prefixes = {
+        "header-one": "# ", "header-two": "## ", "header-three": "### ",
+        "unordered-list-item": "- ", "ordered-list-item": "1. ",
+    }
+    parts = []
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        kind = _text(block.get("type"))
+        body = _text(block.get("text"))
+        if kind == "atomic" and isinstance(ranges := block.get("entityRanges"), list):
+            for item in ranges:
+                entity = _as_dict(entities.get(str(_as_dict(item).get("key"))))
+                if entity.get("type") == "MARKDOWN" and (embedded := _text(_as_dict(entity.get("data")).get("markdown"))):
+                    parts.append(embedded)
+            continue
+        if not body:
+            continue
+        if kind == "blockquote":
+            body = "\n".join(_quote_lines(body))
+        parts.append(prefixes.get(kind, "") + body)
+    return "\n\n".join(parts)
+
+
+def _x_result(url: str, tweet: dict[str, Any], article: str) -> dict[str, Any]:
     by = _by_line(tweet.get("author"))
-    lines = [f"Posted by {by} at {_fx_date(tweet)}", "", _text(tweet.get("text"))]
+    title = _line(_as_dict(tweet.get("article")).get("title")) if article else ""
+    lines = [f"Posted by {by} at {_fx_date(tweet)}", "", article or _text(tweet.get("text"))]
     quote = _as_dict(tweet.get("quote"))
     if quote:
         lines += ["", f"Quoting {_by_line(quote.get('author'))}:", ""]
         lines += _quote_lines(quote.get("text"))
-    result: dict[str, Any] = {"url": url, "title": f"{by} on X", "content": "\n".join(lines).strip()}
+    result: dict[str, Any] = {"url": url, "title": title or f"{by} on X", "content": "\n".join(lines).strip()}
     images = _photo_urls(tweet.get("media"))
     if images:
         result["images"] = images
@@ -215,6 +284,46 @@ async def _arctic_comments(client: httpx.AsyncClient, post_id: str) -> list[dict
     return comments[:REDDIT_COMMENT_LIMIT]
 
 
+async def _arctic_comment_branch(
+    client: httpx.AsyncClient, post_id: str, comment_id: str
+) -> list[dict[str, Any]] | None:
+    rows = await _arctic_rows(client, "comments/tree", {
+        "link_id": post_id, "parent_id": f"t1_{comment_id}", "limit": str(REDDIT_COMMENT_LIMIT),
+    })
+    if rows is None or len(rows) > 1:
+        return None
+    if not rows:
+        # An empty branch can still have its root in the archive's comment index.
+        matches = await _arctic_rows(client, "comments/ids", {"ids": comment_id})
+        if not matches or len(matches) != 1:
+            return None
+        rows = [{"kind": "t1", "data": matches[0]}]
+
+    comments = []
+    seen: set[str] = set()
+    pending = [(rows[0], None)]
+    while pending and len(comments) < REDDIT_COMMENT_LIMIT:
+        node, parent = pending.pop()
+        if not isinstance(node, dict) or node.get("kind") != "t1":
+            continue
+        row = _as_dict(node.get("data"))
+        ident = _text(row.get("id"))
+        if (
+            not ident or ident in seen or row.get("link_id") != f"t3_{post_id}"
+            or (ident != comment_id if parent is None else row.get("parent_id") != parent)
+        ):
+            continue
+        if not comments and not isinstance(row.get("body"), str):
+            return None
+        seen.add(ident)
+        if isinstance(row.get("body"), str):
+            comments.append(row)
+        listing = _as_dict(_as_dict(row.get("replies")).get("data")).get("children")
+        if isinstance(listing, list):
+            pending.extend((child, f"t1_{ident}") for child in reversed(listing))
+    return comments or None
+
+
 async def _arctic_rows(client: httpx.AsyncClient, path: str, params: dict[str, str]) -> list[Any] | None:
     data = await _get_json(client, f"{ARCTIC_SHIFT_API}/{path}", source="arctic-shift", params=params)
     if data is None:
@@ -233,7 +342,9 @@ def _comment_order(comment: dict[str, Any]) -> tuple[bool, int, float]:
     return score is None, -(score or 0), created if created is not None else float("inf")
 
 
-def _reddit_result(url: str, post: dict[str, Any], comments: list[dict[str, Any]] | None) -> dict[str, Any]:
+def _reddit_result(
+    url: str, post: dict[str, Any], comments: list[dict[str, Any]] | None, *, linked_comment: bool = False
+) -> dict[str, Any]:
     title = _line(post.get("title")) or f"Reddit post t3_{_line(post.get('id'))}"
     subreddit = _line(post.get("subreddit"))
     header = f"Posted by u/{_line(post.get('author')) or '[unknown]'}"
@@ -250,7 +361,8 @@ def _reddit_result(url: str, post: dict[str, Any], comments: list[dict[str, Any]
     if comments:
         # The archive hands back a bounded page of comments, not the thread's top ones: this sorts
         # what was fetched, so the header does not claim to show the best comments of the thread.
-        parts += ["", f"## Comments ({len(comments)} shown, by score)", ""]
+        heading = "Linked comment and archived replies" if linked_comment else f"Comments ({len(comments)} shown, by score)"
+        parts += ["", f"## {heading}", ""]
         for comment in comments:
             author = _line(comment.get("author")) or "[unknown]"
             parts.append(f"**u/{author}** (score {_score_text(comment.get('score'))})")
