@@ -58,7 +58,7 @@
         }
       },
       "custom_headers": {
-        "User-Agent": "opencode/1.19.0"
+        "User-Agent": "opencode/latest/2.4.3/cli"
       },
       "routing": {
         "strategy": "round-robin",

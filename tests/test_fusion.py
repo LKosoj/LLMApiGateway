@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, Mock, create_autospec, patch
 
 import pydantic
 from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 import main
@@ -28,6 +29,7 @@ from llm_gateway_core.services.accounting import (
 )
 from llm_gateway_core.services.accounting_service import AccountingService
 from llm_gateway_core.services.fusion_ensemble import FusionEnsembleService
+from llm_gateway_core.services.opencode_zen import OPENCODE_USER_AGENT, pin_opencode_session
 from llm_gateway_core.utils.usage_tracking import build_model_cost_rate_registry
 from tests._async_compat import run_async
 
@@ -1933,6 +1935,84 @@ class FusionDispatchIntegrationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.accounting_service.commit.assert_not_awaited()
         self.accounting_service.release.assert_awaited_once()
+
+
+class OpenCodeZenFusionTests(unittest.TestCase):
+    def test_zen_member_uses_adapter_and_keeps_the_original_conversation(self):
+        service = FusionEnsembleService(
+            SimpleNamespace(providers_config={
+                "opencode-zen": SimpleNamespace(
+                    baseUrl="https://opencode.ai/inference/v1",
+                    apikey="public",
+                    type="openai",
+                ),
+            }),
+            cost_rate_registry={},
+        )
+        captured = []
+
+        async def make_request(client, url, headers, payload, is_streaming, **kwargs):
+            captured.append({"headers": dict(headers), "payload": payload, "is_streaming": is_streaming})
+
+            async def chunks():
+                yield (
+                    b'data: {"id":"zen","choices":[{"index":0,"delta":{"content":"ok"},'
+                    b'"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+                )
+
+            return StreamingResponse(chunks()), None
+
+        pinned = SimpleNamespace(headers={}, state=SimpleNamespace())
+        pin_opencode_session(pinned, {"messages": [
+            {"role": "system", "content": "fusion prefix"},
+            {"role": "user", "content": "same question"},
+        ]})
+        fresh = SimpleNamespace(headers={}, state=SimpleNamespace())
+        with patch(
+            "llm_gateway_core.services.fusion_ensemble.make_llm_request",
+            side_effect=AssertionError("zen must not call the raw fusion request"),
+        ), patch(
+            "llm_gateway_core.services.request_handler.make_llm_request",
+            side_effect=make_request,
+        ):
+            run_async(service._raw_chat_call(
+                {"provider": "opencode-zen", "model": "deepseek-v4.1-flash-free"},
+                [
+                    {"role": "system", "content": "judge of a panel"},
+                    {"role": "user", "content": "rewritten judge prompt"},
+                ],
+                None,
+                {},
+                pinned,
+            ))
+            run_async(service._raw_chat_call(
+                {"provider": "opencode-zen", "model": "deepseek-v4.1-flash-free"},
+                [
+                    {"role": "user", "content": "same question"},
+                ],
+                None,
+                {},
+                fresh,
+            ))
+
+        self.assertEqual(len(captured), 2)
+        for sent in captured:
+            self.assertTrue(sent["is_streaming"])
+            self.assertEqual(sent["headers"]["User-Agent"], OPENCODE_USER_AGENT)
+            self.assertNotIn("HTTP-Referer", sent["headers"])
+            self.assertNotIn("X-Title", sent["headers"])
+            self.assertTrue(sent["payload"]["stream"])
+            self.assertTrue(
+                {"bash", "read"} <= {tool["function"]["name"] for tool in sent["payload"]["tools"]}
+            )
+        self.assertEqual(
+            captured[0]["headers"]["x-opencode-session"],
+            captured[1]["headers"]["x-opencode-session"],
+        )
+        self.assertNotEqual(
+            captured[0]["headers"]["x-opencode-request"],
+            captured[1]["headers"]["x-opencode-request"],
+        )
 
 
 if __name__ == "__main__":

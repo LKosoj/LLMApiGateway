@@ -7,7 +7,11 @@ from fastapi.responses import StreamingResponse
 
 from tests._async_compat import run_async
 
-from llm_gateway_core.services.opencode_zen import make_opencode_zen_request
+from llm_gateway_core.services.opencode_zen import (
+    OPENCODE_USER_AGENT,
+    make_opencode_zen_request,
+    resolve_opencode_session,
+)
 
 
 def _event(chunk):
@@ -75,8 +79,9 @@ def test_filters_injected_tool_calls_and_preserves_response(is_streaming):
     assert payload == original
     sent = make_request.await_args.args[2:4]
     headers, sent_payload = sent
-    assert headers["User-Agent"] == "opencode/1.19.0"
-    assert "HTTP-Referer" not in headers and "x-opencode-request" not in headers
+    assert headers["User-Agent"] == OPENCODE_USER_AGENT
+    assert "HTTP-Referer" not in headers
+    assert headers["x-opencode-request"] == "old"
     assert sent_payload["stream"] is True
     assert {tool["function"]["name"] for tool in sent_payload["tools"]} == {
         "bash", "weather", "read"
@@ -126,7 +131,8 @@ def test_error_passthrough_and_session_identity_are_stable():
     ))
     assert first == (error_response, "upstream error")
     captured = make_request.await_args.args[2]
-    assert "HTTP-Referer" not in captured and "x-opencode-request" not in captured
+    assert "HTTP-Referer" not in captured
+    assert captured["x-opencode-request"] == "old"
     assert captured["X-Session-Id"] == captured["x-opencode-session-id"]
     session = captured["X-Session-Id"]
     make_request.reset_mock()
@@ -170,3 +176,52 @@ def test_explicit_opencode_session_is_preserved():
         stream_event_max_bytes=16384,
     ))
     assert make_request.await_args.args[2]["x-opencode-session"] == "ses_client_conversation"
+
+
+def _session_for(messages, headers=None):
+    request = SimpleNamespace(headers=headers or {}, state=SimpleNamespace())
+    make_request = AsyncMock(return_value=(None, "upstream error"))
+    run_async(make_opencode_zen_request(
+        make_request, request, object(), "url", {"HTTP-Referer": "old"},
+        {"messages": messages}, False, stream_event_max_bytes=16384,
+    ))
+    sent = make_request.await_args.args[2]
+    return request, sent
+
+
+def test_conversation_session_stays_stable_and_request_id_changes():
+    _, first = _session_for([
+        {"role": "system", "content": "rules"},
+        {"role": "user", "content": "hello"},
+        {"role": "assistant", "content": "hi"},
+        {"role": "user", "content": "again"},
+    ])
+    _, second = _session_for([{"role": "user", "content": "hello"}])
+    _, third = _session_for([{"role": "user", "content": "different"}])
+    assert first["x-opencode-session"] == second["x-opencode-session"]
+    assert first["x-opencode-session"].startswith("ses_")
+    assert first["x-opencode-session"] != third["x-opencode-session"]
+    assert first["x-opencode-request"] != second["x-opencode-request"]
+    assert "HTTP-Referer" not in first
+
+
+def test_session_header_is_stable_across_request_objects():
+    _, first = _session_for([], {"X-Session-Id": "legacy"})
+    _, second = _session_for([], {"x-session-id": "legacy"})
+    assert first["x-opencode-session"] == second["x-opencode-session"]
+    assert first["x-opencode-session"].startswith("ses_")
+
+
+def test_auth_without_messages_does_not_pin_over_the_conversation():
+    request = SimpleNamespace(headers={}, state=SimpleNamespace())
+    anonymous = resolve_opencode_session(request)
+    assert getattr(request.state, "zen_session_seed", None) is None
+    make_request = AsyncMock(return_value=(None, "upstream error"))
+    run_async(make_opencode_zen_request(
+        make_request, request, object(), "url", {},
+        {"messages": [{"role": "user", "content": "hello"}]}, False,
+        stream_event_max_bytes=16384,
+    ))
+    session = make_request.await_args.args[2]["x-opencode-session"]
+    assert session != anonymous
+    assert session.startswith("ses_")

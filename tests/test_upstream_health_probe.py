@@ -1,8 +1,10 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 
 from llm_gateway_core.api.v1 import stats as stats_module
 from llm_gateway_core.api.v1.stats import (
@@ -11,6 +13,8 @@ from llm_gateway_core.api.v1.stats import (
 )
 from llm_gateway_core.config.loader import ConfigLoader, ProviderDetails
 from llm_gateway_core.middleware.auth import ROLE_MASTER
+from llm_gateway_core.services.opencode_zen import OPENCODE_USER_AGENT
+from llm_gateway_core.services.request_handler import RequestErrorDetail
 from llm_gateway_core.services.upstream_routing_state import UpstreamRoutingState
 from tests._async_compat import run_async
 from tests.runtime_test_support import make_app_services, make_runtime_snapshot
@@ -87,6 +91,93 @@ def test_health_probe_identifies_gateway_project():
     )
     assert headers['HTTP-Referer'] == 'https://github.com/LKosoj/LLMApiGateway'
     assert headers['X-Title'] == 'LLMGateway Upstream Health'
+
+
+def test_opencode_zen_health_probe_omits_gateway_identity():
+    _, headers, _ = _build_health_probe_request(
+        ProviderDetails(baseUrl="https://opencode.ai/inference/v1", apikey="public"),
+        "deepseek-v4.1-flash-free",
+        "public",
+        provider_name="opencode-zen",
+    )
+    assert "HTTP-Referer" not in headers
+    assert "X-Title" not in headers
+    assert headers["Authorization"] == "Bearer public"
+
+
+def _zen_health_run(make_request):
+    client = _ProbeClient()
+    loader = _health_loader(
+        {
+            "opencode-zen": ProviderDetails(
+                baseUrl="https://opencode.ai/inference/v1",
+                apikey="public",
+            ),
+        },
+        [
+            {"provider": "opencode-zen", "model": "deepseek-v4.1-flash-free"},
+            {"provider": "opencode-zen", "model": "mimo-v2.6-flash-free"},
+        ],
+    )
+    services = make_app_services(http_client=client, upstream_routing_state=UpstreamRoutingState())
+    snapshot = make_runtime_snapshot(config_loader=loader, http_client=client, proxy_http_clients={})
+    request = _health_request(services, snapshot)
+    with patch(
+        "llm_gateway_core.services.request_handler.make_llm_request",
+        side_effect=make_request,
+    ):
+        response = run_async(stats_module.run_upstream_health_checks(request))
+    return client, json.loads(response.body)
+
+
+def test_opencode_zen_health_run_uses_adapter():
+    captured = []
+
+    async def make_request(client, url, headers, payload, is_streaming, **kwargs):
+        captured.append({
+            "headers": dict(headers),
+            "payload": payload,
+            "is_streaming": is_streaming,
+            "timeout": kwargs.get("timeout"),
+        })
+
+        async def chunks():
+            yield (
+                b'data: {"id":"h","choices":[{"index":0,"delta":{"content":"OK"},'
+                b'"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+            )
+
+        return StreamingResponse(chunks()), None
+
+    client, body = _zen_health_run(make_request)
+    assert client.calls == []
+    assert body["checked"] == 2
+    assert {row["health_status"] for row in body["rows"]} == {"healthy"}
+    assert len(captured) == 2
+    sessions = set()
+    request_ids = set()
+    for sent in captured:
+        assert sent["is_streaming"] is True
+        assert sent["timeout"] == 15.0
+        assert sent["headers"]["User-Agent"] == OPENCODE_USER_AGENT
+        assert "HTTP-Referer" not in sent["headers"]
+        assert "X-Title" not in sent["headers"]
+        assert sent["payload"]["stream"] is True
+        assert {"bash", "read"} <= {tool["function"]["name"] for tool in sent["payload"]["tools"]}
+        sessions.add(sent["headers"]["x-opencode-session"])
+        request_ids.add(sent["headers"]["x-opencode-request"])
+    assert len(sessions) == 1
+    assert len(request_ids) == 2
+
+
+def test_opencode_zen_health_run_hides_upstream_error_body():
+    async def make_request(client, url, headers, payload, is_streaming, **kwargs):
+        return None, RequestErrorDetail("secret upstream body", status_code=429)
+
+    _, body = _zen_health_run(make_request)
+    assert body["rows"][0]["health_status"] == "error"
+    assert body["rows"][0]["last_error"] == "HTTP 429"
+    assert "secret" not in json.dumps(body)
 
 
 def test_health_probe_uses_only_configured_upstream_key_pool():

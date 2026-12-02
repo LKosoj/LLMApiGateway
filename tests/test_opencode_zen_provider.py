@@ -13,6 +13,7 @@ from tests._async_compat import run_async
 
 from llm_gateway_core.api.v1.chat import _attempt_model_fallback_rule
 from llm_gateway_core.config.loader import ProviderDetails
+from llm_gateway_core.services.opencode_zen import OPENCODE_USER_AGENT
 from llm_gateway_core.services.provider_models import ProviderModelsService
 from llm_gateway_core.services.upstream_routing_state import UpstreamRoutingState
 from llm_gateway_core.db.tokens_usage_db import TokensUsageDB
@@ -60,7 +61,8 @@ def test_upstream_catalog_is_filtered_by_free_suffix_only_for_zen(provider, prov
     assert metadata == {entry["id"]: entry for entry in expected}
     client.get.assert_awaited_once_with(
         "https://opencode.ai/inference/v1/models",
-        headers={"Content-Type": "application/json", "Authorization": "Bearer public", "User-Agent": "opencode/1.19.0"},
+        headers={"Content-Type": "application/json", "Authorization": "Bearer public", "User-Agent": OPENCODE_USER_AGENT},
+        timeout=10.0,
     )
 
 
@@ -123,7 +125,7 @@ def test_chat_sends_public_key_and_opencode_user_agent(provider, stream):
     args = make_request.await_args.args
     assert args[1] == "https://opencode.ai/inference/v1/chat/completions"
     assert args[2]["Authorization"] == "Bearer public"
-    assert args[2]["User-Agent"] == "opencode/1.19.0"
+    assert args[2]["User-Agent"] == OPENCODE_USER_AGENT
     assert len({args[2][name] for name in (
         "x-opencode-session", "x-opencode-session-id", "x-session-affinity", "X-Session-Id",
     )}) == 1
@@ -204,6 +206,11 @@ def test_operation_auth_includes_stable_opencode_session(provider, incoming):
         assert first["x-opencode-session"] == incoming["x-opencode-session"]
     else:
         assert first["x-opencode-session"].startswith("ses_")
+    other_request = SimpleNamespace(headers=dict(incoming), state=SimpleNamespace())
+    third = run_async(resolve_provider_auth_headers(
+        other_request, provider_name="opencode-zen", provider_config=provider, api_key="test",
+    ))
+    assert third["x-opencode-session"] == first["x-opencode-session"]
     other = run_async(resolve_provider_auth_headers(
         request, provider_name="other", provider_config=provider, api_key="test",
     ))

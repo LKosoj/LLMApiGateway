@@ -4,6 +4,7 @@ import httpx
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, Request, HTTPException, Query
@@ -25,6 +26,11 @@ from llm_gateway_core.db.tokens_usage_db import (
 from llm_gateway_core.db.fallback_events_db import validate_fallback_records_pagination
 from llm_gateway_core.db.rejections_db import VALID_CATEGORIES
 from llm_gateway_core.middleware.auth import ROLE_MASTER, ROLE_USER
+from llm_gateway_core.services.opencode_zen import (
+    OPENCODE_ZEN_PROVIDER,
+    relay_opencode_zen_chat,
+    upstream_http_status,
+)
 from llm_gateway_core.services.upstream_routing_state import fingerprint_api_key
 from llm_gateway_core.utils.api_keys import split_api_keys
 from llm_gateway_core.utils.html_cache import get_template
@@ -841,7 +847,12 @@ def _iter_fallback_targets(fallback_rules: dict):
             yield context_rule
 
 
-def _build_health_probe_request(provider_config, model: str, api_key: str | None):
+def _build_health_probe_request(
+    provider_config,
+    model: str,
+    api_key: str | None,
+    provider_name: str | None = None,
+):
     auth_headers = resolve_provider_config_auth_headers(provider_config, api_key)
     if getattr(provider_config, "type", "openai") == "anthropic":
         return (
@@ -857,14 +868,16 @@ def _build_health_probe_request(provider_config, model: str, api_key: str | None
                 "max_tokens": 1,
             },
         )
+    headers = {
+        "Content-Type": "application/json",
+        **auth_headers,
+    }
+    if provider_name != OPENCODE_ZEN_PROVIDER:
+        headers["HTTP-Referer"] = "https://github.com/LKosoj/LLMApiGateway"
+        headers["X-Title"] = "LLMGateway Upstream Health"
     return (
         f"{provider_config.baseUrl.rstrip('/')}/chat/completions",
-        {
-            "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/LKosoj/LLMApiGateway",
-            "X-Title": "LLMGateway Upstream Health",
-            **auth_headers,
-        },
+        headers,
         {
             "model": model,
             "messages": [{"role": "user", "content": "Reply with OK."}],
@@ -942,6 +955,7 @@ def _materialize_health_probe_targets(
                 provider_config,
                 provider_model,
                 api_key,
+                provider_name,
             )
             targets.append(
                 _HealthProbeTarget(
@@ -1115,6 +1129,32 @@ async def resume_upstream_key(request: Request, body: UpstreamPauseTarget):
     return {"pauses": upstream_state.get_manual_pauses()}
 
 
+async def _probe_opencode_zen_target(target: _HealthProbeTarget, services) -> tuple[str, str | None]:
+    zen_request = SimpleNamespace(headers={}, state=SimpleNamespace())
+    try:
+        response, error = await relay_opencode_zen_chat(
+            client=target.http_client,
+            target_url=target.url,
+            headers=dict(target.headers),
+            payload=dict(target.payload),
+            request=zen_request,
+            is_streaming=False,
+            timeout=15.0,
+            stream_observation_capacity=services.stream_observation_capacity,
+            stream_event_max_bytes=services.stream_event_max_bytes,
+        )
+    except Exception as exc:
+        return "error", exc.__class__.__name__
+    if error is None and isinstance(response, dict):
+        return "healthy", None
+    status = upstream_http_status(error)
+    if status in {401, 403}:
+        return "invalid", f"HTTP {status}"
+    if status is not None:
+        return "error", f"HTTP {status}"
+    return "error", type(error).__name__ if error is not None else "error"
+
+
 @stats_router.post("/api/upstream-health/run", response_class=JSONResponse, tags=["Upstream Analytics API"])
 async def run_upstream_health_checks(request: Request, body: UpstreamHealthRunFilter | None = None):
     if not _is_master_caller(request):
@@ -1143,22 +1183,25 @@ async def run_upstream_health_checks(request: Request, body: UpstreamHealthRunFi
         health_status = "error"
         last_error = None
         async with semaphore:
-            try:
-                response = await target.http_client.post(
-                    target.url,
-                    headers=target.headers,
-                    json=target.payload,
-                    timeout=15.0,
-                )
-                if response.status_code < 400:
-                    health_status = "healthy"
-                elif response.status_code in {401, 403}:
-                    health_status = "invalid"
-                    last_error = f"HTTP {response.status_code}"
-                else:
-                    last_error = f"HTTP {response.status_code}"
-            except httpx.HTTPError as exc:
-                last_error = exc.__class__.__name__
+            if target.provider == OPENCODE_ZEN_PROVIDER:
+                health_status, last_error = await _probe_opencode_zen_target(target, services)
+            else:
+                try:
+                    response = await target.http_client.post(
+                        target.url,
+                        headers=target.headers,
+                        json=target.payload,
+                        timeout=15.0,
+                    )
+                    if response.status_code < 400:
+                        health_status = "healthy"
+                    elif response.status_code in {401, 403}:
+                        health_status = "invalid"
+                        last_error = f"HTTP {response.status_code}"
+                    else:
+                        last_error = f"HTTP {response.status_code}"
+                except httpx.HTTPError as exc:
+                    last_error = exc.__class__.__name__
         upstream_state.mark_health(
             target.provider,
             target.model,

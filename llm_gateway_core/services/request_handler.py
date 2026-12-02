@@ -1309,6 +1309,7 @@ async def _make_streaming_request(
     stream_event_max_bytes: int,
     stream_request_id: str | None = None,
     response_headers_sink: MutableMapping[str, str] | None = None,
+    timeout: float | httpx.Timeout | None = None,
 ):
     """Prime, inspect, and stream one bounded upstream SSE response."""
     if (
@@ -1409,11 +1410,15 @@ async def _make_streaming_request(
     }
     stream_headers["Accept-Encoding"] = STREAM_ACCEPT_ENCODING
     stream_started_at = time.monotonic()
+    stream_kwargs: dict[str, Any] = {}
+    if timeout is not None:
+        stream_kwargs["timeout"] = timeout
     stream_context = client.stream(
         "POST",
         target_url,
         headers=stream_headers,
         json=request_payload,
+        **stream_kwargs,
     )
     response = await stream_context.__aenter__()
     if response_headers_sink is not None:
@@ -1786,6 +1791,7 @@ async def _make_json_request(
     request_payload: dict,
     *,
     response_headers_sink: MutableMapping[str, str] | None = None,
+    timeout: float | httpx.Timeout | None = None,
 ):
     """Non-stream branch of make_llm_request.
 
@@ -1793,7 +1799,12 @@ async def _make_json_request(
     on any downstream failure. Extracted verbatim from make_llm_request() —
     no behavior change.
     """
-    response = await client.post(target_url, headers=headers, json=request_payload)
+    post_kwargs: dict[str, Any] = {}
+    if timeout is not None:
+        post_kwargs["timeout"] = timeout
+    response = await client.post(
+        target_url, headers=headers, json=request_payload, **post_kwargs
+    )
     if response_headers_sink is not None:
         response_headers_sink.update(
             {key.lower(): value for key, value in response.headers.items()}
@@ -1865,6 +1876,7 @@ async def make_llm_request(
     stream_event_max_bytes: int | None = None,
     stream_request_id: str | None = None,
     response_headers_sink: MutableMapping[str, str] | None = None,
+    timeout: float | httpx.Timeout | None = None,
 ):
     """Makes the downstream request and handles streaming/non-streaming responses."""
     request_payload = sanitize_payload(payload)
@@ -1891,6 +1903,7 @@ async def make_llm_request(
                 stream_event_max_bytes=stream_event_max_bytes,
                 stream_request_id=stream_request_id,
                 response_headers_sink=response_headers_sink,
+                timeout=timeout,
             )
         return await _make_json_request(
             client,
@@ -1898,6 +1911,7 @@ async def make_llm_request(
             headers,
             request_payload,
             response_headers_sink=response_headers_sink,
+            timeout=timeout,
         )
     except MemoryError:
         raise

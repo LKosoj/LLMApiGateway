@@ -5,6 +5,7 @@ import copy
 import logging
 import time
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -22,6 +23,11 @@ from ..utils.log_redaction import safe_exception_type_name
 
 if TYPE_CHECKING:
     from .runtime_config import RuntimeLease
+from .opencode_zen import (
+    OPENCODE_ZEN_PROVIDER,
+    relay_opencode_zen_chat,
+    upstream_http_status,
+)
 from .payload_transform import apply_payload_transforms
 from .openrouter_free_models import (
     EVAL_SCORE_WEIGHT,
@@ -632,10 +638,11 @@ class FallbackModelEvalService:
 
         headers = {
             "Content-Type": "application/json",
-            "HTTP-Referer": "https://github.com/LKosoj/LLMApiGateway",
-            "X-Title": "LLMGateway Fallback Model Eval",
             **await self._auth_headers(target.provider, provider_config),
         }
+        if target.provider != OPENCODE_ZEN_PROVIDER:
+            headers["HTTP-Referer"] = "https://github.com/LKosoj/LLMApiGateway"
+            headers["X-Title"] = "LLMGateway Fallback Model Eval"
         for key, value in target.route.get("custom_headers", {}).items():
             if key.lower() not in SECURITY_HEADERS:
                 headers[key] = value
@@ -654,6 +661,14 @@ class FallbackModelEvalService:
             provider_payload,
             target.route.get("payload_transforms"),
         )
+        if target.provider == OPENCODE_ZEN_PROVIDER:
+            return await self._post_opencode_zen(
+                provider_config,
+                http_client,
+                headers,
+                provider_payload,
+                timeout=timeout,
+            )
 
         response = await http_client.post(
             f"{provider_config.baseUrl.rstrip('/')}/chat/completions",
@@ -663,6 +678,54 @@ class FallbackModelEvalService:
         )
         response.raise_for_status()
         return response.json()
+
+    def _opencode_stream_limits(self):
+        capacity = getattr(self, "_opencode_stream_capacity", None)
+        if capacity is None:
+            from .stream_observation import STREAM_EVENT_MAX_BYTES, StreamObservationCapacity
+
+            capacity = StreamObservationCapacity()
+            self._opencode_stream_capacity = capacity
+            self._opencode_stream_event_max_bytes = min(
+                STREAM_EVENT_MAX_BYTES,
+                capacity.snapshot.max_bytes,
+            )
+        return self._opencode_stream_capacity, self._opencode_stream_event_max_bytes
+
+    async def _post_opencode_zen(
+        self,
+        provider_config: ProviderDetails,
+        http_client: httpx.AsyncClient,
+        headers: dict[str, str],
+        payload: dict[str, Any],
+        *,
+        timeout: float,
+    ) -> dict[str, Any]:
+        capacity, limit = self._opencode_stream_limits()
+        target_url = f"{provider_config.baseUrl.rstrip('/')}/chat/completions"
+        response, error = await relay_opencode_zen_chat(
+            client=http_client,
+            target_url=target_url,
+            headers=headers,
+            payload=payload,
+            request=SimpleNamespace(headers={}, state=SimpleNamespace()),
+            is_streaming=False,
+            timeout=timeout,
+            stream_observation_capacity=capacity,
+            stream_event_max_bytes=limit,
+        )
+        if error is None and isinstance(response, dict):
+            return response
+        status = upstream_http_status(error)
+        if status is not None:
+            http_request = httpx.Request("POST", target_url)
+            http_response = httpx.Response(status, request=http_request)
+            raise httpx.HTTPStatusError(
+                "upstream status",
+                request=http_request,
+                response=http_response,
+            )
+        raise RuntimeError(type(error).__name__ if error is not None else "opencode_zen_response")
 
     async def _anthropic_completion(
         self,

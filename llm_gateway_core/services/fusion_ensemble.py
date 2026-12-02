@@ -30,6 +30,7 @@ import json
 import logging
 import time
 from collections.abc import Mapping
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
 
@@ -39,6 +40,11 @@ from ..config.loader import (
     ANTHROPIC_API_VERSION,
     resolve_provider_config_api_key,
     resolve_provider_config_auth_headers,
+)
+from ..services.opencode_zen import (
+    OPENCODE_ZEN_PROVIDER,
+    pin_opencode_session,
+    relay_opencode_zen_chat,
 )
 from ..services.provider_auth import resolve_provider_auth_material
 from ..services.request_handler import make_llm_request
@@ -361,6 +367,18 @@ class FusionEnsembleService:
         panel = fusion_config.get("panel") or []
         main_member = fusion_config.get("main_model") or {}
         judge_member = fusion_config.get("judge_model") or main_member
+        reserve = fusion_config.get("reserve") or []
+        zen_members = [
+            *(panel if isinstance(panel, list) else []),
+            *(reserve if isinstance(reserve, list) else []),
+            main_member,
+            judge_member,
+        ]
+        if any(
+            isinstance(member, dict) and member.get("provider") == OPENCODE_ZEN_PROVIDER
+            for member in zen_members
+        ):
+            pin_opencode_session(request, {"messages": base_messages})
         web_tools = fusion_config.get("web_tools") or None
         include_details = self._resolve_include_details(request_body, fusion_config)
 
@@ -397,7 +415,7 @@ class FusionEnsembleService:
         # ``effective_panel`` is a copy: ``panel`` is the config_loader's own
         # list, shared by concurrent requests, and must not be mutated.
         effective_panel = list(panel)
-        slots, candidates = _assign_reserve_candidates(panel_raw, fusion_config.get("reserve") or [])
+        slots, candidates = _assign_reserve_candidates(panel_raw, reserve)
         if candidates:
             refill_calls = [
                 self._panel_member_coro(
@@ -746,9 +764,21 @@ class FusionEnsembleService:
             **auth_headers,
         }
         target_url = f"{base_url}/chat/completions"
-        response_data, error_detail = await make_llm_request(
-            client, target_url, headers, payload, False
-        )
+        if provider_name == OPENCODE_ZEN_PROVIDER:
+            zen_request = request or SimpleNamespace(headers={}, state=SimpleNamespace())
+            pin_opencode_session(zen_request, {"messages": messages})
+            response_data, error_detail = await relay_opencode_zen_chat(
+                client=client,
+                target_url=target_url,
+                headers=headers,
+                payload=payload,
+                request=zen_request,
+                is_streaming=False,
+            )
+        else:
+            response_data, error_detail = await make_llm_request(
+                client, target_url, headers, payload, False
+            )
         if error_detail or not isinstance(response_data, dict):
             raise RuntimeError(_format_error(error_detail))
         return response_data

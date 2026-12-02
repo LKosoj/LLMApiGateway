@@ -1,8 +1,10 @@
 import unittest
 from contextlib import asynccontextmanager
+from unittest.mock import patch
 
 import httpx
 from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 from llm_gateway_core.api.v1.rules_editor import editor_router
@@ -10,11 +12,14 @@ from llm_gateway_core.config.loader import ConfigLoader, ProviderDetails
 from llm_gateway_core.middleware.auth import ROLE_MASTER, ROLE_USER
 from llm_gateway_core.middleware.runtime_snapshot import RuntimeSnapshotMiddleware
 from llm_gateway_core.services.fallback_model_evals import (
+    FallbackEvalTarget,
     FallbackModelEvalService,
     HEALTH_PROBE_MAX_TOKENS,
     ScoredFallbackModel,
     _collect_unique_fallback_targets,
 )
+from llm_gateway_core.services.opencode_zen import OPENCODE_USER_AGENT
+from llm_gateway_core.services.request_handler import RequestErrorDetail
 from tests._async_compat import run_async
 from tests.lite_eval_support import perfect_lite_eval_answer
 from tests.runtime_test_support import (
@@ -151,6 +156,94 @@ class FallbackModelEvalServiceTests(unittest.TestCase):
         )
         self.assertEqual(targets[0].gateway_models, ["gateway/a", "gateway/b"])
         self.assertEqual(targets[1].gateway_models, ["gateway/a"])
+
+    def test_non_zen_chat_completion_keeps_gateway_identity(self):
+        service = FallbackModelEvalService()
+        client = FakeFallbackEvalClient()
+        target = FallbackEvalTarget("provider-a", "model-one")
+        provider = ProviderDetails(baseUrl="https://provider.example/v1", apikey="key")
+        run_async(service._chat_completion(
+            target,
+            provider,
+            client,
+            {"model": "model-one", "messages": [{"role": "user", "content": "Reply with exactly OK."}]},
+            timeout=5,
+        ))
+        self.assertEqual(
+            client.posts[0]["headers"]["HTTP-Referer"],
+            "https://github.com/LKosoj/LLMApiGateway",
+        )
+        self.assertEqual(client.posts[0]["headers"]["X-Title"], "LLMGateway Fallback Model Eval")
+
+    def test_opencode_zen_chat_completion_uses_adapter(self):
+        service = FallbackModelEvalService()
+        client = FakeFallbackEvalClient()
+        target = FallbackEvalTarget("opencode-zen", "deepseek-v4.1-flash-free")
+        provider = ProviderDetails(baseUrl="https://opencode.ai/inference/v1", apikey="public")
+        captured = []
+
+        async def make_request(http_client, url, headers, payload, is_streaming, **kwargs):
+            captured.append({
+                "headers": dict(headers),
+                "payload": payload,
+                "is_streaming": is_streaming,
+                "timeout": kwargs.get("timeout"),
+            })
+
+            async def chunks():
+                yield (
+                    b'data: {"id":"zen","choices":[{"index":0,"delta":{"content":"OK"},'
+                    b'"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+                )
+
+            return StreamingResponse(chunks()), None
+
+        with patch(
+            "llm_gateway_core.services.request_handler.make_llm_request",
+            side_effect=make_request,
+        ):
+            result = run_async(service._chat_completion(
+                target,
+                provider,
+                client,
+                {"model": "ignored", "messages": [{"role": "user", "content": "Reply with exactly OK."}]},
+                timeout=12,
+            ))
+
+        self.assertEqual(client.posts, [])
+        self.assertEqual(result["choices"][0]["message"]["content"], "OK")
+        sent = captured[0]
+        self.assertTrue(sent["is_streaming"])
+        self.assertEqual(sent["timeout"], 12)
+        self.assertEqual(sent["headers"]["User-Agent"], OPENCODE_USER_AGENT)
+        self.assertNotIn("HTTP-Referer", sent["headers"])
+        self.assertNotIn("X-Title", sent["headers"])
+        self.assertTrue(sent["payload"]["stream"])
+        self.assertTrue({"bash", "read"} <= {tool["function"]["name"] for tool in sent["payload"]["tools"]})
+
+    def test_opencode_zen_eval_turns_status_into_http_error(self):
+        service = FallbackModelEvalService()
+        client = FakeFallbackEvalClient()
+        target = FallbackEvalTarget("opencode-zen", "deepseek-v4.1-flash-free")
+        provider = ProviderDetails(baseUrl="https://opencode.ai/inference/v1", apikey="public")
+
+        async def make_request(*args, **kwargs):
+            return None, RequestErrorDetail("secret upstream body", status_code=429)
+
+        with patch(
+            "llm_gateway_core.services.request_handler.make_llm_request",
+            side_effect=make_request,
+        ):
+            with self.assertRaises(httpx.HTTPStatusError) as caught:
+                run_async(service._chat_completion(
+                    target,
+                    provider,
+                    client,
+                    {"model": "m", "messages": [{"role": "user", "content": "Reply with exactly OK."}]},
+                    timeout=12,
+                ))
+        self.assertEqual(caught.exception.response.status_code, 429)
+        self.assertNotIn("secret", str(caught.exception))
 
     def test_run_once_scores_openai_compatible_unique_targets(self):
         providers_config = {
