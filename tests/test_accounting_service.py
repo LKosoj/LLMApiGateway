@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Mapping
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 import pytest
@@ -50,7 +50,7 @@ from llm_gateway_core.services.rate_limiter import RateLimiter
 from tests._async_compat import run_async
 
 
-NOW = datetime(2026, 7, 13, 14, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 7, 13, 14, 0, tzinfo=UTC)
 
 
 def _charge(event_id: str, *, api_key_id: int | None = 7) -> AccountingEvent:
@@ -160,6 +160,25 @@ class FakeSource:
         self.accept_release: threading.Event | None = None
         self.ack_entered = threading.Event()
         self.ack_release: threading.Event | None = None
+        self.retention_calls: list[tuple[datetime, int | None]] = []
+        self.retention_results: list[int] = []
+        self.retention_entered = threading.Event()
+        self.retention_release: threading.Event | None = None
+        self.outbox_ids: set[str] | None = None
+
+    def cleanup_accounting_records(self, *, cutoff, batch_size=500, max_batches=None) -> int:
+        del batch_size
+        self.retention_entered.set()
+        if self.retention_release is not None:
+            self.retention_release.wait(timeout=2)
+        with self._lock:
+            self.retention_calls.append((cutoff, max_batches))
+            return self.retention_results.pop(0) if self.retention_results else 0
+
+    def existing_accounting_event_ids(self, event_ids: tuple[str, ...]) -> frozenset[str]:
+        with self._lock:
+            outbox_ids = set(self.events) if self.outbox_ids is None else self.outbox_ids
+            return frozenset(event_id for event_id in event_ids if event_id in outbox_ids)
 
     def accept_accounting_event(self, event: AccountingEvent) -> SourceAcceptance:
         self.accept_entered.set()
@@ -310,6 +329,24 @@ class FakeSink:
         self.due_reset_entered = threading.Event()
         self.due_reset_release: threading.Event | None = None
         self.delete_calls: list[tuple[int, datetime]] = []
+        self.receipts: dict[str, datetime] = {}
+
+    def list_applied_accounting_event_ids_before(self, *, before, limit, after_event_id=None):
+        with self._lock:
+            return tuple(sorted(
+                event_id for event_id, applied_at in self.receipts.items()
+                if applied_at < before and (after_event_id is None or event_id > after_event_id)
+            )[:limit])
+
+    def delete_applied_accounting_events(self, *, event_ids, before) -> int:
+        with self._lock:
+            deleted = [
+                event_id for event_id in event_ids
+                if event_id in self.receipts and self.receipts[event_id] < before
+            ]
+            for event_id in deleted:
+                del self.receipts[event_id]
+            return len(deleted)
 
     def apply_spend_event(
         self,
@@ -1482,21 +1519,9 @@ def test_full_audit_batches_are_independent_of_projection_batch_size() -> None:
     run_async(scenario())
 
 
-def test_start_full_reconcile_is_skipped_when_permanent_failure_is_tolerated() -> None:
-    """Demonstrates that the full startup audit is genuinely skipped (not
-    merely already-clean by default) once a permanent projection failure is
-    tolerated during the pending drain: an unrelated structural finding
-    seeded in ``source.audit_rows`` -- the same kind of finding that
-    ``test_start_structural_audit_finding_is_sticky_and_never_opens_admission``
-    proves is normally a sticky, unconditional start() failure -- goes
-    uncaught here, because _start_workflow skips ``_full_reconcile_locked()``
-    entirely whenever the drain tolerated a permanent failure.
-
-    This is a deliberate, known trade-off of not crashing start() on a
-    permanent per-event projection failure: while any such event is being
-    tolerated, a *separate* real structural problem elsewhere in the ledger
-    will not be caught by that same start() call either.
-    """
+def test_start_audit_catches_unrelated_finding_while_permanent_failure_is_tolerated() -> None:
+    """A tolerated permanent projection failure only excludes its own id from
+    the startup audit: an unrelated structural finding still fails start()."""
 
     async def scenario() -> None:
         source = FakeSource()
@@ -1506,12 +1531,36 @@ def test_start_full_reconcile_is_skipped_when_permanent_failure_is_tolerated() -
         sink.errors.append(AccountingError(AccountingErrorCode.ORPHAN_SINK))
         service = _service(source, sink)
 
+        with pytest.raises(AccountingError) as exc_info:
+            await service.start()
+
+        assert exc_info.value.code is AccountingErrorCode.RECONCILE_FAILED
+        snapshot = service.health_snapshot()
+        assert snapshot.state is AccountingHealthState.FAILED
+        assert snapshot.accepting is False
+
+    run_async(scenario())
+
+
+def test_start_audits_with_tolerated_ids_excluded() -> None:
+    async def scenario() -> None:
+        source = FakeSource()
+        source.accept_accounting_event(_charge("event-tolerated", api_key_id=9))
+        source.audit_rows = (
+            replace(_history_source_row("event-tolerated", api_key_id=9), projected_at=None),
+        )
+        sink = FakeSink()
+        sink.errors.append(AccountingError(AccountingErrorCode.ORPHAN_SINK))
+        service = _service(source, sink)
+
         await service.start()
 
         snapshot = service.health_snapshot()
         assert snapshot.state is AccountingHealthState.RUNNING
         assert snapshot.accepting is True
-        assert snapshot.last_full_reconciliation is None
+        assert snapshot.last_full_reconciliation is not None
+        assert snapshot.last_full_reconciliation.clean
+        assert snapshot.tolerated_pending_events == 1
 
     run_async(scenario())
 
@@ -3620,15 +3669,18 @@ def test_start_opens_after_recent_audit_and_history_yields_to_new_charges() -> N
         service = _service(source, FakeSink())
         await service.start()
         assert service.health_snapshot().accepting
-        assert service.health_snapshot().last_full_reconciliation is None
+        start_report = service.health_snapshot().last_full_reconciliation
+        assert start_report is not None and start_report.source_rows_scanned == 0
+        history = asyncio.create_task(service.run_history_audit())
         assert await asyncio.to_thread(source.history_entered.wait, 1)
         charge = asyncio.create_task(service.record(_charge('new-charge', api_key_id=None)))
         await asyncio.sleep(0)
         source.history_release.set()
         assert await asyncio.to_thread(source.history_second_entered.wait, 1)
         await asyncio.wait_for(charge, 1)
-        assert service.health_snapshot().last_full_reconciliation is None
+        assert service.health_snapshot().last_full_reconciliation is start_report
         source.history_second_release.set()
+        await asyncio.wait_for(history, 1)
         await service.wait_for_history_audit()
         report = service.health_snapshot().last_full_reconciliation
         assert report.clean and report.source_rows_scanned == 257
@@ -3636,7 +3688,7 @@ def test_start_opens_after_recent_audit_and_history_yields_to_new_charges() -> N
     run_async(scenario())
 
 
-def test_history_mismatch_closes_admission_after_fast_start() -> None:
+def test_history_mismatch_marks_health_without_failing_accounting() -> None:
     async def scenario():
         source, sink = FakeSource(), FakeSink()
         source.audit_rows = (
@@ -3646,18 +3698,27 @@ def test_history_mismatch_closes_admission_after_fast_start() -> None:
         source.audit_created_at = {row.event_id: NOW - timedelta(days=2) for row in source.audit_rows}
         service = _service(source, sink)
         await service.start()
-        assert service.health_snapshot().accepting
-        with pytest.raises(AccountingError):
-            await service.wait_for_history_audit()
+        start_report = service.health_snapshot().last_full_reconciliation
+        with pytest.raises(AccountingError) as exc_info:
+            await service.run_history_audit()
+        assert exc_info.value.code is AccountingErrorCode.RECONCILE_FAILED
+        await service.wait_for_history_audit()
         snapshot = service.health_snapshot()
-        assert not snapshot.accepting and snapshot.state is AccountingHealthState.FAILED
-        assert snapshot.last_error_code is AccountingErrorCode.RECONCILE_FAILED
-        assert snapshot.last_full_reconciliation is None
+        assert snapshot.accepting and snapshot.state is AccountingHealthState.RUNNING
+        assert snapshot.history_audit_inconsistent is True
+        assert snapshot.last_full_reconciliation is start_report
         assert source.audit_calls == 1
-        with pytest.raises(AccountingError):
-            await service.record(_charge('blocked'))
-        with pytest.raises(AccountingError):
-            await service.stop()
+        await service.record(_charge('still-accepted', api_key_id=None))
+
+        sink.audit_rows = (AccountingSinkAuditRow(
+            event_id='old-missing-receipt', billing_fingerprint='a' * 64,
+            api_key_id=7, spend_usd=0.25, applied_at=NOW - timedelta(days=2),
+            sink_kind='active', owner_state=AccountingOwnerState.ACTIVE,
+        ),)
+        sink.audit_created_at['old-missing-receipt'] = NOW - timedelta(days=2)
+        await service.run_history_audit()
+        assert service.health_snapshot().history_audit_inconsistent is False
+        await service.stop()
     run_async(scenario())
 
 
@@ -3673,7 +3734,10 @@ def test_recent_and_history_match_both_sides_once_across_time_boundary() -> None
         ),)
         service = _service(source, sink)
         await service.start()
-        await service.wait_for_history_audit()
+        report = service.health_snapshot().last_full_reconciliation
+        assert report.clean
+        assert report.source_rows_scanned == 1 and report.sink_rows_scanned == 1
+        await service.run_history_audit()
         report = service.health_snapshot().last_full_reconciliation
         assert report.clean
         assert report.source_rows_scanned == 1 and report.sink_rows_scanned == 1
@@ -3717,7 +3781,9 @@ def test_tolerated_permanent_failure_does_not_block_recovery_or_key_mutations() 
 
         # Tolerated event must not consume unsettled capacity for subsequent records.
         second = await service.record(_charge("event-ok-2", api_key_id=8))
-        assert second.projection_status is ProjectionStatus.APPLIED
+        # The background projector may settle the event before record() does.
+        assert second.projection_status in {ProjectionStatus.APPLIED, ProjectionStatus.ALREADY_APPLIED}
+        assert "event-ok-2" in sink.applied
 
         # Key mutation on another key must not fail drain because of the tolerated event.
         sink.records[8] = _key_record(8, budget_usd=10.0, spent_usd=0.0)
@@ -3953,6 +4019,641 @@ def test_reserve_deep_research_child_forwards_allow_partial() -> None:
         assert await service.release(child.reservation) is True
         await service.cancel_deep_research_children(handle)
         assert await service.release(parent_reservation) is True
+        await service.stop()
+
+    run_async(scenario())
+
+
+def test_retention_keeps_receipt_while_source_event_exists() -> None:
+    async def scenario():
+        source, sink = FakeSource(), FakeSink()
+        source.outbox_ids = {'old-live-source'}
+        sink.receipts = {'old-live-source': NOW - timedelta(days=400)}
+        service = _service(source, sink, accounting_retention_days=180)
+        await service.start()
+        await service.apply_retention()
+        assert sink.receipts == {'old-live-source': NOW - timedelta(days=400)}
+        assert source.retention_calls == [(NOW - timedelta(days=180), 1)]
+        await service.stop()
+    run_async(scenario())
+
+
+def test_retention_deletes_receipt_after_source_removed() -> None:
+    async def scenario():
+        source, sink = FakeSource(), FakeSink()
+        source.outbox_ids = set()
+        source.retention_results = [3, 0]
+        sink.receipts = {
+            'removed-source': NOW - timedelta(days=200),
+            'inside-grace-day': NOW - timedelta(days=180, hours=12),
+            'fresh-receipt': NOW - timedelta(days=1),
+        }
+        service = _service(source, sink, accounting_retention_days=180)
+        await service.start()
+        await service.apply_retention()
+        assert set(sink.receipts) == {'inside-grace-day', 'fresh-receipt'}
+        assert len(source.retention_calls) == 2
+        await service.stop()
+    run_async(scenario())
+
+
+def test_retention_does_not_overlap_history_audit() -> None:
+    async def scenario():
+        source, sink = FakeSource(), FakeSink()
+        source.audit_rows = (_history_source_row('history-event'),)
+        source.audit_created_at = {'history-event': NOW - timedelta(days=2)}
+        service = _service(source, sink, accounting_retention_days=180, audit_window_days=30)
+        await service.start()
+        source.audit_release = threading.Event()
+        source.audit_entered.clear()
+        history = asyncio.create_task(service.run_history_audit())
+        assert await asyncio.to_thread(source.audit_entered.wait, 1)
+        retention = asyncio.create_task(service.apply_retention())
+        await asyncio.sleep(0.05)
+        assert not source.retention_entered.is_set()
+        source.audit_release.set()
+        await asyncio.wait_for(history, 1)
+        await asyncio.wait_for(retention, 1)
+        assert source.retention_entered.is_set()
+        await service.stop()
+    run_async(scenario())
+
+
+def test_cancelled_retention_keeps_shared_lock_until_started_batch_finishes() -> None:
+    async def scenario():
+        source, sink = FakeSource(), FakeSink()
+        source.retention_results = [5]
+        service = _service(source, sink, accounting_retention_days=180)
+        await service.start()
+        source.retention_release = threading.Event()
+        retention = asyncio.create_task(service.apply_retention())
+        assert await asyncio.to_thread(source.retention_entered.wait, 1)
+        retention.cancel()
+        await asyncio.sleep(0.05)
+
+        async def take_exclusive() -> None:
+            async with service._drain_rw.exclusive():
+                pass
+
+        exclusive = asyncio.create_task(take_exclusive())
+        await asyncio.sleep(0.05)
+        assert not exclusive.done()
+        assert not retention.done()
+        source.retention_release.set()
+        await asyncio.wait_for(exclusive, 1)
+        with pytest.raises(asyncio.CancelledError):
+            await retention
+        # The started batch was finished, but no new batch was started.
+        assert source.retention_calls == [(NOW - timedelta(days=180), 1)]
+        await service.stop()
+    run_async(scenario())
+
+
+def test_cancelled_retention_propagates_cancellation_when_started_batch_fails(caplog) -> None:
+    class FailingBatchSource(FakeSource):
+        def cleanup_accounting_records(self, **kwargs) -> int:
+            super().cleanup_accounting_records(**kwargs)
+            raise RuntimeError("batch failed")
+
+    async def scenario():
+        source, sink = FailingBatchSource(), FakeSink()
+        service = _service(source, sink, accounting_retention_days=180)
+        await service.start()
+        source.retention_release = threading.Event()
+        retention = asyncio.create_task(service.apply_retention())
+        assert await asyncio.to_thread(source.retention_entered.wait, 1)
+        retention.cancel()
+        await asyncio.sleep(0.05)
+        source.retention_release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(retention, 1)
+        assert "Accounting retention step failed after cancellation." in caplog.text
+        await service.stop()
+
+    with caplog.at_level(logging.ERROR):
+        run_async(scenario())
+
+
+def test_history_audit_uses_window_and_excludes_older_events() -> None:
+    async def scenario():
+        source, sink = FakeSource(), FakeSink()
+        source.audit_rows = (
+            _history_source_row('inside-window'),
+            _history_source_row('older-than-window', api_key_id=7),
+        )
+        source.audit_created_at = {
+            'inside-window': NOW - timedelta(days=5),
+            'older-than-window': NOW - timedelta(days=31),
+        }
+        service = _service(source, sink, accounting_retention_days=180, audit_window_days=30)
+        await service.start()
+        await service.run_history_audit()
+        report = service.health_snapshot().last_full_reconciliation
+        assert report.clean and report.source_rows_scanned == 1
+        assert service.health_snapshot().history_audit_inconsistent is False
+    run_async(scenario())
+
+
+def test_stop_full_reconcile_ignores_receipts_older_than_retention_horizon() -> None:
+    def receipt(event_id: str, applied_at: datetime) -> AccountingSinkAuditRow:
+        return AccountingSinkAuditRow(
+            event_id=event_id, billing_fingerprint='a' * 64,
+            api_key_id=7, spend_usd=0.25, applied_at=applied_at,
+            sink_kind='active', owner_state=AccountingOwnerState.ACTIVE,
+        )
+
+    async def scenario(applied_at: datetime) -> AccountingHealthState:
+        source, sink = FakeSource(), FakeSink()
+        sink.audit_rows = (receipt('retained-receipt', applied_at),)
+        sink.audit_created_at['retained-receipt'] = applied_at
+        service = _service(source, sink, accounting_retention_days=180)
+        await service.start()
+        try:
+            await service.stop()
+        except AccountingError:
+            pass
+        return service.health_snapshot().state
+
+    assert run_async(scenario(NOW - timedelta(days=180))) is AccountingHealthState.STOPPED
+    assert run_async(scenario(NOW - timedelta(days=178))) is AccountingHealthState.FAILED
+
+
+def test_retention_refuses_after_fatal_error() -> None:
+    async def scenario():
+        source, sink = FakeSource(), FakeSink()
+        service = _service(source, sink, accounting_retention_days=180)
+        await service.start()
+        service._record_error(AccountingErrorCode.RECONCILE_FAILED, permanent=True)
+        with pytest.raises(AccountingError) as exc_info:
+            await service.apply_retention()
+        assert exc_info.value.code is AccountingErrorCode.ACCOUNTING_FAILED
+        assert source.retention_calls == []
+    run_async(scenario())
+
+
+async def _reserve_partial(
+    service: AccountingService,
+    request_id: str,
+    *,
+    key_id: int | None = 7,
+    budget_usd: float | None = 10.0,
+    estimate_usd: float = 0.01,
+) -> AccountingReservation:
+    return await service.reserve(
+        request_id=request_id,
+        api_key_id=key_id,
+        budget_usd=budget_usd,
+        spent_usd=0.0,
+        rpm_limit=None,
+        tpm_limit=None,
+        estimate_usd=estimate_usd,
+        allow_partial=True,
+    )
+
+
+def test_resize_reservation_grows_and_shrinks_live_session() -> None:
+    async def scenario() -> None:
+        service = _service(FakeSource(), FakeSink())
+        await service.start()
+        reservation = await _reserve_partial(service, "request-resize")
+        assert service._budget_ledger.reserved_for(7) == 0.01
+
+        assert service.resize_reservation(reservation, estimate_usd=3.0, minimum_usd=1.0) == 3.0
+        assert service._budget_ledger.reserved_for(7) == 3.0
+        assert service.resize_reservation(reservation, estimate_usd=0.5, minimum_usd=0.1) == 0.5
+        assert service._budget_ledger.reserved_for(7) == 0.5
+        assert reservation.reserved_usd == 0.01
+
+        assert await service.release(reservation) is True
+        assert service._budget_ledger.reserved_for(7) == 0.0
+        await service.stop()
+
+    run_async(scenario())
+
+
+def test_resize_reservation_budget_exhausted_keeps_previous_hold() -> None:
+    async def scenario() -> None:
+        service = _service(FakeSource(), FakeSink())
+        await service.start()
+        other = await _reserve_partial(service, "request-other", estimate_usd=9.5)
+        reservation = await _reserve_partial(service, "request-short")
+
+        with pytest.raises(AccountingError) as exhausted:
+            service.resize_reservation(reservation, estimate_usd=5.0, minimum_usd=1.0)
+        assert exhausted.value.code is AccountingErrorCode.BUDGET_EXHAUSTED
+        assert service._budget_ledger.reserved_for(7) == pytest.approx(9.51)
+
+        assert await service.release(reservation) is True
+        assert service._budget_ledger.reserved_for(7) == pytest.approx(9.5)
+        assert await service.release(other) is True
+        await service.stop()
+
+    run_async(scenario())
+
+
+def test_resize_reservation_rejects_committed_or_released_session() -> None:
+    async def scenario() -> None:
+        service = _service(FakeSource(), FakeSink())
+        await service.start()
+        released = await _reserve_partial(service, "request-released")
+        assert await service.release(released) is True
+        with pytest.raises(AccountingError) as after_release:
+            service.resize_reservation(released, estimate_usd=1.0, minimum_usd=0.1)
+        assert after_release.value.code is AccountingErrorCode.RESERVATION_CONFLICT
+
+        committed = await _reserve_partial(service, "request-committed")
+        event = replace(_charge("event-committed"), request_id=committed.request_id)
+        assert await service.commit(committed, event) is not None
+        with pytest.raises(AccountingError) as after_commit:
+            service.resize_reservation(committed, estimate_usd=1.0, minimum_usd=0.1)
+        assert after_commit.value.code is AccountingErrorCode.RESERVATION_CONFLICT
+
+        live = await _reserve_partial(service, "request-live")
+        with pytest.raises(AccountingValidationError):
+            service.resize_reservation(live, estimate_usd=1.0, minimum_usd=2.0)
+        assert await service.release(live) is True
+        await service.stop()
+
+    run_async(scenario())
+
+
+def test_resize_reservation_master_session_is_noop() -> None:
+    async def scenario() -> None:
+        service = _service(FakeSource(), FakeSink())
+        await service.start()
+        reservation = await _reserve_partial(service, "request-master", key_id=None)
+
+        assert service.resize_reservation(reservation, estimate_usd=4.0, minimum_usd=1.0) == 4.0
+        assert service._budget_ledger._entries == {}
+        assert await service.release(reservation) is True
+        await service.stop()
+
+    run_async(scenario())
+
+
+def test_reserve_is_idempotent_after_resize() -> None:
+    async def scenario() -> None:
+        service = _service(FakeSource(), FakeSink())
+        await service.start()
+        reservation = await _reserve_partial(service, "request-idempotent")
+        service.resize_reservation(reservation, estimate_usd=3.0, minimum_usd=1.0)
+
+        assert await _reserve_partial(service, "request-idempotent") is reservation
+        assert service._budget_ledger.reserved_for(7) == 3.0
+        assert await service.release(reservation) is True
+        await service.stop()
+
+    run_async(scenario())
+
+
+def test_commit_after_resize_uses_upstream_cost_over_hold() -> None:
+    async def scenario() -> None:
+        service = _service(FakeSource(), FakeSink())
+        await service.start()
+        reservation = await _reserve_partial(service, "request-overrun")
+        service.resize_reservation(reservation, estimate_usd=1.0, minimum_usd=0.1)
+        charge = _charge("event-overrun")
+        event = replace(
+            charge,
+            request_id=reservation.request_id,
+            usage=replace(charge.usage, cost=3.0),
+        )
+
+        assert await service.commit(reservation, event) is not None
+        assert service._budget_ledger.reserved_for(7) == 0.0
+        assert service._budget_ledger._entries[7].spent_usd == 3.0
+        await service.stop()
+
+    run_async(scenario())
+
+
+# --- T12 characterization: error classification and task-creation rollback ---
+
+
+def _spy_record_error(service: AccountingService) -> list[tuple[AccountingErrorCode, bool]]:
+    recorded: list[tuple[AccountingErrorCode, bool]] = []
+    original = service._record_error
+
+    def spy(code: AccountingErrorCode, *, permanent: bool, block: bool = True) -> None:
+        recorded.append((code, permanent))
+        original(code, permanent=permanent, block=block)
+
+    service._record_error = spy  # type: ignore[method-assign]
+    return recorded
+
+
+@pytest.mark.parametrize(
+    "task_name",
+    (
+        "accounting-session-release",
+        "accounting-session-commit",
+        "accounting-key-update",
+        "accounting-due-reset",
+        "accounting-key-delete",
+    ),
+)
+@pytest.mark.parametrize(
+    "failure",
+    (
+        RuntimeError("sensitive-service-task-factory-detail"),
+        BaseException("terminal-service-task-factory-detail"),
+    ),
+    ids=("ordinary", "terminal"),
+)
+def test_service_task_creation_failure_closes_workflow_and_rolls_back(
+    monkeypatch: pytest.MonkeyPatch,
+    task_name: str,
+    failure: BaseException,
+) -> None:
+    async def scenario() -> None:
+        sink = FakeSink()
+        sink.records[7] = _key_record()
+        service = _service(FakeSource(), sink)
+        await service.start()
+        reservation = None
+        if task_name.startswith("accounting-session-"):
+            reservation = await _reserve(service, f"request-{task_name}")
+        event = replace(_charge(f"event-{task_name}"), request_id=f"request-{task_name}")
+        calls = {
+            "accounting-session-release": lambda: service.release(reservation),
+            "accounting-session-commit": lambda: service.commit(reservation, event),
+            "accounting-key-update": lambda: service.update_key(7, changes={}, reset_spent=False),
+            "accounting-due-reset": lambda: service.reset_due_budgets(now=NOW),
+            "accounting-key-delete": lambda: service.delete_key(7),
+        }
+        factory = FailOnceCreateTask(task_name, failure)
+        monkeypatch.setattr(asyncio, "create_task", factory)
+
+        if isinstance(failure, Exception):
+            with pytest.raises(AccountingError) as error:
+                await calls[task_name]()
+            assert error.value.code is AccountingErrorCode.ACCOUNTING_FAILED
+            assert "sensitive" not in repr(error.value)
+        else:
+            with pytest.raises(BaseException) as error:
+                await calls[task_name]()
+            assert error.value is failure
+
+        assert factory.coroutine is not None
+        assert factory.coroutine.cr_frame is None
+        assert service.health_snapshot().state.value == "running"
+
+        result = await calls[task_name]()
+
+        if task_name == "accounting-session-release":
+            assert result is True
+        elif task_name == "accounting-session-commit":
+            assert result is not None
+            assert result.source_status is SourceStatus.ACCEPTED
+        elif task_name == "accounting-key-update":
+            assert result is sink.records[7]
+        elif task_name == "accounting-key-delete":
+            assert result is True
+        assert service.health_snapshot().active_sessions == 0
+        await service.stop()
+
+    run_async(scenario())
+
+
+@pytest.mark.parametrize(
+    "failure",
+    (
+        RuntimeError("sensitive-liability-detail"),
+        BaseException("terminal-liability-detail"),
+    ),
+    ids=("ordinary", "terminal"),
+)
+def test_session_liability_failure_after_source_accept_is_retained(
+    failure: BaseException,
+) -> None:
+    async def scenario() -> None:
+        source = FakeSource()
+        service = _service(source, FakeSink())
+        await service.start()
+        reservation = await _reserve(service, "request-liability-failure")
+        event = replace(
+            _charge("event-liability-failure"),
+            request_id=reservation.request_id,
+        )
+        original = service._apply_session_liability
+        calls = 0
+
+        def fail_once(session_id: str, acceptance: SourceAcceptance) -> None:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise failure
+            original(session_id, acceptance)
+
+        service._apply_session_liability = fail_once  # type: ignore[method-assign]
+        recorded = _spy_record_error(service)
+
+        if isinstance(failure, Exception):
+            receipt = await asyncio.wait_for(service.commit(reservation, event), timeout=1)
+            assert receipt is not None
+            assert receipt.source_status is SourceStatus.RECOVERED
+            assert recorded[0] == (AccountingErrorCode.ACCOUNTING_FAILED, False)
+            assert service.health_snapshot().state.value == "running"
+            await service.stop()
+        else:
+            with pytest.raises(BaseException) as error:
+                await service.commit(reservation, event)
+            assert error.value is failure
+            assert recorded[0] == (AccountingErrorCode.ACCOUNTING_FAILED, True)
+            assert service.health_snapshot().state.value == "failed"
+            assert source.accept_calls == [event.event_id]
+
+    run_async(scenario())
+
+
+def test_source_accept_terminal_error_is_retained_and_fails_closed() -> None:
+    async def scenario() -> None:
+        source = FakeSource()
+        service = _service(source, FakeSink())
+        await service.start()
+        terminal = BaseException("terminal-source-accept-detail")
+        source.accept_error = terminal
+        recorded = _spy_record_error(service)
+
+        with pytest.raises(BaseException) as error:
+            await service.record(_charge("event-source-terminal"))
+
+        assert error.value is terminal
+        assert recorded[0] == (AccountingErrorCode.ACCOUNTING_FAILED, True)
+        snapshot = service.health_snapshot()
+        assert snapshot.state.value == "failed"
+        assert snapshot.pending_source_events == 1
+        assert any(key[0] == "event-source-terminal" for key in service._retained)
+
+    run_async(scenario())
+
+
+def test_start_drain_terminal_error_preserves_identity_and_fails() -> None:
+    async def scenario() -> None:
+        source = FakeSource()
+        terminal = BaseException("terminal-start-drain-detail")
+        source.list_error = terminal
+        service = _service(source, FakeSink())
+
+        with pytest.raises(BaseException) as error:
+            await service.start()
+
+        assert error.value is terminal
+        snapshot = service.health_snapshot()
+        assert snapshot.state.value == "failed"
+        assert snapshot.accepting is False
+        assert snapshot.last_error_code is AccountingErrorCode.ACCOUNTING_FAILED
+
+    run_async(scenario())
+
+
+@pytest.mark.parametrize(
+    ("admission", "cleanup", "expected"),
+    (
+        (RuntimeError("sensitive-admission"), BaseException("terminal-cleanup"), "cleanup"),
+        (BaseException("terminal-admission"), BaseException("terminal-cleanup"), "admission"),
+        (BaseException("terminal-admission"), RuntimeError("sensitive-cleanup"), "admission"),
+        (
+            RuntimeError("sensitive-admission"),
+            AccountingError(AccountingErrorCode.SOURCE_WRITE_FAILED),
+            "sanitized",
+        ),
+        (RuntimeError("sensitive-admission"), RuntimeError("sensitive-cleanup"), "sanitized"),
+    ),
+    ids=("cleanup-terminal", "both-terminal", "admission-terminal", "cleanup-typed", "both-ordinary"),
+)
+def test_reserve_cleanup_terminal_error_wins_over_ordinary_admission_error(
+    admission: BaseException,
+    cleanup: BaseException,
+    expected: str,
+) -> None:
+    class FailingAdmissionLimiter(RateLimiter):
+        def admit_request(self, request_id, key_id, *, rpm_limit, tpm_limit) -> str | None:
+            del request_id, key_id, rpm_limit, tpm_limit
+            raise admission
+
+    class FailingReleaseLedger(UsdBudgetLedger):
+        def release_request(self, request_id: str, key_id: int) -> bool:
+            del request_id, key_id
+            raise cleanup
+
+    async def scenario() -> None:
+        service = _service(
+            FakeSource(),
+            FakeSink(),
+            budget_ledger=FailingReleaseLedger(),
+            rate_limiter=FailingAdmissionLimiter(),
+        )
+        await service.start()
+
+        with pytest.raises(BaseException) as error:
+            await _reserve(service, "request-reserve-cleanup")
+
+        if expected == "cleanup":
+            assert error.value is cleanup
+            assert error.value.__suppress_context__ is True
+        elif expected == "admission":
+            assert error.value is admission
+        else:
+            assert isinstance(error.value, AccountingError)
+            assert error.value.code is AccountingErrorCode.ACCOUNTING_FAILED
+            assert "sensitive" not in repr(error.value)
+        assert service.health_snapshot().active_sessions == 0
+
+    run_async(scenario())
+
+
+@pytest.mark.parametrize(
+    ("ledger_error", "limiter_error", "expected"),
+    (
+        (RuntimeError("sensitive-ledger"), BaseException("terminal-limiter"), "limiter"),
+        (BaseException("terminal-ledger"), BaseException("terminal-limiter"), "ledger"),
+        (BaseException("terminal-ledger"), RuntimeError("sensitive-limiter"), "ledger"),
+        (AccountingError(AccountingErrorCode.SOURCE_WRITE_FAILED), RuntimeError("sensitive-limiter"), "ledger"),
+        (RuntimeError("sensitive-ledger"), RuntimeError("sensitive-limiter"), "sanitized"),
+    ),
+    ids=("limiter-terminal", "both-terminal", "ledger-terminal", "ledger-typed", "both-ordinary"),
+)
+def test_failed_session_cleanup_prefers_terminal_error(
+    ledger_error: BaseException,
+    limiter_error: BaseException,
+    expected: str,
+) -> None:
+    class FailingReleaseLedger(UsdBudgetLedger):
+        def release_request(self, request_id: str, key_id: int) -> bool:
+            del request_id, key_id
+            raise ledger_error
+
+    class FailingAttributeLimiter(RateLimiter):
+        def attribute_request_tokens(self, request_id: str, key_id: int, tokens: int) -> bool:
+            del request_id, key_id, tokens
+            raise limiter_error
+
+    async def scenario() -> None:
+        service = _service(
+            FakeSource(),
+            FakeSink(),
+            budget_ledger=FailingReleaseLedger(),
+            rate_limiter=FailingAttributeLimiter(),
+        )
+        await service.start()
+        reservation = await _reserve(service, "request-failed-cleanup")
+
+        with pytest.raises(BaseException) as error:
+            await service.release(reservation)
+
+        if expected == "limiter":
+            assert error.value is limiter_error
+        elif expected == "ledger":
+            assert error.value is ledger_error
+        else:
+            assert isinstance(error.value, AccountingError)
+            assert error.value.code is AccountingErrorCode.ACCOUNTING_FAILED
+            assert "sensitive" not in repr(error.value)
+        assert service.health_snapshot().active_sessions == 0
+
+    run_async(scenario())
+
+
+@pytest.mark.parametrize(
+    "failure",
+    (
+        RuntimeError("sensitive-tombstone-detail"),
+        BaseException("terminal-tombstone-detail"),
+    ),
+    ids=("ordinary", "terminal"),
+)
+def test_delete_key_sink_error_clears_fence_and_allows_retry(failure: BaseException) -> None:
+    class FailOnceDeleteSink(FakeSink):
+        def __init__(self) -> None:
+            super().__init__()
+            self.delete_failure: BaseException | None = failure
+
+        def delete_to_accounting_tombstone(self, key_id: int, *, deleted_at: datetime) -> bool:
+            error, self.delete_failure = self.delete_failure, None
+            if error is not None:
+                raise error
+            return super().delete_to_accounting_tombstone(key_id, deleted_at=deleted_at)
+
+    async def scenario() -> None:
+        sink = FailOnceDeleteSink()
+        sink.records[7] = _key_record()
+        service = _service(FakeSource(), sink)
+        await service.start()
+
+        if isinstance(failure, Exception):
+            with pytest.raises(AccountingError) as error:
+                await service.delete_key(7)
+            assert error.value.code is AccountingErrorCode.PROJECTION_WRITE_FAILED
+            assert "sensitive" not in repr(error.value)
+        else:
+            with pytest.raises(BaseException) as error:
+                await service.delete_key(7)
+            assert error.value is failure
+
+        assert 7 not in service._key_fences
+        assert await service.delete_key(7) is True
+        assert service.health_snapshot().state.value == "running"
         await service.stop()
 
     run_async(scenario())

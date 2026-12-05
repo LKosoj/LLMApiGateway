@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import httpx
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
-from .web_engine_errors import (
+from ...services.web_engine_errors import (
     AuthError,
     BotWallError,
     InvalidResponseError,

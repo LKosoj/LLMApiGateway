@@ -154,7 +154,7 @@ class DispatchCompressIntegrationTests(unittest.TestCase):
         return fake
 
     @patch("llm_gateway_core.services.token_compression.compress_messages", wraps=compress_messages)
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -208,7 +208,7 @@ class DispatchCompressIntegrationTests(unittest.TestCase):
         self.assertTrue(_kwargs.get("enabled", _args[1] if len(_args) > 1 else None))
 
     @patch("llm_gateway_core.services.token_compression.compress_messages", wraps=compress_messages)
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")

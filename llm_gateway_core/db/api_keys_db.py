@@ -26,7 +26,7 @@ import sqlite3
 from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from typing import Any, TypeVar
 
 import aiosqlite
@@ -205,10 +205,10 @@ def compute_next_budget_reset(period: str, *, now: datetime | None = None) -> st
 
 
 def _normalize_utc_datetime(moment: datetime | None = None) -> datetime:
-    value = moment or datetime.now(timezone.utc)
+    value = moment or datetime.now(UTC)
     if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
 
 
 def _utc_now_iso() -> str:
@@ -252,7 +252,7 @@ def _row_to_record(row: sqlite3.Row | aiosqlite.Row | dict) -> ApiKeyRecord:
 def _accounting_timestamp(value: object) -> str:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         raise AccountingValidationError
-    return value.astimezone(timezone.utc).isoformat()
+    return value.astimezone(UTC).isoformat()
 
 
 def _validate_persisted_accounting_timestamp(value: object) -> None:
@@ -269,7 +269,7 @@ def _validate_persisted_accounting_timestamp(value: object) -> None:
     if (
         parsed.tzinfo is None
         or parsed.utcoffset() is None
-        or parsed.astimezone(timezone.utc).isoformat() != value
+        or parsed.astimezone(UTC).isoformat() != value
     ):
         raise AccountingError(AccountingErrorCode.PROJECTION_WRITE_FAILED)
 
@@ -432,7 +432,7 @@ def _parse_accounting_audit_timestamp(value: object) -> datetime:
         raise AccountingError(AccountingErrorCode.SCHEMA_MISMATCH) from None
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise AccountingError(AccountingErrorCode.SCHEMA_MISMATCH)
-    normalized = parsed.astimezone(timezone.utc)
+    normalized = parsed.astimezone(UTC)
     if normalized.isoformat() != value:
         raise AccountingError(AccountingErrorCode.SCHEMA_MISMATCH)
     return normalized
@@ -478,7 +478,7 @@ def _close_accounting_audit_connection(
                 primary_error,
                 Exception,
             ):
-                raise close_error.with_traceback(close_error.__traceback__)
+                raise close_error.with_traceback(close_error.__traceback__)  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
             return
         if isinstance(close_error, Exception):
             raise AccountingError(AccountingErrorCode.RECONCILE_FAILED) from None
@@ -1410,7 +1410,7 @@ class ApiKeysDB:
                                 secondary_error = exc
 
                 if not isinstance(commit_error, Exception):
-                    raise commit_error.with_traceback(commit_error.__traceback__)
+                    raise commit_error.with_traceback(commit_error.__traceback__)  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
                 if secondary_error is not None:
                     if not isinstance(secondary_error, Exception):
                         raise secondary_error.with_traceback(
@@ -1603,7 +1603,6 @@ class ApiKeysDB:
             isinstance(limit, bool)
             or not isinstance(limit, int)
             or not 1 <= limit <= ACCOUNTING_AUDIT_MAX_PAGE_SIZE
-            or (since is not None and before is not None)
         ):
             raise AccountingValidationError
         if after_event_id is not None:
@@ -1621,11 +1620,18 @@ class ApiKeysDB:
         ):
             raise AccountingValidationError
 
+        if since is not None and before is not None and since >= before:
+            raise AccountingValidationError
+
         params: dict[str, object] = {
             "after_event_id": after_event_id or "",
             "limit": limit,
         }
-        if since is not None:
+        if since is not None and before is not None:
+            time_clause = "WHERE applied_at >= :since AND applied_at < :before"
+            params["since"] = _accounting_timestamp(since)
+            params["before"] = _accounting_timestamp(before)
+        elif since is not None:
             time_clause = "WHERE applied_at >= :boundary"
             params["boundary"] = _accounting_timestamp(since)
         elif before is not None:
@@ -1664,6 +1670,125 @@ class ApiKeysDB:
             raise
         finally:
             if conn is not None:
+                _close_accounting_audit_connection(conn, primary_error=primary_error)
+
+    def list_applied_accounting_event_ids_before(
+        self,
+        *,
+        before: datetime,
+        limit: int,
+        after_event_id: str | None = None,
+    ) -> tuple[str, ...]:
+        """Page receipt ids applied before ``before`` in binary id order."""
+
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= ACCOUNTING_AUDIT_MAX_PAGE_SIZE
+            or not isinstance(before, datetime)
+            or before.tzinfo is None
+            or before.utcoffset() is None
+        ):
+            raise AccountingValidationError
+        if after_event_id is not None:
+            after_event_id = _validate_accounting_audit_event_id(after_event_id)
+
+        conn: sqlite3.Connection | None = None
+        primary_error: BaseException | None = None
+        try:
+            conn = accounting_schema.open_accounting_runtime_connection(
+                self.db_path,
+                enable_foreign_keys=False,
+            )
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT event_id FROM applied_accounting_events
+                WHERE applied_at < :before
+                  AND event_id COLLATE BINARY > :after_event_id
+                ORDER BY event_id COLLATE BINARY
+                LIMIT :limit
+                """,
+                {
+                    "before": _accounting_timestamp(before),
+                    "after_event_id": after_event_id or "",
+                    "limit": limit,
+                },
+            ).fetchall()
+            return tuple(
+                _validate_accounting_audit_event_id(row["event_id"])
+                for row in rows
+            )
+        except AccountingError as exc:
+            primary_error = exc
+            raise
+        except Exception:
+            primary_error = AccountingError(AccountingErrorCode.RECONCILE_FAILED)
+            raise primary_error from None
+        except BaseException as exc:
+            primary_error = exc
+            raise
+        finally:
+            if conn is not None:
+                _close_accounting_audit_connection(conn, primary_error=primary_error)
+
+    def delete_applied_accounting_events(
+        self,
+        *,
+        event_ids: tuple[str, ...],
+        before: datetime,
+    ) -> int:
+        """Delete receipts by id; ``before`` guards against deleting fresh receipts."""
+
+        if (
+            type(event_ids) is not tuple
+            or len(event_ids) > ACCOUNTING_AUDIT_MAX_PAGE_SIZE
+            or not isinstance(before, datetime)
+            or before.tzinfo is None
+            or before.utcoffset() is None
+        ):
+            raise AccountingValidationError
+        event_ids = tuple(
+            _validate_accounting_audit_event_id(event_id) for event_id in event_ids
+        )
+        if not event_ids:
+            return 0
+
+        conn: sqlite3.Connection | None = None
+        primary_error: BaseException | None = None
+        try:
+            conn = accounting_schema.open_accounting_runtime_connection(
+                self.db_path,
+                enable_foreign_keys=False,
+            )
+            conn.execute("BEGIN IMMEDIATE")
+            placeholders = ", ".join("?" for _ in event_ids)
+            cursor = conn.execute(
+                f"""
+                DELETE FROM applied_accounting_events
+                WHERE event_id IN ({placeholders}) AND applied_at < ?
+                """,
+                (*event_ids, _accounting_timestamp(before)),
+            )
+            deleted = cursor.rowcount
+            accounting_schema.commit_accounting_transaction(conn)
+            return deleted
+        except AccountingError as exc:
+            primary_error = exc
+            raise
+        except Exception:
+            primary_error = AccountingError(AccountingErrorCode.RECONCILE_FAILED)
+            raise primary_error from None
+        except BaseException as exc:
+            primary_error = exc
+            raise
+        finally:
+            if conn is not None:
+                if primary_error is not None and conn.in_transaction:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
                 _close_accounting_audit_connection(conn, primary_error=primary_error)
 
     def get_accounting_owner_states(

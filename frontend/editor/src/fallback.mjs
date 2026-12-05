@@ -268,6 +268,8 @@ export function registerFallback(ctx) {
         const stripThinkTagsCheckbox = ruleCard.querySelector('.strip-think-tags-checkbox');
         const compressToolResultsCheckbox = ruleCard.querySelector('.compress-tool-results-checkbox');
         const toolCallRescueCheckbox = ruleCard.querySelector('.tool-call-rescue-checkbox');
+        const validateResponseSchemaCheckbox = ruleCard.querySelector('.validate-response-schema-checkbox');
+        const strategySelect = ruleCard.querySelector('.strategy-select');
         const maxTotalAttemptsInput = ruleCard.querySelector('.max-total-attempts-input');
         const contextOverflowEnabledCheckbox = ruleCard.querySelector('.context-overflow-enabled-checkbox');
         const contextOverflowRuleSlot = ruleCard.querySelector('.context-overflow-rule-slot');
@@ -291,6 +293,8 @@ export function registerFallback(ctx) {
             strip_think_tags: Boolean(stripThinkTagsCheckbox?.checked),
             compress_tool_results: Boolean(compressToolResultsCheckbox?.checked),
             tool_call_rescue: Boolean(toolCallRescueCheckbox?.checked),
+            validate_response_schema: Boolean(validateResponseSchemaCheckbox?.checked),
+            strategy: strategySelect?.value || 'ordered',
             fallback_models: fallbackRows.map(normalizeFallbackModelForSave),
         };
 
@@ -372,6 +376,8 @@ export function registerFallback(ctx) {
             const stripThinkTagsCheckbox = ruleCard.querySelector('.strip-think-tags-checkbox');
             const compressToolResultsCheckbox = ruleCard.querySelector('.compress-tool-results-checkbox');
             const toolCallRescueCheckbox = ruleCard.querySelector('.tool-call-rescue-checkbox');
+            const validateResponseSchemaCheckbox = ruleCard.querySelector('.validate-response-schema-checkbox');
+            const strategySelect = ruleCard.querySelector('.strategy-select');
             const maxTotalAttemptsInput = ruleCard.querySelector('.max-total-attempts-input');
             const contextOverflowEnabledCheckbox = ruleCard.querySelector('.context-overflow-enabled-checkbox');
             const contextOverflowRuleSlot = ruleCard.querySelector('.context-overflow-rule-slot');
@@ -384,6 +390,8 @@ export function registerFallback(ctx) {
                 strip_think_tags: Boolean(stripThinkTagsCheckbox?.checked),
                 compress_tool_results: Boolean(compressToolResultsCheckbox?.checked),
                 tool_call_rescue: Boolean(toolCallRescueCheckbox?.checked),
+                validate_response_schema: Boolean(validateResponseSchemaCheckbox?.checked),
+                strategy: strategySelect?.value || 'ordered',
                 fallback_models: fallbackRows.map(snapshotFallbackModelState),
             };
 
@@ -675,6 +683,19 @@ export function registerFallback(ctx) {
         toolCallRescueToggle.appendChild(toolCallRescueLabel);
         titleWrap.appendChild(toolCallRescueToggle);
 
+        const validateResponseSchemaCheckbox = document.createElement('input');
+        validateResponseSchemaCheckbox.type = 'checkbox';
+        validateResponseSchemaCheckbox.className = 'validate-response-schema-checkbox';
+        validateResponseSchemaCheckbox.checked = Boolean(initialData.validate_response_schema);
+
+        const validateResponseSchemaToggle = document.createElement('label');
+        validateResponseSchemaToggle.className = 'toggle-field';
+        validateResponseSchemaToggle.appendChild(validateResponseSchemaCheckbox);
+        const validateResponseSchemaLabel = document.createElement('span');
+        ctx.bindLocalizedText(validateResponseSchemaLabel, 'editor:toggles.validateResponseSchema');
+        validateResponseSchemaToggle.appendChild(validateResponseSchemaLabel);
+        titleWrap.appendChild(validateResponseSchemaToggle);
+
         const maxTotalAttemptsInput = document.createElement('input');
         maxTotalAttemptsInput.type = 'number';
         maxTotalAttemptsInput.className = 'max-total-attempts-input';
@@ -691,6 +712,32 @@ export function registerFallback(ctx) {
                 'max-total-attempts-field',
             ),
         );
+
+        const strategySelect = ctx.createSelect('strategy-select');
+        for (const strategy of ['ordered', 'fastest', 'cheapest']) {
+            const option = document.createElement('option');
+            option.value = strategy;
+            ctx.bindLocalizedText(option, `editor:strategy.${strategy}`);
+            strategySelect.appendChild(option);
+        }
+        strategySelect.value = initialData.strategy || 'ordered';
+        const strategyField = ctx.createFieldGroup('Model Selection Strategy', strategySelect, 'strategy-field');
+        ctx.appendFieldHint(strategyField, 'editor:hints.strategy');
+        const strategyRotateHint = document.createElement('small');
+        strategyRotateHint.className = 'field-hint strategy-rotate-hint';
+        ctx.bindLocalizedText(strategyRotateHint, 'editor:hints.strategyRotateConflict');
+        strategyField.appendChild(strategyRotateHint);
+        titleWrap.appendChild(strategyField);
+
+        // The backend rejects a strategy other than "ordered" together with rotation.
+        const syncStrategyAndRotation = () => {
+            rotateModelsCheckbox.disabled = strategySelect.value !== 'ordered';
+            strategySelect.disabled = rotateModelsCheckbox.checked;
+            strategyRotateHint.hidden = !(rotateModelsCheckbox.disabled || strategySelect.disabled);
+        };
+        strategySelect.addEventListener('change', syncStrategyAndRotation);
+        rotateModelsCheckbox.addEventListener('change', syncStrategyAndRotation);
+        syncStrategyAndRotation();
 
         const removeRuleButton = document.createElement('button');
         removeRuleButton.type = 'button';

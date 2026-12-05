@@ -125,21 +125,22 @@ class CodeUnitTaskTests(unittest.TestCase):
 
         self.assertEqual(result.details["function"], function_name)
         self.assertFalse(result.details["unitTestsPassed"])
-        self.assertTrue(result.details["safeAst"])
         self.assertLess(result.points, 200)
 
-    def test_unsafe_code_is_rejected_before_execution(self):
+    def test_code_with_imports_is_executed_without_allowlist(self):
         spec = _specs(21)["code_unit_lite"]
         function_name = spec.prompt.split("def ")[1].split("(")[0]
-        unsafe_code = json.dumps({
-            "code": f"import os\n\n\ndef {function_name}(nums):\n    return 0\n",
+        importing_code = json.dumps({
+            "code": f"import math\n\n\ndef {function_name}(nums):\n    return math.floor(0)\n",
         })
 
-        result = run_async(spec.grade(unsafe_code))
+        result = run_async(spec.grade(importing_code))
 
-        self.assertFalse(result.details["safeAst"])
-        self.assertEqual(result.details["safetyError"], "unsafe_node:Import")
+        self.assertNotIn("safeAst", result.details)
+        self.assertNotIn("safetyError", result.details)
         self.assertFalse(result.details["unitTestsPassed"])
+        # The run got past the import and reached the unit-test assertion.
+        self.assertIn("AssertionError", result.details["stderr"])
 
 
 if __name__ == "__main__":

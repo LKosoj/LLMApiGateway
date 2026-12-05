@@ -17,7 +17,7 @@ import copy
 import json
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -358,6 +358,8 @@ def _build_model_fallback_configs(
             "strip_think_tags": config.get("strip_think_tags", False),
             "compress_tool_results": config.get("compress_tool_results", False),
             "tool_call_rescue": config.get("tool_call_rescue", False),
+            "validate_response_schema": config.get("validate_response_schema", False),
+            "strategy": config.get("strategy", "ordered"),
         }
         max_total_attempts = config.get("max_total_attempts")
         if max_total_attempts is not None:
@@ -379,4 +381,4 @@ def _serialize_fallback_rules(rules: list[ModelFallbackConfig]) -> bytes:
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return datetime.now(UTC).isoformat().replace("+00:00", "Z")

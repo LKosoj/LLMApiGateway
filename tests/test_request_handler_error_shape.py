@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call, patch
 
-from llm_gateway_core.api.v1.chat import _attempt_model_fallback_rule
+from llm_gateway_core.chat.entrypoints import _attempt_model_fallback_rule
 from llm_gateway_core.services.request_handler import (
     MAX_RETRY_AFTER_SECONDS,
     LocalStreamObservationError,
@@ -74,7 +74,7 @@ class RequestHandlerErrorShapeTests(unittest.TestCase):
         make_request = AsyncMock(return_value=(response, None))
 
         with patch(
-            "llm_gateway_core.api.v1.chat.make_llm_request",
+            "llm_gateway_core.chat.entrypoints.make_llm_request",
             new=make_request,
         ):
             response_data, error_detail, _attempt_number = run_async(
@@ -133,7 +133,7 @@ class RequestHandlerErrorShapeTests(unittest.TestCase):
 
         with (
             patch(
-                "llm_gateway_core.api.v1.chat.make_llm_request",
+                "llm_gateway_core.chat.entrypoints.make_llm_request",
                 new=make_request,
             ),
             patch.object(
@@ -191,7 +191,7 @@ class RequestHandlerErrorShapeTests(unittest.TestCase):
         routing_state = UpstreamRoutingState()
 
         with patch(
-            "llm_gateway_core.api.v1.chat.make_llm_request",
+            "llm_gateway_core.chat.entrypoints.make_llm_request",
             new=make_request,
         ):
             response, returned_error, _attempt_number = run_async(
@@ -282,7 +282,7 @@ class RequestHandlerErrorShapeTests(unittest.TestCase):
         fallback_events_db.insert_event = Mock()
 
         with patch(
-            "llm_gateway_core.api.v1.chat.classify_error",
+            "llm_gateway_core.chat.entrypoints.classify_error",
             return_value="unknown",
         ) as classify_error_mock:
             response_data, error_detail, attempt_number = run_async(
@@ -377,7 +377,7 @@ class RequestHandlerErrorShapeTests(unittest.TestCase):
 
         with (
             patch(
-                "llm_gateway_core.api.v1.chat.make_llm_request",
+                "llm_gateway_core.chat.entrypoints.make_llm_request",
                 new=make_request,
             ),
             patch.object(

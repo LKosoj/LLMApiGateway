@@ -1,7 +1,7 @@
 import asyncio
 import json
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -384,7 +384,7 @@ def test_routerai_video_returns_ruble_billing_with_converted_usd_cost(tmp_path, 
                 usage_db = TokensUsageDB('native-video-usage.db')
                 accepted = usage_db.accept_accounting_event(events[0])
                 assert accepted.stored_event.event.usage.native_costs == (('RUB', 2.67),)
-                assert keys.apply_spend_event(accepted.stored_event, datetime.now(timezone.utc)) is ProjectionStatus.APPLIED
+                assert keys.apply_spend_event(accepted.stored_event, datetime.now(UTC)) is ProjectionStatus.APPLIED
                 assert keys.get_by_id(key.id).spent_usd == 0.033375
                 assert usage_db.accept_accounting_event(events[1]).status == SourceStatus.DUPLICATE
                 assert (await usage_db.get_latest_usage_records())[0]['native_costs'] == {'RUB': 2.67}
@@ -454,6 +454,46 @@ def test_missing_usd_settlement_has_no_invented_charge(tmp_path, usage):
             assert events == []
             services.accounting_service.release.assert_awaited_once()
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('terminal', ['completed', 'failed'])
+def test_unfinished_task_is_listed_as_running_until_terminal_status(tmp_path, terminal):
+    statuses = ['queued', 'in_progress', terminal]
+
+    async def scenario():
+        def handler(request):
+            return httpx.Response(200, json={'id': 'job-1', 'status': statuses.pop(0)})
+        async with video_client(tmp_path, handler) as (client, services, _):
+            registry = services.active_requests_registry
+            task = (await client.post('/v1/videos', json=BODY)).json()
+            [record] = registry.list_records(api_key_id=7)
+            assert record['request_id'] == f"video:{task['id']}"
+            assert record['status'] == 'running'
+            assert (record['operation'], record['gateway_model']) == ('video_generation', MODEL)
+            assert (record['provider'], record['model']) == ('bettertoken', 'wan3.0-video')
+            await client.get(task['polling_url'])
+            assert len(registry.list_records()) == 1
+            await client.get(task['polling_url'])
+            assert registry.list_records() == []
+    asyncio.run(scenario())
+
+
+def test_billing_in_unexpected_currency_is_logged(tmp_path, caplog):
+    async def scenario():
+        def handler(request):
+            return httpx.Response(200, json={
+                'id': 'done', 'status': 'completed', 'billing': {'currency': 'RUB', 'net_amount': '20.58'},
+            })
+        async with video_client(tmp_path, handler) as (client, _, events):
+            response = await client.post('/v1/videos', json=BODY)
+            assert response.json()['usage']['cost'] is None
+            assert events == []
+    with caplog.at_level('WARNING', logger=videos.logger.name):
+        asyncio.run(scenario())
+    assert any(
+        'bettertoken' in record.getMessage() and 'RUB' in record.getMessage() and 'USD' in record.getMessage()
+        for record in caplog.records
+    )
 
 
 def test_cost_resolver_zero_priority_and_invalid_values():

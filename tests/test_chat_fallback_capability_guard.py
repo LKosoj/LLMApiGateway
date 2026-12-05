@@ -64,7 +64,7 @@ class ChatFallbackCapabilityGuardTests(unittest.TestCase):
             ],
         }
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -133,7 +133,7 @@ class ChatFallbackCapabilityGuardTests(unittest.TestCase):
             "vision-model",
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -198,7 +198,7 @@ class ChatFallbackCapabilityGuardTests(unittest.TestCase):
         )
         self.assertEqual(make_llm_request_mock.await_count, 0)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -265,7 +265,7 @@ class ChatFallbackCapabilityGuardTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), _valid_completion_response("context-fallback-success"))
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -321,7 +321,7 @@ class ChatFallbackCapabilityGuardTests(unittest.TestCase):
             "provider-model",
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.ModelRotationDB", return_value=Mock(get_next_model_index=AsyncMock(return_value=0)))
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")

@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 from contextlib import ExitStack, contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -187,7 +187,7 @@ def _install_deep_research_accounting(request: Request, services):
     handle, token = DeepResearchContextTokenCodec.create_process_local().issue_parent(
         reservation=context.reservation,
         gateway_model=DEEP_RESEARCH_MODEL,
-        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
     child_receipt = AccountingReceipt(
         source_status=SourceStatus.ACCEPTED,

@@ -144,7 +144,7 @@ class ModelsRuntimeConfigTests(unittest.TestCase):
             "Bearer DIRECT-KEY",
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     def test_models_and_chat_use_same_fallback_provider(self, make_llm_request_mock):
         headers = {"Authorization": "Bearer test-gateway-key"}
         make_llm_request_mock.return_value = (

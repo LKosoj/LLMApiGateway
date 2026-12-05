@@ -128,6 +128,49 @@ class SettingsEnvPriorityTests(unittest.TestCase):
                 os.environ[var_name] = original_value
             importlib.reload(settings_module)
 
+    def test_usd_budget_admission_floor_is_non_negative_float_on_reload(self):
+        settings_module = importlib.import_module(SETTINGS_MODULE_NAME)
+        dotenv_patcher = patch.object(
+            environment,
+            "PROJECT_DOTENV",
+            PROJECT_ROOT / ".env.absent",
+        )
+        dotenv_patcher.start()
+        self.addCleanup(dotenv_patcher.stop)
+        environment.load_application_environment.cache_clear()
+        self.addCleanup(environment.load_application_environment.cache_clear)
+        var_name = "USD_BUDGET_ADMISSION_FLOOR"
+        original_value = os.environ.get(var_name)
+        try:
+            os.environ.pop(var_name, None)
+            reloaded = importlib.reload(settings_module)
+            self.assertEqual(reloaded.settings.usd_budget_admission_floor, 0.01)
+
+            for raw_value, expected in (("0", 0.0), ("0.5", 0.5)):
+                with (
+                    self.subTest(raw_value=raw_value),
+                    patch.dict(os.environ, {var_name: raw_value}, clear=False),
+                ):
+                    reloaded = importlib.reload(settings_module)
+                    self.assertEqual(reloaded.settings.usd_budget_admission_floor, expected)
+
+            for invalid in ("-1", "nan", "abc"):
+                with (
+                    self.subTest(invalid=invalid),
+                    patch.dict(os.environ, {var_name: invalid}, clear=False),
+                    self.assertRaisesRegex(
+                        ValueError,
+                        f"key={var_name} reason=non_negative_finite_number_required",
+                    ),
+                ):
+                    importlib.reload(settings_module)
+        finally:
+            if original_value is None:
+                os.environ.pop(var_name, None)
+            else:
+                os.environ[var_name] = original_value
+            importlib.reload(settings_module)
+
     def test_upload_limits_are_strict_and_cross_validated_on_reload(self):
         settings_module = importlib.import_module(SETTINGS_MODULE_NAME)
         names = (
@@ -290,6 +333,64 @@ class SettingsEnvPriorityTests(unittest.TestCase):
                 self.assertRaisesRegex(
                     ValueError,
                     "JSON_RESPONSE_MAX_BYTES.*JSON_RESPONSE_INFLIGHT_MAX_BYTES",
+                ),
+            ):
+                importlib.reload(settings_module)
+        finally:
+            for name, original_value in original_values.items():
+                if original_value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = original_value
+            importlib.reload(settings_module)
+
+    def test_accounting_retention_days_rejects_non_positive(self):
+        settings_module = importlib.import_module(SETTINGS_MODULE_NAME)
+        names = ("ACCOUNTING_RETENTION_DAYS", "ACCOUNTING_AUDIT_WINDOW_DAYS")
+        original_values = {name: os.environ.get(name) for name in names}
+        try:
+            for name in names:
+                os.environ.pop(name, None)
+            reloaded_module = importlib.reload(settings_module)
+            self.assertEqual(reloaded_module.settings.accounting_retention_days, 180)
+            self.assertEqual(reloaded_module.settings.accounting_audit_window_days, 30)
+            for name in names:
+                for invalid in ("0", "-1", "not-a-number"):
+                    with (
+                        self.subTest(name=name, invalid=invalid),
+                        patch.dict(os.environ, {name: invalid}, clear=False),
+                        self.assertRaisesRegex(ValueError, name),
+                    ):
+                        importlib.reload(settings_module)
+        finally:
+            for name, original_value in original_values.items():
+                if original_value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = original_value
+            importlib.reload(settings_module)
+
+    def test_accounting_audit_window_must_leave_two_days_margin(self):
+        settings_module = importlib.import_module(SETTINGS_MODULE_NAME)
+        names = ("ACCOUNTING_RETENTION_DAYS", "ACCOUNTING_AUDIT_WINDOW_DAYS")
+        original_values = {name: os.environ.get(name) for name in names}
+        try:
+            with patch.dict(
+                os.environ,
+                {"ACCOUNTING_RETENTION_DAYS": "100", "ACCOUNTING_AUDIT_WINDOW_DAYS": "98"},
+                clear=False,
+            ):
+                reloaded_module = importlib.reload(settings_module)
+                self.assertEqual(reloaded_module.settings.accounting_audit_window_days, 98)
+            with (
+                patch.dict(
+                    os.environ,
+                    {"ACCOUNTING_RETENTION_DAYS": "100", "ACCOUNTING_AUDIT_WINDOW_DAYS": "99"},
+                    clear=False,
+                ),
+                self.assertRaisesRegex(
+                    ValueError,
+                    "ACCOUNTING_AUDIT_WINDOW_DAYS.*ACCOUNTING_RETENTION_DAYS",
                 ),
             ):
                 importlib.reload(settings_module)

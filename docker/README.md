@@ -21,8 +21,11 @@ This directory contains the Docker implementation for the LLM Gateway project.
 1. Edit the root configuration sources before initialization. Both
    `providers.json` and `models_fallback_rules.json` are mandatory. Operations,
    Fusion, Router, and Model Rules are optional; the container materializes
-   their canonical empty shapes when they are absent.
+   their canonical empty shapes when they are absent. Live configs are not
+   tracked in git: copy the templates from `examples/config/` first (`-n` keeps
+   existing files), then remove unused providers or set their `${VAR}` keys.
    ```bash
+   cp -n examples/config/*.json .
    nano providers.json models_fallback_rules.json
    ```
 

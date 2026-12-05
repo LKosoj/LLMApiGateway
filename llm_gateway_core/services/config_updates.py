@@ -513,7 +513,7 @@ class ConfigUpdateCoordinator:
                                 and isinstance(primary, Exception)
                             ):
                                 primary = backup_error
-                        raise primary
+                        raise primary  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
 
                 comments_backup_name: str | None = None
                 postpublish_terminal: BaseException | None = None
@@ -634,7 +634,7 @@ class ConfigUpdateCoordinator:
                 cleanup_terminal = await self._close_candidate(candidate)
                 if cleanup_terminal is not None and isinstance(replacement, Exception):
                     replacement = cleanup_terminal
-            raise replacement
+            raise replacement  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
         finally:
             self._finish_update()
 
@@ -783,7 +783,7 @@ class ConfigUpdateCoordinator:
                     Exception,
                 ):
                     replacement = cleanup_terminal
-            raise replacement
+            raise replacement  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
         finally:
             self._finish_update()
 

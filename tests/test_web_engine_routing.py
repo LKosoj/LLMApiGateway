@@ -3,7 +3,7 @@ import asyncio
 import httpx
 import pytest
 
-from llm_gateway_core.api.v1.web_engine_errors import (
+from llm_gateway_core.services.web_engine_errors import (
     AuthError,
     BotWallError,
     FreeEngineError,

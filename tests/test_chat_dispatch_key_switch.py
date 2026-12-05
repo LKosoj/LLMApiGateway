@@ -96,7 +96,7 @@ class _KeySwitchScenario:
         openrouter_service_cls = stack.enter_context(patch("main.OpenRouterFreeModelsService"))
         fallback_eval_service_cls = stack.enter_context(patch("main.FallbackModelEvalService"))
         self.make_llm_request = stack.enter_context(
-            patch("llm_gateway_core.api.v1.chat.make_llm_request")
+            patch("llm_gateway_core.chat.entrypoints.make_llm_request")
         )
 
         loader = Mock()
@@ -298,6 +298,29 @@ class KeySwitchTests(unittest.TestCase):
             self.assertEqual(entry["provider"], "groq")
             self.assertEqual(entry["error_class"], "http_429")
             self.assertEqual(entry["http_status"], 429)
+
+    def test_key_switch_runs_before_long_retry_after_skip(self):
+        providers_config = {"groq": _two_key_groq_provider()}
+        fallback_models = [
+            {
+                "provider": "groq",
+                "model": "groq-model",
+                "retry_count": 2,
+                "use_provider_order_as_fallback": False,
+            }
+        ]
+
+        async def fake_make_llm_request(*_args, **kwargs):
+            return None, RequestErrorDetail("Rate limit exceeded", status_code=429, retry_after=60.0)
+
+        with _KeySwitchScenario(providers_config, fallback_models, fake_make_llm_request) as scenario:
+            response = scenario.post_chat()
+
+        self.assertEqual(response.status_code, 503)
+        # The key switch happens first; the long Retry-After then stops the
+        # rule without sleeping or a third attempt.
+        self.assertEqual(scenario.make_llm_request.await_count, 2)
+        self.assertNotEqual(scenario.auth_headers[0], scenario.auth_headers[1])
 
     def test_total_attempts_budget_caps_key_switch_too(self):
         providers_config = {"groq": _two_key_groq_provider()}

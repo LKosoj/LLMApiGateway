@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from unittest.mock import create_autospec, patch
 
 from llm_gateway_core.api.v1 import audio, images
@@ -22,7 +22,7 @@ def install_images_audio_accounting_passthrough(stack: ExitStack) -> None:
         model=None,
         usage=AccountingUsage(),
         cost_source=CostSource.OPERATION_DEFAULT,
-        occurred_at=datetime.now(timezone.utc),
+        occurred_at=datetime.now(UTC),
     )
     accounting_service = create_autospec(
         AccountingService,

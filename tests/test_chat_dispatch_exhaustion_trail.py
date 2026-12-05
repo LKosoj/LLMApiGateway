@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from fastapi.testclient import TestClient
 
 import main
-from llm_gateway_core.api.v1.chat_dispatch import (
+from llm_gateway_core.chat.dispatch import (
     _build_attempt_trail,
     _min_retry_after_seconds,
 )
@@ -175,7 +175,7 @@ class ExhaustedFallbackIntegrationTests(unittest.TestCase):
                     headers={"Authorization": "Bearer test-gateway-key"},
                 )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -208,7 +208,7 @@ class ExhaustedFallbackIntegrationTests(unittest.TestCase):
         body = response.json()
         self.assertIn("Bearer [redacted]", body["detail"])
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -257,7 +257,7 @@ class ExhaustedFallbackIntegrationTests(unittest.TestCase):
         raw_fingerprint = fingerprint_api_key("DIRECT-KEY-1")
         self.assertNotIn(raw_fingerprint, response.text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -292,7 +292,7 @@ class ExhaustedFallbackIntegrationTests(unittest.TestCase):
         self.assertEqual(body["attempts"][0]["error_class"], "http_429")
         self.assertEqual(body["attempts"][0]["http_status"], 429)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")

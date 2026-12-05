@@ -5,7 +5,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 import pytest
@@ -86,7 +86,7 @@ def _charge(
         model=model,
         usage=usage or _usage(),
         cost_source=cost_source,
-        occurred_at=occurred_at or datetime(2026, 7, 13, 10, 0, tzinfo=timezone.utc),
+        occurred_at=occurred_at or datetime(2026, 7, 13, 10, 0, tzinfo=UTC),
         request_id=request_id,
         parent_event_id=parent_event_id,
         components=components,
@@ -107,7 +107,7 @@ def _rollup(event_id: str, children: tuple[AccountingEvent, ...]) -> AccountingE
         model=None,
         usage=AccountingUsage(),
         cost_source=CostSource.RECEIPT_ROLLUP,
-        occurred_at=datetime(2026, 7, 13, 10, 5, tzinfo=timezone.utc),
+        occurred_at=datetime(2026, 7, 13, 10, 5, tzinfo=UTC),
         child_event_ids=tuple(child.event_id for child in children),
         child_fingerprints=tuple(child.billing_fingerprint for child in children),
     )
@@ -198,7 +198,7 @@ def _inject_source_close_failure(
 def test_accept_charge_persists_one_exact_reconstructable_source_transaction(
     source_db: TokensUsageDB,
 ) -> None:
-    occurred_at = datetime(2026, 7, 13, 11, 12, 13, 456789, tzinfo=timezone.utc)
+    occurred_at = datetime(2026, 7, 13, 11, 12, 13, 456789, tzinfo=UTC)
     event = _charge("event-charge", occurred_at=occurred_at, request_id="request-first")
 
     result = source_db.accept_accounting_event(event)
@@ -529,7 +529,7 @@ def test_corrupt_projection_metadata_fails_before_duplicate_classification(
 ) -> None:
     event = _charge("event-corrupt-projection-metadata")
     source_db.accept_accounting_event(event)
-    projected_at = datetime(2026, 7, 13, 12, 6, tzinfo=timezone.utc)
+    projected_at = datetime(2026, 7, 13, 12, 6, tzinfo=UTC)
     with sqlite3.connect(source_db.db_path) as conn:
         conn.execute(
             """
@@ -784,7 +784,7 @@ def test_ambiguous_commit_recovery_survives_primary_connection_close_failure(
         assert result.stored_event.event == event
         assert _table_counts(source_db) == (1, 1, 0, 0)
     else:
-        projected_at = datetime(2026, 7, 13, 12, 7, tzinfo=timezone.utc)
+        projected_at = datetime(2026, 7, 13, 12, 7, tzinfo=UTC)
         mark = source_db.mark_accounting_event_projected(
             event.event_id,
             event.billing_fingerprint,
@@ -818,7 +818,7 @@ def test_ambiguous_projection_ack_commit_recovers_exact_mark(
 ) -> None:
     event = _charge("event-ambiguous-ack")
     source_db.accept_accounting_event(event)
-    projected_at = datetime(2026, 7, 13, 12, 3, tzinfo=timezone.utc)
+    projected_at = datetime(2026, 7, 13, 12, 3, tzinfo=UTC)
     real_commit = accounting_schema.commit_accounting_transaction
 
     def commit_then_raise(conn: sqlite3.Connection) -> None:
@@ -849,7 +849,7 @@ def test_ambiguous_projection_failure_commit_recovers_exact_mark(
 ) -> None:
     event = _charge("event-ambiguous-failure-mark")
     source_db.accept_accounting_event(event)
-    attempted_at = datetime(2026, 7, 13, 12, 4, tzinfo=timezone.utc)
+    attempted_at = datetime(2026, 7, 13, 12, 4, tzinfo=UTC)
     real_commit = accounting_schema.commit_accounting_transaction
 
     def commit_then_raise(conn: sqlite3.Connection) -> None:
@@ -881,7 +881,7 @@ def test_projection_failure_precommit_error_is_not_misclassified_as_recovery(
 ) -> None:
     event = _charge("event-failure-mark-precommit")
     source_db.accept_accounting_event(event)
-    attempted_at = datetime(2026, 7, 13, 12, 5, tzinfo=timezone.utc)
+    attempted_at = datetime(2026, 7, 13, 12, 5, tzinfo=UTC)
     first = source_db.mark_accounting_projection_failed(
         event.event_id,
         event.billing_fingerprint,
@@ -931,7 +931,7 @@ def test_pending_pagination_and_conditional_projection_marks_are_deterministic(
     assert [row.event.event_id for row in first_page] == ["event-a", "event-b"]
     assert [row.event.event_id for row in second_page] == ["event-c"]
 
-    attempted_at = datetime(2026, 7, 13, 12, 1, tzinfo=timezone.utc)
+    attempted_at = datetime(2026, 7, 13, 12, 1, tzinfo=UTC)
     failed = source_db.mark_accounting_projection_failed(
         "event-a",
         events[1].billing_fingerprint,
@@ -942,7 +942,7 @@ def test_pending_pagination_and_conditional_projection_marks_are_deterministic(
     assert failed.last_attempt_at == attempted_at
     assert failed.last_error_code is AccountingErrorCode.PROJECTION_WRITE_FAILED
 
-    projected_at = datetime(2026, 7, 13, 12, 2, tzinfo=timezone.utc)
+    projected_at = datetime(2026, 7, 13, 12, 2, tzinfo=UTC)
     projected = source_db.mark_accounting_event_projected(
         "event-a",
         events[1].billing_fingerprint,
@@ -977,7 +977,7 @@ def test_cleanup_removes_old_legacy_rows_but_retains_pending_accounting_source(
 ) -> None:
     event = _charge(
         "event-old-pending",
-        occurred_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+        occurred_at=datetime(2020, 1, 1, tzinfo=UTC),
     )
     source_db.accept_accounting_event(event)
     with sqlite3.connect(source_db.db_path) as conn:
@@ -996,14 +996,14 @@ def test_exact_duplicate_survives_projected_usage_retention(
 ) -> None:
     event = _charge(
         "event-old-projected",
-        occurred_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+        occurred_at=datetime(2020, 1, 1, tzinfo=UTC),
         request_id="first-request",
     )
     accepted = source_db.accept_accounting_event(event)
     source_db.mark_accounting_event_projected(
         event.event_id,
         event.billing_fingerprint,
-        datetime(2026, 7, 13, tzinfo=timezone.utc),
+        datetime(2026, 7, 13, tzinfo=UTC),
     )
 
     source_db.cleanup_old_records(retention_days=1)
@@ -1013,7 +1013,7 @@ def test_exact_duplicate_survives_projected_usage_retention(
     assert duplicate.status is SourceStatus.DUPLICATE
     assert duplicate.stored_event.usage_row_id is None
     assert duplicate.stored_event.event == event
-    assert duplicate.stored_event.projected_at == datetime(2026, 7, 13, tzinfo=timezone.utc)
+    assert duplicate.stored_event.projected_at == datetime(2026, 7, 13, tzinfo=UTC)
     with sqlite3.connect(source_db.db_path) as conn:
         assert (
             conn.execute(
@@ -1036,10 +1036,10 @@ def test_repeated_projection_mark_survives_projected_usage_retention(
 ) -> None:
     event = _charge(
         "event-retained-projection-mark",
-        occurred_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+        occurred_at=datetime(2020, 1, 1, tzinfo=UTC),
     )
     source_db.accept_accounting_event(event)
-    projected_at = datetime(2026, 7, 13, 12, 30, tzinfo=timezone.utc)
+    projected_at = datetime(2026, 7, 13, 12, 30, tzinfo=UTC)
     source_db.mark_accounting_event_projected(
         event.event_id,
         event.billing_fingerprint,
@@ -1065,10 +1065,10 @@ def test_ambiguous_projection_recovery_survives_concurrent_usage_retention(
 ) -> None:
     event = _charge(
         "event-retained-ambiguous-mark",
-        occurred_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+        occurred_at=datetime(2020, 1, 1, tzinfo=UTC),
     )
     source_db.accept_accounting_event(event)
-    projected_at = datetime(2026, 7, 13, 12, 31, tzinfo=timezone.utc)
+    projected_at = datetime(2026, 7, 13, 12, 31, tzinfo=UTC)
     real_commit = accounting_schema.commit_accounting_transaction
 
     def commit_cleanup_then_raise(conn: sqlite3.Connection) -> None:
@@ -1224,15 +1224,15 @@ def test_source_audit_page_keeps_pending_and_projected_rows_without_usage(
 ) -> None:
     projected = _charge(
         "event-a-projected",
-        occurred_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+        occurred_at=datetime(2020, 1, 1, tzinfo=UTC),
     )
     pending = _charge(
         "event-b-pending",
-        occurred_at=datetime(2020, 1, 1, tzinfo=timezone.utc),
+        occurred_at=datetime(2020, 1, 1, tzinfo=UTC),
     )
     source_db.accept_accounting_event(projected)
     source_db.accept_accounting_event(pending)
-    projected_at = datetime(2026, 7, 13, 14, 0, tzinfo=timezone.utc)
+    projected_at = datetime(2026, 7, 13, 14, 0, tzinfo=UTC)
     source_db.mark_accounting_event_projected(
         projected.event_id,
         projected.billing_fingerprint,
@@ -1498,7 +1498,7 @@ def test_source_audit_page_rejects_outgoing_links_from_charge(
 def test_get_dashboard_usage_computes_nearest_rank_percentiles(
     source_db: TokensUsageDB,
 ) -> None:
-    base = datetime(2026, 7, 14, 9, 0, tzinfo=timezone.utc)
+    base = datetime(2026, 7, 14, 9, 0, tzinfo=UTC)
     for offset, value in enumerate((100, 200, 300, 400, 500)):
         source_db.accept_accounting_event(
             _charge(

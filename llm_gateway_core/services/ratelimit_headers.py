@@ -1,7 +1,7 @@
 """Parse provider ``x-ratelimit-*`` response headers into quota observations.
 
 Pure functions only: no network I/O, no shared state. Callers (currently
-``api/v1/chat_dispatch.py``) feed the parsed observations into
+``chat/dispatch.py``) feed the parsed observations into
 ``UpstreamRoutingState.record_observed_limit()``.
 """
 

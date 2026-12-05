@@ -53,11 +53,11 @@ class OperationDispatcherRequestStateTests(unittest.TestCase):
         self.assertEqual(request.state.llmgateway_operation, "embeddings")
         self.assertEqual(request.state.llmgateway_target_path, "/embeddings")
 
-        self.assertEqual(getattr(request.state, "llmgateway_gateway_model"), "gateway/embed-small")
-        self.assertEqual(getattr(request.state, "llmgateway_provider"), "openai")
-        self.assertEqual(getattr(request.state, "llmgateway_provider_model"), "text-embedding-3-small")
-        self.assertEqual(getattr(request.state, "llmgateway_operation"), "embeddings")
-        self.assertEqual(getattr(request.state, "llmgateway_target_path"), "/embeddings")
+        self.assertEqual(request.state.llmgateway_gateway_model, "gateway/embed-small")
+        self.assertEqual(request.state.llmgateway_provider, "openai")
+        self.assertEqual(request.state.llmgateway_provider_model, "text-embedding-3-small")
+        self.assertEqual(request.state.llmgateway_operation, "embeddings")
+        self.assertEqual(request.state.llmgateway_target_path, "/embeddings")
 
     def test_set_request_state_fails_closed_when_gateway_model_is_missing(self):
         request = Request(

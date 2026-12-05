@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from uuid import uuid4
 
@@ -53,7 +53,7 @@ class VideoJobsDB:
             "gateway_model": gateway_model,
             "route": route,
             "upstream_id": upstream_id,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
             "billing_payload": None,
         }
 

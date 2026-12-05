@@ -25,6 +25,7 @@ from .schema_validation import (
     validate_route_format as _validate_route_format,
     validate_target_path as _validate_target_path,
 )
+from ..services.prompt_cache_markers import validate_provider_prompt_cache
 from ..services.payload_transform import (
     validate_payload_transform_filters,
     validate_payload_transform_object,
@@ -170,6 +171,9 @@ class ProviderDetails(BaseModel):
     # stream whose first chunk already contains the word. A later stream chunk
     # fails the client request instead of switching.
     switch_on_leading_ideograph: bool | None = None
+    # Chat only. Absent means off. ``auto`` adds cache_control markers to
+    # requests without client markers; ``models.<id>.prompt_cache`` overrides it.
+    prompt_cache: Literal["auto", "off"] | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -243,6 +247,24 @@ class ProviderDetails(BaseModel):
                         raise ValueError(f"Model '{model}' api_type must be chat_completions or responses.")
                     if self.type != "openai":
                         raise ValueError(f"Model '{model}' api_type requires an openai provider.")
+        return self
+
+    @model_validator(mode="after")
+    def validate_runtime_cost_free(self) -> "ProviderDetails":
+        # Only the cheapest strategy reads this flag; accounting keeps the rates.
+        if isinstance(self.models, Mapping):
+            for model, metadata in self.models.items():
+                if (
+                    isinstance(metadata, Mapping)
+                    and "runtime_cost_free" in metadata
+                    and not isinstance(metadata["runtime_cost_free"], bool)
+                ):
+                    raise ValueError(f"Model '{model}' runtime_cost_free must be a boolean.")
+        return self
+
+    @model_validator(mode="after")
+    def validate_prompt_cache(self) -> "ProviderDetails":
+        validate_provider_prompt_cache(self)
         return self
 
     @model_validator(mode="after")
@@ -377,6 +399,14 @@ class FallbackModelRule(BaseModel):
             return None
         return _validate_non_empty_string(value, "upstream_key_pool")
 
+FallbackStrategy = Literal["ordered", "fastest", "cheapest"]
+
+
+def _validate_strategy_with_rotation(strategy: str, rotate_models: bool) -> None:
+    if strategy != "ordered" and rotate_models:
+        raise ValueError("strategy and rotate_models are mutually exclusive.")
+
+
 class ModelFallbackConfig(BaseModel):
     gateway_model_name: str
     fallback_models: List[FallbackModelRule]
@@ -393,9 +423,18 @@ class ModelFallbackConfig(BaseModel):
 
     compress_tool_results: bool = False
     tool_call_rescue: bool = False
+    validate_response_schema: bool = False
+    # Order of fallback_models before each request; see model_selection_strategy.
+    strategy: FallbackStrategy = "ordered"
+
+    @model_validator(mode="after")
+    def validate_strategy(self) -> "ModelFallbackConfig":
+        _validate_strategy_with_rotation(self.strategy, self.rotate_models)
+        return self
 
     @field_validator(
         'rotate_models', 'dynamic_penalty', 'strip_think_tags', 'compress_tool_results', 'tool_call_rescue',
+        'validate_response_schema',
         mode='before',
     )
     def validate_rotate_models(cls, v):
@@ -447,8 +486,15 @@ class UpstreamModelPoolConfig(BaseModel):
     strip_think_tags: bool = False
     compress_tool_results: bool = False
     tool_call_rescue: bool = False
+    validate_response_schema: bool = False
     max_total_attempts: Optional[int] = None
     context_overflow_fallback: Optional[FallbackModelRule] = None
+    strategy: FallbackStrategy = "ordered"
+
+    @model_validator(mode="after")
+    def validate_strategy(self) -> "UpstreamModelPoolConfig":
+        _validate_strategy_with_rotation(self.strategy, self.rotate_models)
+        return self
 
     @field_validator("fallback_models")
     @classmethod
@@ -459,6 +505,7 @@ class UpstreamModelPoolConfig(BaseModel):
 
     @field_validator(
         "rotate_models", "dynamic_penalty", "strip_think_tags", "compress_tool_results", "tool_call_rescue",
+        "validate_response_schema",
         mode="before",
     )
     def validate_bool_fields(cls, value):

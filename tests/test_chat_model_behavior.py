@@ -1,6 +1,6 @@
 import unittest
 
-from llm_gateway_core.api.v1.chat_model_behavior import (
+from llm_gateway_core.chat.model_behavior import (
     DEGENERATE_PREVIEW_CHARS,
     ModelBehaviorFailureDetail,
     describe_degenerate_response,

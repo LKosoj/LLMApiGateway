@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 import main
 from llm_gateway_core.api.v1 import web_adapters, web_free_engines
-from llm_gateway_core.api.v1.web_engine_errors import BotWallError
+from llm_gateway_core.services.web_engine_errors import BotWallError
 from llm_gateway_core.config.loader import ConfigLoader
 from llm_gateway_core.config.settings import settings
 from llm_gateway_core.services.upstream_routing_state import UpstreamRoutingState
@@ -755,6 +755,112 @@ class WebFreeSearchTests(unittest.TestCase):
     def test_default_free_engines_exclude_searxng(self):
         default_engines = [part.strip() for part in settings.web_free_search_engines.split(",") if part.strip()]
         self.assertNotIn("searxng", default_engines)
+
+    def _run_pool(self, state, engines, outcomes):
+        return run_async(
+            web_adapters._run_free_pool(
+                state,
+                Mock(),
+                engines,
+                "topic",
+                language="en",
+                max_results=5,
+                include_domains=[],
+                exclude_domains=[],
+                outcomes=outcomes,
+            )
+        )
+
+    def test_all_engines_failing_returns_503_without_exception_text(self):
+        async def bing(client, query, max_results, *, language="en"):
+            raise BotWallError("token-SECRET")
+
+        tavily = AsyncMock(side_effect=RuntimeError("https://x/?key=SECRET"))
+        with self._client({"bing": bing}, {"tavily": tavily}) as client:
+            response = self._search(client)
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json()["detail"],
+            "All web search engines failed: bing: BotWallError, tavily: RuntimeError",
+        )
+        self.assertNotIn("SECRET", response.text)
+
+    def test_cooldown_and_failures_only_returns_503(self):
+        state = UpstreamRoutingState()
+
+        async def bing(client, query, max_results, *, language="en"):
+            raise BotWallError("bing: anti-bot challenge")
+
+        with patch.dict(web_adapters.FREE_ENGINES, {"bing": bing}, clear=True):
+            first = web_adapters._SearchEngineOutcomes()
+            self._run_pool(state, ["bing"], first)
+            second = web_adapters._SearchEngineOutcomes()
+            results = self._run_pool(state, ["bing"], second)
+
+        self.assertEqual(first.failures, {"bing": "BotWallError"})
+        self.assertEqual(results, {})
+        self.assertEqual(second.failures, {"bing": "cooldown"})
+        self.assertFalse(second.answered)
+        self.assertEqual(second.error_detail(), "All web search engines failed: bing: cooldown")
+
+    def test_one_engine_answering_empty_keeps_200_empty(self):
+        bing = _free_engine("bing", [])
+        tavily = AsyncMock(side_effect=RuntimeError("boom"))
+        with self._client({"bing": bing}, {"tavily": tavily}) as client:
+            response = self._search(client)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"], [])
+
+    def test_free_pool_timeout_counts_as_failure(self):
+        async def slow(client, query, max_results, *, language="en"):
+            await asyncio.sleep(30)
+            return [_item("https://slow.example/1")]
+
+        outcomes = web_adapters._SearchEngineOutcomes()
+        with (
+            patch.dict(web_adapters.FREE_ENGINES, {"engine": slow}, clear=True),
+            patch.object(settings, "web_free_search_budget_seconds", 0.05),
+        ):
+            results = self._run_pool(UpstreamRoutingState(), ["engine"], outcomes)
+
+        self.assertEqual(results, {})
+        self.assertEqual(outcomes.failures, {"engine": "timeout"})
+        self.assertFalse(outcomes.answered)
+
+    def test_partial_failure_with_results_returns_200(self):
+        async def bing(client, query, max_results, *, language="en"):
+            raise BotWallError("bing: anti-bot challenge")
+
+        anysearch = _free_engine("anysearch", ["https://beta.example/2"])
+        tavily = AsyncMock(return_value=[_item("https://paid.example/3")])
+        with self._client({"bing": bing, "anysearch": anysearch}, {"tavily": tavily}) as client:
+            response = self._search(client)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item["url"] for item in response.json()["data"]],
+            ["https://beta.example/2", "https://paid.example/3"],
+        )
+
+    def test_503_is_not_cached(self):
+        async def bing(client, query, max_results, *, language="en"):
+            raise BotWallError("bing: anti-bot challenge")
+
+        tavily = AsyncMock(side_effect=RuntimeError("boom"))
+        real_uncached = web_adapters._search_with_model_uncached
+        with (
+            self._client({"bing": bing}, {"tavily": tavily}, cache_ttl=120.0) as client,
+            patch.object(web_adapters, "_search_with_model_uncached", wraps=real_uncached) as uncached_spy,
+        ):
+            first = self._search(client)
+            second = self._search(client)
+
+        self.assertEqual(first.status_code, 503)
+        self.assertEqual(second.status_code, 503)
+        # Engines go to cooldown after the first failure, so count body runs, not engine calls.
+        self.assertEqual(uncached_spy.call_count, 2)
 
 
 if __name__ == "__main__":

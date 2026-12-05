@@ -8,7 +8,7 @@ upstream key, is at fault) so the fallback chain moves on instead of handing
 the client a hollow 200. Only non-streaming responses are inspected here; the
 streaming path is untouched.
 
-Modeled after ``chat_sanitizers.py``: pure functions over plain dicts, no
+Modeled after ``sanitizers.py``: pure functions over plain dicts, no
 request/DB/FastAPI state.
 """
 from __future__ import annotations
@@ -18,8 +18,8 @@ import json
 import logging
 import unicodedata
 
-from ...utils.usage_tracking import estimate_token_count
-from .chat_sanitizers import (
+from ..utils.usage_tracking import estimate_token_count
+from .sanitizers import (
     expects_json_object_response,
     extract_sanitized_json_object_content,
 )
@@ -44,6 +44,8 @@ MODEL_BEHAVIOR_FAILURE_CLASSES: frozenset[str] = frozenset(
         "upstream_provider_error",
         "leading_ideograph",
         "mixed_script_word",
+        "stream_probe_overflow",
+        "schema_mismatch",
     }
 )
 
@@ -132,7 +134,7 @@ def _detect_degenerate_openai_completion(
         # (chain-of-thought) and "content" (the actual answer); the rest of
         # the codebase already treats reasoning_content as real response
         # content (request_handler.py::_stream_chunk_has_response_content,
-        # chat_dialects.py::_openai_response_to_responses). A non-empty
+        # chat/dialects.py::_openai_response_to_responses). A non-empty
         # reasoning_content therefore isn't itself a degenerate response,
         # unless output ended because its token budget was exhausted. It also
         # must not mask a JSON-mode request that got no JSON: the client only

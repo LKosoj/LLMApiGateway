@@ -9,17 +9,24 @@ from uuid import uuid4
 from fastapi import Request
 from fastapi.responses import StreamingResponse
 
-from ...services.accounting import AccountingValidationError
-from ...services.chat_accounting import (
+from ..services.accounting import AccountingValidationError
+from ..services.chat_accounting import (
     ChatTerminalObservation,
     build_direct_chat_terminal_observation,
 )
-from ...services.request_handler import replace_streaming_response_body
-from ...services.stream_observation import SSEEvent, SSEFramer, parse_sse_json
-from ...utils.text_sanitize import sanitize_payload
-from ...utils.usage_tracking import ModelCostRates, estimate_token_count, extract_tokens_usage
-from .chat_accounting import ChatStreamDialect
-from .chat_dialects import (
+from ..services.request_handler import (
+    LocalStreamObservationError,
+    replace_streaming_response_body,
+)
+from ..services.stream_observation import SSEEvent, SSEFramer, parse_sse_json
+from ..utils.text_sanitize import sanitize_payload
+from ..utils.usage_tracking import ModelCostRates, estimate_token_count, extract_tokens_usage
+from .accounting import (
+    UPSTREAM_STREAM_TRUNCATED_CODE,
+    UPSTREAM_STREAM_TRUNCATED_MESSAGE,
+    ChatStreamDialect,
+)
+from .dialects import (
     _ANTHROPIC_STOP_REASON_TO_OPENAI_FINISH,
     _anthropic_tool_name_to_openai,
     _anthropic_usage_to_openai_usage,
@@ -27,7 +34,7 @@ from .chat_dialects import (
     _coerce_anthropic_usage_token_count,
     _map_finish_reason_to_anthropic,
 )
-from .chat_model_behavior import (
+from .model_behavior import (
     LEADING_IDEOGRAPH_FAILURE_MESSAGE,
     MIXED_SCRIPT_STREAM_FAILURE_MESSAGE,
     MIXED_SCRIPT_WORD_FAILURE_MESSAGE,
@@ -37,8 +44,8 @@ from .chat_model_behavior import (
     detect_upstream_provider_error_text,
     text_contains_ideograph,
 )
-from .chat_sanitizers import strip_think_blocks as _strip_think_blocks
-from ...services.tool_call_rescue import (
+from .sanitizers import strip_think_blocks as _strip_think_blocks
+from ..services.tool_call_rescue import (
     DIALECT_TAG_MARKERS,
     RescuedToolCall,
     RescueResult,
@@ -61,6 +68,8 @@ JSON_STREAM_CLOSING_FENCE_RE = re.compile(r"(?:\r?\n)?```[\t ]*$")
 JSON_STREAM_SUFFIX_BUFFER_SIZE = 5
 _STREAM_TEMPLATE_FIELDS = ("id", "object", "created", "model", "system_fingerprint")
 
+logger = logging.getLogger(__name__)
+
 
 def get_token_usage(chunk_data: dict) -> dict:
     """
@@ -75,14 +84,27 @@ async def detect_upstream_provider_error_stream(
     provider_model: str,
     *,
     is_anthropic_provider: bool,
+    max_buffered_bytes: int,
 ) -> tuple[StreamingResponse, ModelBehaviorFailureDetail | None]:
-    """Hold only a possible upstream-error stream until it can be classified."""
+    """Hold only a possible upstream-error stream until it can be classified.
+
+    The held bytes are not covered by the stream observation lease, so they are
+    capped by ``max_buffered_bytes``; an ambiguous stream beyond the cap fails
+    the attempt as ``stream_probe_overflow``.
+    """
+    if (
+        isinstance(max_buffered_bytes, bool)
+        or not isinstance(max_buffered_bytes, int)
+        or max_buffered_bytes <= 0
+    ):
+        raise LocalStreamObservationError("stream_event_limit_required")
     source_iterator = response.body_iterator
     buffered_chunks: list[object] = []
     framer = SSEFramer()
     text_parts: list[str] = []
     completion_tokens: object = None
     incompatible_output = False
+    buffered_bytes = 0
 
     def inspect_events(events: tuple[SSEEvent, ...]) -> None:
         nonlocal completion_tokens, incompatible_output
@@ -124,6 +146,12 @@ async def detect_upstream_provider_error_stream(
                 reasoning_content = delta.get("reasoning_content")
                 if isinstance(reasoning_content, str) and reasoning_content:
                     incompatible_output = True
+                reasoning = delta.get("reasoning")
+                if isinstance(reasoning, str) and reasoning:
+                    incompatible_output = True
+                reasoning_details = delta.get("reasoning_details")
+                if isinstance(reasoning_details, list) and reasoning_details:
+                    incompatible_output = True
                 content = delta.get("content")
                 if isinstance(content, str):
                     text_parts.append(content)
@@ -141,6 +169,7 @@ async def detect_upstream_provider_error_stream(
                 response,
                 replay_buffered_and_source(),
             ), None
+        buffered_bytes += len(chunk)
         inspect_events(framer.feed(chunk).events)
         if incompatible_output:
             return replace_streaming_response_body(
@@ -156,6 +185,16 @@ async def detect_upstream_provider_error_stream(
                 response,
                 replay_buffered_and_source(),
             ), None
+        if buffered_bytes > max_buffered_bytes:
+            logger.warning(
+                "Upstream-error probe buffer exceeded %s bytes for model '%s'; failing the attempt.",
+                max_buffered_bytes,
+                provider_model,
+            )
+            return response, ModelBehaviorFailureDetail(
+                "Upstream stream stayed ambiguous beyond the probe buffer limit.",
+                behavior_class="stream_probe_overflow",
+            )
 
     inspect_events(framer.finish().events)
     text_content = "".join(text_parts)
@@ -198,6 +237,105 @@ def _visible_stream_delta_texts(payload: object, *, is_anthropic_provider: bool)
         if isinstance(content, str):
             texts.append(content)
     return texts
+
+
+def _stream_payload_has_tool_call(payload: object, *, is_anthropic_provider: bool) -> bool:
+    if not isinstance(payload, Mapping):
+        return False
+    if is_anthropic_provider:
+        content_block = payload.get("content_block")
+        if isinstance(content_block, Mapping) and content_block.get("type") == "tool_use":
+            return True
+        delta = payload.get("delta")
+        return isinstance(delta, Mapping) and delta.get("stop_reason") == "tool_use"
+    choices = payload.get("choices")
+    if not isinstance(choices, list):
+        return False
+    for choice in choices:
+        if not isinstance(choice, Mapping):
+            continue
+        if choice.get("finish_reason") == "tool_calls":
+            return True
+        delta = choice.get("delta")
+        if isinstance(delta, Mapping) and (delta.get("tool_calls") or delta.get("function_call")):
+            return True
+    return False
+
+
+_STREAM_TERMINAL_EVENT_TYPES = frozenset({"message_stop", "response.completed", "response.incomplete"})
+
+
+async def buffer_stream_for_validation(
+    response: StreamingResponse,
+    *,
+    is_anthropic_provider: bool,
+    max_buffered_bytes: int,
+) -> tuple[StreamingResponse, str | None, ModelBehaviorFailureDetail | None, bool]:
+    """Read the whole upstream stream into memory before anything is forwarded.
+
+    Returns ``(response, text, error, saw_done)``. On success the response
+    replays the buffered chunks and ``text`` is the visible assistant text, or
+    ``None`` when the stream is a tool call. ``saw_done`` tells whether a
+    terminal arrived (``[DONE]``, Anthropic ``message_stop``, Responses
+    ``response.completed``/``response.incomplete``), i.e. the observed usage
+    is final. Beyond
+    ``max_buffered_bytes`` the attempt fails as ``stream_probe_overflow`` and
+    the caller closes the stream.
+    """
+    source_iterator = response.body_iterator
+    buffered_chunks: list[object] = []
+    framer = SSEFramer()
+    text_parts: list[str] = []
+    has_tool_call = False
+    saw_done = False
+    buffered_bytes = 0
+
+    def inspect_events(events: tuple[SSEEvent, ...]) -> None:
+        nonlocal has_tool_call, saw_done
+        for event in events:
+            if event.done:
+                saw_done = True
+                continue
+            try:
+                payload = parse_sse_json(event)
+            except (TypeError, ValueError):
+                continue
+            if isinstance(payload, dict) and payload.get("type") in _STREAM_TERMINAL_EVENT_TYPES:
+                saw_done = True
+            if _stream_payload_has_tool_call(payload, is_anthropic_provider=is_anthropic_provider):
+                has_tool_call = True
+            text_parts.extend(_visible_stream_delta_texts(payload, is_anthropic_provider=is_anthropic_provider))
+
+    # Pull chunks by hand, as detect_leading_ideograph_stream does: the caller
+    # owns closing the upstream body.
+    while True:
+        try:
+            chunk = await source_iterator.__anext__()
+        except StopAsyncIteration:
+            break
+        buffered_chunks.append(chunk)
+        raw = chunk.encode("utf-8") if isinstance(chunk, str) else chunk
+        if not isinstance(raw, bytes):
+            continue
+        buffered_bytes += len(raw)
+        if buffered_bytes > max_buffered_bytes:
+            logger.warning(
+                "Response schema validation buffer exceeded %s bytes; failing the attempt.",
+                max_buffered_bytes,
+            )
+            return response, None, ModelBehaviorFailureDetail(
+                "Upstream stream exceeded the response schema validation buffer limit.",
+                behavior_class="stream_probe_overflow",
+            ), False
+        inspect_events(framer.feed(raw).events)
+    inspect_events(framer.finish().events)
+
+    async def replay_buffered():
+        for buffered_chunk in buffered_chunks:
+            yield buffered_chunk
+
+    text = None if has_tool_call else "".join(text_parts)
+    return replace_streaming_response_body(response, replay_buffered()), text, None, saw_done
 
 
 def _events_mix_alphabets(
@@ -500,7 +638,7 @@ def _sanitize_openai_stream_think_tags(response: StreamingResponse, requested_mo
             return state
 
         def serialize_event(payload: dict) -> bytes:
-            return f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n".encode("utf-8")
+            return f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n".encode()
 
         async for chunk in source_iterator:
             text_chunk = decoder.decode(chunk) if isinstance(chunk, bytes) else str(chunk)
@@ -515,7 +653,7 @@ def _sanitize_openai_stream_think_tags(response: StreamingResponse, requested_mo
 
                 data_payload = _extract_sse_data_payload(event)
                 if data_payload is None:
-                    yield f"{event}\n\n".encode("utf-8")
+                    yield f"{event}\n\n".encode()
                     continue
 
                 data = data_payload.strip()
@@ -538,12 +676,29 @@ def _sanitize_openai_stream_think_tags(response: StreamingResponse, requested_mo
                 try:
                     chunk_json = sanitize_payload(json.loads(data))
                 except Exception:
-                    yield f"{event}\n\n".encode("utf-8")
+                    yield f"{event}\n\n".encode()
                     continue
 
                 if not isinstance(chunk_json, dict):
-                    yield f"{event}\n\n".encode("utf-8")
+                    yield f"{event}\n\n".encode()
                     continue
+
+                if _is_openai_stream_error_chunk(chunk_json):
+                    # Release held text before the error: accounting closes on the
+                    # error event, so anything sent after it would go unbilled.
+                    for choice_index, state in choice_states.items():
+                        pending_content = _flush_stream_think_buffer(state)
+                        if pending_content and last_template_chunk is not None:
+                            yield serialize_event(
+                                _build_openai_stream_delta_chunk(
+                                    last_template_chunk,
+                                    {"index": choice_index},
+                                    choice_index,
+                                    pending_content,
+                                )
+                            )
+                    yield serialize_event(chunk_json)
+                    return
 
                 last_template_chunk = _extract_stream_template(chunk_json)
                 choices = chunk_json.get("choices")
@@ -731,7 +886,7 @@ def _sanitize_openai_stream_tool_call_rescue(
             return state
 
         def serialize_event(payload: dict) -> bytes:
-            return f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n".encode("utf-8")
+            return f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n".encode()
 
         def finalize_choice(choice_index: int, state: dict, template: dict) -> tuple[list[bytes], bool]:
             if state["mode"] == "dialect":
@@ -775,7 +930,7 @@ def _sanitize_openai_stream_tool_call_rescue(
 
                 data_payload = _extract_sse_data_payload(event)
                 if data_payload is None:
-                    yield f"{event}\n\n".encode("utf-8")
+                    yield f"{event}\n\n".encode()
                     continue
 
                 data = data_payload.strip()
@@ -794,12 +949,23 @@ def _sanitize_openai_stream_tool_call_rescue(
                 try:
                     chunk_json = sanitize_payload(json.loads(data))
                 except Exception:
-                    yield f"{event}\n\n".encode("utf-8")
+                    yield f"{event}\n\n".encode()
                     continue
 
                 if not isinstance(chunk_json, dict):
-                    yield f"{event}\n\n".encode("utf-8")
+                    yield f"{event}\n\n".encode()
                     continue
+
+                if _is_openai_stream_error_chunk(chunk_json):
+                    # Release held text as plain content (no tool_calls synthesis)
+                    # before the error: accounting closes on the error event.
+                    for choice_index, state in choice_states.items():
+                        for flushed in _tool_call_rescue_flush_transparent(
+                            state, last_template_chunk or {}, choice_index
+                        ):
+                            yield serialize_event(flushed)
+                    yield serialize_event(chunk_json)
+                    return
 
                 last_template_chunk = _extract_stream_template(chunk_json)
                 choices = chunk_json.get("choices")
@@ -1025,7 +1191,7 @@ class _DirectChatStreamObservationBuilder:
         # "response.function_call_arguments.delta" carries tool-call argument
         # tokens, which the upstream bills the same as any other completion
         # tokens. Both are the complete set of text-bearing event types that
-        # _openai_stream_to_responses ever synthesizes (see chat_streaming.py
+        # _openai_stream_to_responses ever synthesizes (see streaming.py
         # _openai_stream_to_responses), so nothing else can carry billed text
         # here.
         if payload.get("type") not in (
@@ -1225,17 +1391,17 @@ def _sanitize_anthropic_stream_think_tags(response: StreamingResponse, requested
 
                 data_payload = _extract_sse_data_payload(event)
                 if data_payload is None:
-                    yield f"{event}\n\n".encode("utf-8")
+                    yield f"{event}\n\n".encode()
                     continue
 
                 try:
                     payload = json.loads(data_payload)
                 except Exception:
-                    yield f"{event}\n\n".encode("utf-8")
+                    yield f"{event}\n\n".encode()
                     continue
 
                 if not isinstance(payload, dict):
-                    yield f"{event}\n\n".encode("utf-8")
+                    yield f"{event}\n\n".encode()
                     continue
 
                 event_type = payload.get("type")
@@ -1255,7 +1421,7 @@ def _sanitize_anthropic_stream_think_tags(response: StreamingResponse, requested
                         delta["text"] = sanitized_text
                         yield _format_anthropic_sse_event("content_block_delta", payload)
                         continue
-                    yield f"{event}\n\n".encode("utf-8")
+                    yield f"{event}\n\n".encode()
                     continue
 
                 if event_type == "content_block_stop":
@@ -1272,10 +1438,10 @@ def _sanitize_anthropic_stream_think_tags(response: StreamingResponse, requested
                                     "delta": {"type": "text_delta", "text": pending_text},
                                 },
                             )
-                    yield f"{event}\n\n".encode("utf-8")
+                    yield f"{event}\n\n".encode()
                     continue
 
-                yield f"{event}\n\n".encode("utf-8")
+                yield f"{event}\n\n".encode()
 
         if buffer.strip():
             yield buffer.encode("utf-8")
@@ -1295,6 +1461,7 @@ def _sanitize_openai_json_object_stream(response: StreamingResponse, requested_m
         buffer = ""
         choice_states: dict[int, dict] = {}
         last_template_chunk: dict | None = None
+        failed = False
 
         def get_choice_state(choice_index: int) -> dict:
             state = choice_states.get(choice_index)
@@ -1310,7 +1477,7 @@ def _sanitize_openai_json_object_stream(response: StreamingResponse, requested_m
             return state
 
         def serialize_event(payload: dict) -> bytes:
-            return f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n".encode("utf-8")
+            return f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n".encode()
 
         def flush_choice_buffers() -> list[bytes]:
             if last_template_chunk is None:
@@ -1349,14 +1516,14 @@ def _sanitize_openai_json_object_stream(response: StreamingResponse, requested_m
             return output_chunks
 
         async def emit_sanitized_event(event: str):
-            nonlocal last_template_chunk
+            nonlocal last_template_chunk, failed
             stripped_event = event.strip()
             if not stripped_event:
                 return
 
             data_payload = _extract_sse_data_payload(event)
             if data_payload is None:
-                yield f"{event}\n\n".encode("utf-8")
+                yield f"{event}\n\n".encode()
                 return
 
             data = data_payload.strip()
@@ -1369,11 +1536,20 @@ def _sanitize_openai_json_object_stream(response: StreamingResponse, requested_m
             try:
                 chunk_json = sanitize_payload(json.loads(data))
             except Exception:
-                yield f"{event}\n\n".encode("utf-8")
+                yield f"{event}\n\n".encode()
                 return
 
             if not isinstance(chunk_json, dict):
-                yield f"{event}\n\n".encode("utf-8")
+                yield f"{event}\n\n".encode()
+                return
+
+            if _is_openai_stream_error_chunk(chunk_json):
+                # Release held text before the error: accounting closes on the
+                # error event, so anything sent after it would go unbilled.
+                for output_chunk in flush_choice_buffers():
+                    yield output_chunk
+                yield serialize_event(chunk_json)
+                failed = True
                 return
 
             last_template_chunk = _extract_stream_template(chunk_json)
@@ -1460,10 +1636,14 @@ def _sanitize_openai_json_object_stream(response: StreamingResponse, requested_m
             for event in events:
                 async for sanitized_event in emit_sanitized_event(event):
                     yield sanitized_event
+                if failed:
+                    return
 
         if buffer.strip():
             async for sanitized_event in emit_sanitized_event(buffer):
                 yield sanitized_event
+            if failed:
+                return
 
         for output_chunk in flush_choice_buffers():
             yield output_chunk
@@ -1518,6 +1698,8 @@ def _anthropic_stream_to_openai(
         upstream_cost = {}
         stop_reason: str | None = None
         role_emitted = False
+        # ``message_stop`` or a ``message_delta`` stop_reason marks a completed stream.
+        saw_terminal = False
 
         def _base_chunk() -> dict:
             return {
@@ -1540,7 +1722,7 @@ def _anthropic_stream_to_openai(
         def _process_anthropic_event(event_name: str, event_data: dict) -> list[bytes]:
             nonlocal upstream_model, input_tokens, cache_creation_input_tokens
             nonlocal cache_read_input_tokens, output_tokens, stop_reason
-            nonlocal next_tool_index
+            nonlocal next_tool_index, saw_terminal
             out: list[bytes] = []
 
             if event_name == "message_start":
@@ -1635,6 +1817,7 @@ def _anthropic_stream_to_openai(
                 reason = delta.get("stop_reason")
                 if isinstance(reason, str):
                     stop_reason = reason
+                    saw_terminal = True
                 usage = event_data.get("usage") or {}
                 if isinstance(usage, dict):
                     if "cost" in usage:
@@ -1653,7 +1836,11 @@ def _anthropic_stream_to_openai(
                         )
                 return out
 
-            return out  # content_block_stop / message_stop / ping / error
+            if event_name == "message_stop":
+                saw_terminal = True
+                return out
+
+            return out  # content_block_stop / ping / error
 
         async for chunk in source_iterator:
             if isinstance(chunk, (bytes, bytearray)):
@@ -1731,6 +1918,22 @@ def _anthropic_stream_to_openai(
                             for out_chunk in _process_anthropic_event(event_name, event_data):
                                 yield out_chunk
 
+        if not saw_terminal:
+            logger.warning(
+                "Anthropic upstream stream for model '%s' ended without a terminal event.",
+                requested_model,
+            )
+            yield _wrap(
+                {
+                    "error": {
+                        "message": UPSTREAM_STREAM_TRUNCATED_MESSAGE,
+                        "type": "server_error",
+                        "code": UPSTREAM_STREAM_TRUNCATED_CODE,
+                    }
+                }
+            )
+            return
+
         # Make sure clients at least see a role frame, even for empty streams.
         for out_chunk in _emit_role_once():
             yield out_chunk
@@ -1759,7 +1962,7 @@ def _anthropic_stream_to_openai(
 
 def _format_anthropic_sse_event(event_name: str, payload: dict) -> bytes:
     event_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    return f"event: {event_name}\ndata: {event_json}\n\n".encode("utf-8")
+    return f"event: {event_name}\ndata: {event_json}\n\n".encode()
 
 
 def _is_openai_stream_error_chunk(chunk_json: dict) -> bool:
@@ -1767,8 +1970,13 @@ def _is_openai_stream_error_chunk(chunk_json: dict) -> bool:
     # "error": null on the terminal usage-only chunk must not have it converted
     # into a client-facing response.failed / anthropic error event, which would
     # also drop the real usage carried by that chunk. Mirrors the accounting
-    # boundary in chat_accounting._is_error_sse_event (OPENAI dialect).
+    # boundary in chat/accounting.py::_is_error_sse_event (OPENAI dialect).
     return chunk_json.get("error") is not None and not chunk_json.get("choices")
+
+
+def _is_truncated_openai_error_chunk(chunk_json: dict) -> bool:
+    error = chunk_json.get("error")
+    return isinstance(error, dict) and error.get("code") == UPSTREAM_STREAM_TRUNCATED_CODE
 
 
 def _update_request_usage_tracker(request: Request | None, usage_payload: object) -> None:
@@ -1816,9 +2024,11 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
         next_content_index = 0
         tool_block_states: dict[int, dict] = {}
         failed = False
+        # A ``finish_reason`` or an upstream ``[DONE]`` marks a completed stream.
+        saw_terminal = False
 
         def process_openai_chunk(chunk_json: dict) -> list[bytes]:
-            nonlocal stream_id, finish_reason, usage, started, failed
+            nonlocal stream_id, finish_reason, usage, started, failed, saw_terminal
             nonlocal text_block_index, thinking_block_index, next_content_index
 
             output_events: list[bytes] = []
@@ -1826,16 +2036,17 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
 
             if _is_openai_stream_error_chunk(chunk_json):
                 failed = True
+                error_payload = {
+                    "type": "api_error",
+                    "message": "Upstream stream failed.",
+                }
+                if _is_truncated_openai_error_chunk(chunk_json):
+                    error_payload["message"] = UPSTREAM_STREAM_TRUNCATED_MESSAGE
+                    error_payload["code"] = UPSTREAM_STREAM_TRUNCATED_CODE
                 output_events.append(
                     _format_anthropic_sse_event(
                         "error",
-                        {
-                            "type": "error",
-                            "error": {
-                                "type": "api_error",
-                                "message": "Upstream stream failed.",
-                            },
-                        },
+                        {"type": "error", "error": error_payload},
                     )
                 )
                 return output_events
@@ -1981,6 +2192,7 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
                         )
 
             if first_choice.get("finish_reason") is not None:
+                saw_terminal = True
                 finish_reason = _map_finish_reason_to_anthropic(first_choice.get("finish_reason"))
 
             return output_events
@@ -2002,6 +2214,7 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
 
                 data = stripped_line[len("data:"):].lstrip()
                 if data == "[DONE]":
+                    saw_terminal = True
                     continue
 
                 try:
@@ -2018,7 +2231,9 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
             stripped_line = buffer.strip()
             if stripped_line and stripped_line.startswith("data:"):
                 data = stripped_line[len("data:"):].lstrip()
-                if data != "[DONE]":
+                if data == "[DONE]":
+                    saw_terminal = True
+                else:
                     try:
                         chunk_json = sanitize_payload(json.loads(data))
                         for event in process_openai_chunk(chunk_json):
@@ -2027,6 +2242,24 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
                             return
                     except Exception:
                         pass
+
+        if not saw_terminal:
+            logger.warning(
+                "OpenAI upstream stream for model '%s' ended without a terminal event.",
+                requested_model,
+            )
+            yield _format_anthropic_sse_event(
+                "error",
+                {
+                    "type": "error",
+                    "error": {
+                        "type": "api_error",
+                        "message": UPSTREAM_STREAM_TRUNCATED_MESSAGE,
+                        "code": UPSTREAM_STREAM_TRUNCATED_CODE,
+                    },
+                },
+            )
+            return
 
         if not started:
             yield _format_anthropic_sse_event(
@@ -2091,12 +2324,15 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
                 "content_block_stop",
                 {"type": "content_block_stop", "index": state["anthropic_index"]},
             )
+        stop_reason = finish_reason or "end_turn"
+        if tool_block_states and stop_reason in ("end_turn", "tool_use"):
+            stop_reason = "tool_use"
         yield _format_anthropic_sse_event(
             "message_delta",
             {
                 "type": "message_delta",
                 "delta": {
-                    "stop_reason": finish_reason or "end_turn",
+                    "stop_reason": stop_reason,
                     "stop_sequence": None,
                 },
                 "usage": {
@@ -2120,7 +2356,7 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
 
 def _format_responses_sse_event(payload: dict) -> bytes:
     event_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
-    return f"data: {event_json}\n\n".encode("utf-8")
+    return f"data: {event_json}\n\n".encode()
 
 
 def _openai_stream_to_responses(
@@ -2147,9 +2383,11 @@ def _openai_stream_to_responses(
         tool_call_names: dict[int, str] = {}
         tool_call_arguments: dict[int, list[str]] = {}
         failed = False
+        # A ``finish_reason`` or an upstream ``[DONE]`` marks a completed stream.
+        saw_terminal = False
 
         def process_openai_chunk(chunk_json: dict) -> list[bytes]:
-            nonlocal response_id, created_at, usage, failed
+            nonlocal response_id, created_at, usage, failed, saw_terminal
             nonlocal next_output_index, reasoning_output_index, text_output_index
 
             output_events: list[bytes] = []
@@ -2159,6 +2397,15 @@ def _openai_stream_to_responses(
 
             if _is_openai_stream_error_chunk(chunk_json):
                 failed = True
+                error_payload = {
+                    "code": "upstream_stream_error",
+                    "message": "Upstream stream failed.",
+                }
+                if _is_truncated_openai_error_chunk(chunk_json):
+                    error_payload = {
+                        "code": UPSTREAM_STREAM_TRUNCATED_CODE,
+                        "message": UPSTREAM_STREAM_TRUNCATED_MESSAGE,
+                    }
                 output_events.append(
                     _format_responses_sse_event(
                         {
@@ -2171,10 +2418,7 @@ def _openai_stream_to_responses(
                                 "model": requested_model,
                                 "output": [],
                                 "usage": usage,
-                                "error": {
-                                    "code": "upstream_stream_error",
-                                    "message": "Upstream stream failed.",
-                                },
+                                "error": error_payload,
                             },
                         }
                     )
@@ -2183,6 +2427,8 @@ def _openai_stream_to_responses(
 
             choices = chunk_json.get("choices", [])
             first_choice = choices[0] if choices else {}
+            if isinstance(first_choice, dict) and first_choice.get("finish_reason") is not None:
+                saw_terminal = True
             delta = first_choice.get("delta", {})
 
             reasoning_text = delta.get("reasoning_content") or delta.get("reasoning")
@@ -2296,6 +2542,7 @@ def _openai_stream_to_responses(
 
                 data = stripped_line[len("data:"):].lstrip()
                 if data == "[DONE]":
+                    saw_terminal = True
                     continue
 
                 try:
@@ -2313,7 +2560,9 @@ def _openai_stream_to_responses(
             stripped_line = buffer.strip()
             if stripped_line and stripped_line.startswith("data:"):
                 data = stripped_line[len("data:"):].lstrip()
-                if data != "[DONE]":
+                if data == "[DONE]":
+                    saw_terminal = True
+                else:
                     try:
                         chunk_json = sanitize_payload(json.loads(data))
                         for event in process_openai_chunk(chunk_json):
@@ -2323,6 +2572,32 @@ def _openai_stream_to_responses(
                             return
                     except Exception:
                         pass
+
+        if not saw_terminal:
+            logger.warning(
+                "OpenAI upstream stream for model '%s' ended without a terminal event.",
+                requested_model,
+            )
+            yield _format_responses_sse_event(
+                {
+                    "type": "response.failed",
+                    "response": {
+                        "id": response_id,
+                        "object": "response",
+                        "created_at": created_at,
+                        "status": "failed",
+                        "model": requested_model,
+                        "output": [],
+                        "usage": usage,
+                        "error": {
+                            "code": UPSTREAM_STREAM_TRUNCATED_CODE,
+                            "message": UPSTREAM_STREAM_TRUNCATED_MESSAGE,
+                        },
+                    },
+                }
+            )
+            yield b"data: [DONE]\n\n"
+            return
 
         completed_items: list[tuple[int, dict]] = []
         if reasoning_output_index is not None and reasoning_parts:

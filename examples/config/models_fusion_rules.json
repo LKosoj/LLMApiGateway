@@ -1,0 +1,38 @@
+[
+  {
+    "gateway_model_name": "llmgateway/fusion",
+    "panel": [
+      {
+        "provider": "openai_codex",
+        "model": "gpt-6.1-sol"
+      },
+      {
+        "provider": "z.ai",
+        "model": "GLM-5.3-Flash"
+      },
+      {
+        "provider": "minimax",
+        "model": "MiniMax-M3.1-Flash"
+      },
+      {
+        "provider": "kimicode",
+        "model": "k3"
+      },
+      {
+        "provider": "alibaba",
+        "model": "qwen3.8-max"
+      }
+    ],
+    "main_model": {
+      "provider": "openai_codex",
+      "model": "gpt-6.1-sol"
+    },
+    "include_details_default": true,
+    "reserve": [
+      {
+        "provider": "routerai",
+        "model": "deepseek/deepseek-v4.1-flash-1017"
+      }
+    ]
+  }
+]

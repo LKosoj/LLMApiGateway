@@ -7,10 +7,10 @@ import logging
 import secrets
 import threading
 from collections import deque
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import dataclass, fields, replace
-from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Protocol
+from datetime import datetime, timedelta, UTC
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 from .accounting import (
     ACCOUNTING_AUDIT_MAX_PAGE_SIZE,
@@ -260,6 +260,16 @@ class AccountingSourceRepository(Protocol):
         event_ids: tuple[str, ...] | None = None,
     ) -> tuple[AccountingSourceAuditRow, ...]: ...
 
+    def cleanup_accounting_records(
+        self,
+        *,
+        cutoff: datetime,
+        batch_size: int = ...,
+        max_batches: int | None = None,
+    ) -> int: ...
+
+    def existing_accounting_event_ids(self, event_ids: tuple[str, ...]) -> frozenset[str]: ...
+
 
 class AccountingSinkRepository(Protocol):
     def apply_spend_event(
@@ -286,6 +296,21 @@ class AccountingSinkRepository(Protocol):
         *,
         api_key_ids: tuple[int, ...],
     ) -> tuple[AccountingOwnerAuditRow, ...]: ...
+
+    def list_applied_accounting_event_ids_before(
+        self,
+        *,
+        before: datetime,
+        limit: int,
+        after_event_id: str | None = None,
+    ) -> tuple[str, ...]: ...
+
+    def delete_applied_accounting_events(
+        self,
+        *,
+        event_ids: tuple[str, ...],
+        before: datetime,
+    ) -> int: ...
 
     def update_accounting_key(
         self,
@@ -348,6 +373,47 @@ _PERMANENT_CODES = frozenset(
         AccountingErrorCode.SCHEMA_MISMATCH,
     }
 )
+
+_T = TypeVar("_T")
+
+
+def _classify_failure(
+    exc: BaseException,
+    *,
+    exception_permanent: bool = False,
+) -> tuple[AccountingErrorCode, bool]:
+    """Health code and permanence of a failure: typed code as-is, ordinary errors
+    as ACCOUNTING_FAILED (permanent only if asked), terminal errors always permanent."""
+    if isinstance(exc, AccountingError):
+        return exc.code, exc.code in _PERMANENT_CODES
+    if isinstance(exc, Exception):
+        return AccountingErrorCode.ACCOUNTING_FAILED, exception_permanent
+    return AccountingErrorCode.ACCOUNTING_FAILED, True
+
+
+def _keeps_identity(exc: BaseException) -> bool:
+    """Typed accounting errors and terminal BaseExceptions propagate unchanged."""
+    return isinstance(exc, AccountingError) or not isinstance(exc, Exception)
+
+
+def _create_owned_task(
+    workflow: Coroutine[Any, Any, _T],
+    *,
+    name: str,
+    rollback: Callable[[], None] | None = None,
+) -> asyncio.Task[_T]:
+    """Create a task or close the coroutine, roll back and re-raise (ordinary errors sanitized)."""
+    try:
+        return asyncio.create_task(workflow, name=name)
+    except BaseException as exc:
+        workflow.close()
+        if rollback is not None:
+            rollback()
+        if not isinstance(exc, Exception):
+            raise
+        raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
+
+
 _TOLERATED_SINK_CODES = frozenset(
     {
         AccountingErrorCode.ORPHAN_SINK,
@@ -430,9 +496,13 @@ class AccountingService:
         clock: Callable[[], datetime] | None = None,
         budget_ledger: UsdBudgetLedger | None = None,
         rate_limiter: RateLimiter | None = None,
+        accounting_retention_days: int | None = None,
+        audit_window_days: int | None = None,
     ) -> None:
         self._source = source
         self._sink = sink
+        self._retention_days = _optional_positive_int(accounting_retention_days)
+        self._audit_window_days = _optional_positive_int(audit_window_days)
         self._max_retained_events = _positive_int(max_retained_events)
         self._max_owner_tasks = _positive_int(max_owner_tasks)
         self._max_active_sessions = _positive_int(max_active_sessions)
@@ -440,7 +510,7 @@ class AccountingService:
         self._projector_batch_size = _positive_int(projector_batch_size)
         self._projector_backoff_seconds = _positive_float(projector_backoff_seconds)
         self._stop_drain_timeout_seconds = _positive_float(stop_drain_timeout_seconds)
-        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._clock = clock or (lambda: datetime.now(UTC))
         self._budget_ledger = budget_ledger or UsdBudgetLedger()
         self._rate_limiter = rate_limiter or RateLimiter()
         # max_children_per_context bounds every child session a research run
@@ -471,6 +541,7 @@ class AccountingService:
         self._last_error_at: datetime | None = None
         self._fatal_error_code: AccountingErrorCode | None = None
         self._last_full_reconciliation: ReconciliationReport | None = None
+        self._history_audit_inconsistent = False
         self._sessions: dict[str, _AccountingSession] = {}
         self._session_by_request: dict[str, str] = {}
         self._session_tasks: set[asyncio.Task[AccountingReceipt | None]] = set()
@@ -504,7 +575,7 @@ class AccountingService:
         value = self._clock()
         if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
             raise AccountingValidationError
-        return value.astimezone(timezone.utc)
+        return value.astimezone(UTC)
 
     def _bind_loop(self) -> None:
         loop = asyncio.get_running_loop()
@@ -608,6 +679,10 @@ class AccountingService:
                 new_state.value,
                 code.value,
             )
+
+    def _record_failure(self, exc: BaseException, *, exception_permanent: bool = False) -> None:
+        code, permanent = _classify_failure(exc, exception_permanent=exception_permanent)
+        self._record_error(code, permanent=permanent)
 
     def _clear_transient_block(self) -> None:
         with self._state_guard:
@@ -789,6 +864,8 @@ class AccountingService:
                     if last_full_reconciliation is not None
                     else 0
                 ),
+                tolerated_pending_events=len(self._tolerated_pending_events),
+                history_audit_inconsistent=self._history_audit_inconsistent,
                 last_full_reconciliation=last_full_reconciliation,
                 last_error_code=self._last_error_code,
                 last_error_at=self._last_error_at,
@@ -802,13 +879,25 @@ class AccountingService:
         return report
 
     async def _full_reconcile_locked(self) -> ReconciliationReport:
+        # Retention removes a source event before its receipt; unmatched
+        # receipts older than the horizon are that remainder, not a mismatch.
+        receipt_horizon = (
+            self._now() - timedelta(days=self._retention_days - 1)
+            if self._retention_days is not None
+            else None
+        )
         report = await asyncio.to_thread(
             reconcile_accounting_repositories,
             self._source,
             self._sink,
             page_size=ACCOUNTING_AUDIT_MAX_PAGE_SIZE,
+            receipt_horizon=receipt_horizon,
         )
         return self._publish_full_reconciliation(report)
+
+    def _tolerated_event_ids(self) -> frozenset[str]:
+        with self._state_guard:
+            return frozenset(key[0] for key in self._tolerated_pending_events)
 
     @staticmethod
     def _merge_audit_reports(left: ReconciliationReport, right: ReconciliationReport) -> ReconciliationReport:
@@ -817,71 +906,230 @@ class AccountingService:
             for item in fields(ReconciliationReport) if item.name != "mode"
         })
 
-    async def _recent_audit_locked(
-        self, cutoff: datetime,
-    ) -> tuple[ReconciliationReport, frozenset[str], tuple[str, ...]]:
+    async def _recent_audit_locked(self, cutoff: datetime) -> ReconciliationReport:
         report = ReconciliationReport(mode=ReconciliationMode.FULL)
-        checked_ids: set[str] = set()
         cursor = None
         while True:
             event_ids = await asyncio.to_thread(
                 accounting_audit_event_ids, self._source, self._sink,
-                cutoff=cutoff, recent=True, after_event_id=cursor,
+                since=cutoff, after_event_id=cursor,
             )
             if not event_ids:
                 break
-            page = await asyncio.to_thread(reconcile_accounting_audit_page, self._source, self._sink, event_ids)
-            report = self._merge_audit_reports(report, page)
-            checked_ids.update(event_ids)
             cursor = event_ids[-1]
-        first_history_ids = await asyncio.to_thread(
-            accounting_audit_event_ids, self._source, self._sink, cutoff=cutoff, recent=False,
-        )
-        if not first_history_ids:
-            self._publish_full_reconciliation(report)
-        return report, frozenset(checked_ids), first_history_ids
+            # Tolerated events stay pending on purpose and wait for an operator.
+            excluded_ids = self._tolerated_event_ids()
+            ids = tuple(event_id for event_id in event_ids if event_id not in excluded_ids)
+            if ids:
+                page = await asyncio.to_thread(reconcile_accounting_audit_page, self._source, self._sink, ids)
+                report = self._merge_audit_reports(report, page)
+        return self._publish_full_reconciliation(report)
 
-    async def _audit_history(
-        self, cutoff: datetime, checked_ids: frozenset[str],
-        report: ReconciliationReport, event_ids: tuple[str, ...],
-    ) -> None:
-        try:
-            while event_ids:
-                with self._state_guard:
-                    if self._state in {AccountingHealthState.STOPPING, AccountingHealthState.STOPPED, AccountingHealthState.FAILED}:
-                        return
+    def _audit_interrupted(self) -> bool:
+        with self._state_guard:
+            return self._state in {
+                AccountingHealthState.STOPPING,
+                AccountingHealthState.STOPPED,
+                AccountingHealthState.FAILED,
+            }
+
+    async def _audit_window(
+        self, since: datetime | None, before: datetime,
+    ) -> ReconciliationReport | None:
+        """Audit ``[since, before)`` page by page; ``None`` when interrupted by stop."""
+        report = ReconciliationReport(mode=ReconciliationMode.FULL)
+        cursor = None
+        while True:
+            if self._audit_interrupted():
+                return None
+            async with self._drain_rw.exclusive():
+                if self._audit_interrupted():
+                    return None
+                event_ids = await asyncio.to_thread(
+                    accounting_audit_event_ids, self._source, self._sink,
+                    since=since, before=before, after_event_id=cursor,
+                )
+                if not event_ids:
+                    return report
                 cursor = event_ids[-1]
-                async with self._drain_rw.exclusive():
-                    with self._state_guard:
-                        if self._state in {AccountingHealthState.STOPPING, AccountingHealthState.STOPPED, AccountingHealthState.FAILED}:
-                            return
-                    ids = tuple(event_id for event_id in event_ids if event_id not in checked_ids)
-                    if ids:
-                        page = await asyncio.to_thread(reconcile_accounting_audit_page, self._source, self._sink, ids)
-                        report = self._merge_audit_reports(report, page)
-                        if not page.clean:
-                            self._record_error(AccountingErrorCode.RECONCILE_FAILED, permanent=True)
-                            logger.error("Accounting history audit found inconsistencies: %s", page)
-                            return
-                    event_ids = await asyncio.to_thread(
-                        accounting_audit_event_ids, self._source, self._sink,
-                        cutoff=cutoff, recent=False, after_event_id=cursor,
-                    )
-                await asyncio.sleep(0)
-            self._publish_full_reconciliation(report)
-            logger.info("Accounting history audit completed: %s", report)
+                excluded_ids = self._tolerated_event_ids()
+                ids = tuple(event_id for event_id in event_ids if event_id not in excluded_ids)
+                if ids:
+                    page = await asyncio.to_thread(reconcile_accounting_audit_page, self._source, self._sink, ids)
+                    report = self._merge_audit_reports(report, page)
+                    if not page.clean:
+                        return report
+            await asyncio.sleep(0)
+
+    async def _history_audit_workflow(self) -> None:
+        now = self._now()
+        before = now - timedelta(days=1)
+        since = (
+            now - timedelta(days=self._audit_window_days)
+            if self._audit_window_days is not None
+            else None
+        )
+        try:
+            report = await self._audit_window(since, before)
+        except AccountingError as exc:
+            self._record_error(exc.code, permanent=False, block=False)
+            logger.error("Accounting history audit failed: %s", exc.code.value)
+            raise
         except Exception:
-            self._record_error(AccountingErrorCode.RECONCILE_FAILED, permanent=True)
+            self._record_error(AccountingErrorCode.RECONCILE_FAILED, permanent=False, block=False)
             logger.exception("Accounting history audit failed")
+            raise AccountingError(AccountingErrorCode.RECONCILE_FAILED) from None
         except BaseException:
             self._record_error(AccountingErrorCode.ACCOUNTING_FAILED, permanent=True)
             raise
+        if report is None:
+            return
+        if not report.clean:
+            # The daily audit only reports: admission stays open and /health
+            # shows the accounting check as degraded until a clean audit.
+            with self._state_guard:
+                self._history_audit_inconsistent = True
+            logger.error("Accounting history audit found inconsistencies: %s", report)
+            raise AccountingError(AccountingErrorCode.RECONCILE_FAILED)
+        with self._state_guard:
+            self._history_audit_inconsistent = False
+        self._publish_full_reconciliation(report)
+        logger.info("Accounting history audit completed: %s", report)
+
+    async def run_history_audit(self) -> None:
+        """Audit the ``audit_window_days`` window that ends one day ago.
+
+        Inconsistencies raise ``RECONCILE_FAILED`` and mark the health snapshot,
+        but do not fail accounting.
+        """
+        self._bind_loop()
+        task = self._history_audit_task
+        if task is not None and not task.done():
+            await asyncio.shield(task)
+            return
+        with self._state_guard:
+            if self._fatal_error_code is not None or self._state not in {
+                AccountingHealthState.RUNNING,
+                AccountingHealthState.BLOCKED,
+            }:
+                raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED)
+        workflow = self._history_audit_workflow()
+        try:
+            task = asyncio.create_task(workflow, name="accounting-history-audit")
+        except BaseException:
+            workflow.close()
+            raise
+        self._history_audit_task = task
+        task.add_done_callback(self._start_task_done)
+        await asyncio.shield(task)
+
+    def _retention_allowed(self) -> bool:
+        with self._state_guard:
+            return self._fatal_error_code is None and self._state in {
+                AccountingHealthState.RUNNING,
+                AccountingHealthState.BLOCKED,
+            }
+
+    @staticmethod
+    async def _finish_retention_step(step: Callable[[], Awaitable[_T]]) -> _T:
+        # The step owns the shared drain lock. Cancelling the caller mid-step
+        # must not release that lock while a worker thread is still deleting,
+        # so the step runs to completion and the cancellation is re-raised.
+        task = asyncio.create_task(step(), name="accounting-retention-step")
+        cancellation: asyncio.CancelledError | None = None
+        while not task.done():
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError as exc:
+                if cancellation is None:
+                    cancellation = exc
+            except BaseException:
+                if not task.done():
+                    raise
+                # The step's own failure; task.result() below re-raises it.
+                break
+        try:
+            result = task.result()
+        except BaseException:
+            if cancellation is None:
+                raise
+            # The step failure must not swallow shutdown: log it and keep
+            # propagating the caller's cancellation.
+            logger.exception("Accounting retention step failed after cancellation.")
+            raise cancellation from None
+        if cancellation is not None:
+            raise cancellation
+        return result
+
+    async def apply_retention(self) -> None:
+        """Delete projected accounting records and their receipts past retention."""
+        self._bind_loop()
+        if self._retention_days is None:
+            return
+        if not self._retention_allowed():
+            raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED)
+        cutoff = self._now() - timedelta(days=self._retention_days)
+        source_deleted = 0
+        # One batch per shared hold: projection keeps running, while audits
+        # (exclusive) never observe a half-applied retention pass.
+        async def source_batch() -> int:
+            async with self._drain_rw.shared():
+                return await asyncio.to_thread(
+                    self._source.cleanup_accounting_records,
+                    cutoff=cutoff,
+                    max_batches=1,
+                )
+
+        while self._retention_allowed():
+            deleted = await self._finish_retention_step(source_batch)
+            source_deleted += deleted
+            if deleted == 0:
+                break
+        # A receipt is the projection idempotency key: drop it only after its
+        # source event is gone, so nothing can be projected twice.
+        receipts_before = cutoff - timedelta(days=1)
+        receipts_deleted = 0
+        cursor: str | None = None
+
+        async def receipt_page() -> tuple[tuple[str, ...], int]:
+            async with self._drain_rw.shared():
+                event_ids = await asyncio.to_thread(
+                    self._sink.list_applied_accounting_event_ids_before,
+                    before=receipts_before,
+                    limit=ACCOUNTING_AUDIT_MAX_PAGE_SIZE,
+                    after_event_id=cursor,
+                )
+                if not event_ids:
+                    return event_ids, 0
+                existing = await asyncio.to_thread(self._source.existing_accounting_event_ids, event_ids)
+                orphaned = tuple(event_id for event_id in event_ids if event_id not in existing)
+                if not orphaned:
+                    return event_ids, 0
+                return event_ids, await asyncio.to_thread(
+                    self._sink.delete_applied_accounting_events,
+                    event_ids=orphaned,
+                    before=receipts_before,
+                )
+
+        while self._retention_allowed():
+            event_ids, deleted = await self._finish_retention_step(receipt_page)
+            receipts_deleted += deleted
+            if len(event_ids) < ACCOUNTING_AUDIT_MAX_PAGE_SIZE:
+                break
+            cursor = event_ids[-1]
+        logger.info(
+            "Accounting retention removed %d source events and %d receipts (cutoff=%s)",
+            source_deleted,
+            receipts_deleted,
+            cutoff.isoformat(),
+        )
 
     async def wait_for_history_audit(self) -> None:
-        """Keep retention from deleting usage records during startup history validation."""
+        """Keep retention from deleting usage records during a running history audit."""
         task = self._history_audit_task
-        if task is not None:
-            await asyncio.shield(task)
+        if task is not None and not task.done():
+            # The audit outcome is reported by run_history_audit(); only wait here.
+            await asyncio.wait((task,))
         if self._has_fatal_error():
             raise AccountingError(AccountingErrorCode.RECONCILE_FAILED)
 
@@ -907,28 +1155,19 @@ class AccountingService:
             self._state = AccountingHealthState.STARTING
             self._accepting = False
             self._initialized = False
-        workflow = self._start_workflow()
-        try:
-            task = asyncio.create_task(
-                workflow,
-                name="accounting-start",
-            )
-        except Exception:
-            workflow.close()
+
+        def _rollback() -> None:
             with self._state_guard:
                 if self._state is AccountingHealthState.STARTING:
                     self._state = previous_state
                     self._accepting = previous_accepting
                     self._initialized = previous_initialized
-            raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
-        except BaseException:
-            workflow.close()
-            with self._state_guard:
-                if self._state is AccountingHealthState.STARTING:
-                    self._state = previous_state
-                    self._accepting = previous_accepting
-                    self._initialized = previous_initialized
-            raise
+
+        task = _create_owned_task(
+            self._start_workflow(),
+            name="accounting-start",
+            rollback=_rollback,
+        )
         self._start_task = task
         task.add_done_callback(self._start_task_done)
         await asyncio.shield(task)
@@ -946,40 +1185,23 @@ class AccountingService:
                     raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED)
             try:
                 async with self._drain_rw.exclusive():
-                    clean, tolerated = await self._drain_pending_locked()
+                    clean, _ = await self._drain_pending_locked()
                     report = None
-                    history_ids = ()
-                    if clean and not tolerated:
+                    if clean:
                         cutoff = self._now() - timedelta(days=1)
-                        report, checked_ids, history_ids = await self._recent_audit_locked(cutoff)
-            except AccountingError as exc:
-                self._record_error(
-                    exc.code,
-                    permanent=exc.code in _PERMANENT_CODES,
-                )
+                        report = await self._recent_audit_locked(cutoff)
+            except BaseException as exc:
+                self._record_failure(exc)
+                if not isinstance(exc, Exception):
+                    raise
+                # Only a typed error may escalate to FAILED; ordinary errors stay BLOCKED.
+                failed = isinstance(exc, AccountingError) and self._has_fatal_error()
                 self._set_state(
-                    (AccountingHealthState.FAILED if self._has_fatal_error() else AccountingHealthState.BLOCKED),
+                    (AccountingHealthState.FAILED if failed else AccountingHealthState.BLOCKED),
                     accepting=False,
                     initialized=False,
                 )
                 raise AccountingError(AccountingErrorCode.RECONCILE_FAILED) from None
-            except Exception:
-                self._record_error(
-                    AccountingErrorCode.ACCOUNTING_FAILED,
-                    permanent=False,
-                )
-                self._set_state(
-                    AccountingHealthState.BLOCKED,
-                    accepting=False,
-                    initialized=False,
-                )
-                raise AccountingError(AccountingErrorCode.RECONCILE_FAILED) from None
-            except BaseException:
-                self._record_error(
-                    AccountingErrorCode.ACCOUNTING_FAILED,
-                    permanent=True,
-                )
-                raise
             if not clean:
                 self._set_state(
                     (AccountingHealthState.FAILED if self._has_fatal_error() else AccountingHealthState.BLOCKED),
@@ -987,7 +1209,7 @@ class AccountingService:
                     initialized=False,
                 )
                 raise AccountingError(AccountingErrorCode.RECONCILE_FAILED)
-            if not tolerated and (report is None or not report.clean):
+            if report is None or not report.clean:
                 self._record_error(
                     AccountingErrorCode.RECONCILE_FAILED,
                     permanent=True,
@@ -1039,15 +1261,6 @@ class AccountingService:
                 accepting=True,
                 initialized=True,
             )
-            if history_ids:
-                workflow = self._audit_history(cutoff, checked_ids, report, history_ids)
-                try:
-                    self._history_audit_task = asyncio.create_task(workflow, name="accounting-history-audit")
-                except BaseException:
-                    workflow.close()
-                    self._record_error(AccountingErrorCode.ACCOUNTING_FAILED, permanent=True)
-                    raise
-                self._history_audit_task.add_done_callback(self._start_task_done)
 
     async def reconcile(self) -> ReconciliationReport:
         """Drain runtime backlog without exposing a public full-audit mode."""
@@ -1067,18 +1280,10 @@ class AccountingService:
             task = self._reconcile_task
             create_task = task is None or task.done()
         if create_task:
-            workflow = self._reconcile_workflow()
-            try:
-                task = asyncio.create_task(
-                    workflow,
-                    name="accounting-reconcile",
-                )
-            except Exception:
-                workflow.close()
-                raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
-            except BaseException:
-                workflow.close()
-                raise
+            task = _create_owned_task(
+                self._reconcile_workflow(),
+                name="accounting-reconcile",
+            )
             with self._state_guard:
                 self._reconcile_task = task
             task.add_done_callback(self._reconcile_task_done)
@@ -1100,24 +1305,11 @@ class AccountingService:
                     pending_source_events = len(self._pending_events)
                     if not retained_clean:
                         retained_clean = retained_events == 0
-        except AccountingError as exc:
-            self._record_error(
-                exc.code,
-                permanent=exc.code in _PERMANENT_CODES,
-            )
+        except BaseException as exc:
+            self._record_failure(exc)
+            if not isinstance(exc, Exception):
+                raise
             raise AccountingError(AccountingErrorCode.RECONCILE_FAILED) from None
-        except Exception:
-            self._record_error(
-                AccountingErrorCode.ACCOUNTING_FAILED,
-                permanent=False,
-            )
-            raise AccountingError(AccountingErrorCode.RECONCILE_FAILED) from None
-        except BaseException:
-            self._record_error(
-                AccountingErrorCode.ACCOUNTING_FAILED,
-                permanent=True,
-            )
-            raise
 
         report = ReconciliationReport(
             mode=ReconciliationMode.RUNTIME,
@@ -1228,7 +1420,7 @@ class AccountingService:
                     except BaseException as exc:
                         cleanup_error = exc
                     if not isinstance(admission_error, Exception):
-                        raise admission_error.with_traceback(
+                        raise admission_error.with_traceback(  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
                             admission_error.__traceback__
                         )
                     if cleanup_error is not None and not isinstance(
@@ -1255,6 +1447,43 @@ class AccountingService:
                 self._active_by_key[key_id] = self._active_by_key.get(key_id, 0) + 1
             self._session_drain.clear()
         return reservation
+
+    def resize_reservation(
+        self,
+        reservation: AccountingReservation,
+        *,
+        estimate_usd: float,
+        minimum_usd: float,
+    ) -> float:
+        """Re-target the live budget hold of one admitted session before an upstream attempt."""
+        self._bind_loop()
+        estimate = _non_negative_float(estimate_usd)
+        minimum = _non_negative_float(minimum_usd)
+        if minimum > estimate:
+            raise AccountingValidationError
+        with self._state_guard:
+            session = self._session_locked(reservation)
+            if (
+                session is None
+                or session.state != "reserved"
+                or session.owner_task is not None
+            ):
+                raise AccountingError(AccountingErrorCode.RESERVATION_CONFLICT)
+            key_id = reservation.api_key_id
+            if key_id is None:
+                return estimate
+            try:
+                resized = self._budget_ledger.resize_request(
+                    reservation.request_id,
+                    key_id,
+                    estimate,
+                    minimum=minimum,
+                )
+            except Exception:
+                raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
+            if resized is None:
+                raise AccountingError(AccountingErrorCode.BUDGET_EXHAUSTED)
+            return resized
 
     def begin_deep_research_parent(
         self,
@@ -1418,20 +1647,16 @@ class AccountingService:
                 if session.state != "reserved":
                     raise AccountingError(AccountingErrorCode.RESERVATION_CONFLICT)
                 session.state = "releasing"
-                workflow = self._release_session_workflow(reservation.reservation_id)
-                try:
-                    task = asyncio.create_task(
-                        workflow,
-                        name="accounting-session-release",
-                    )
-                except Exception:
-                    workflow.close()
+
+                # Runs under the already held _state_guard (not reentrant).
+                def _rollback() -> None:
                     session.state = "reserved"
-                    raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
-                except BaseException:
-                    workflow.close()
-                    session.state = "reserved"
-                    raise
+
+                task = _create_owned_task(
+                    self._release_session_workflow(reservation.reservation_id),
+                    name="accounting-session-release",
+                    rollback=_rollback,
+                )
                 session.owner_task = task
                 self._session_tasks.add(task)
                 task.add_done_callback(self._session_task_done)
@@ -1530,13 +1755,9 @@ class AccountingService:
                         event,
                     )
                     source_owner = False
-                try:
-                    task = asyncio.create_task(
-                        workflow,
-                        name="accounting-session-commit",
-                    )
-                except Exception:
-                    workflow.close()
+
+                # Runs under the already held _state_guard (not reentrant).
+                def _rollback() -> None:
                     if source_owner:
                         self._release_source_owner_locked(event_key)
                         self._retry_sessions.pop(event_key, None)
@@ -1544,17 +1765,12 @@ class AccountingService:
                     session.state = "reserved"
                     session.event_key = None
                     session.retry_result = None
-                    raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
-                except BaseException:
-                    workflow.close()
-                    if source_owner:
-                        self._release_source_owner_locked(event_key)
-                        self._retry_sessions.pop(event_key, None)
-                        self._event_session_owner.pop(event_key, None)
-                    session.state = "reserved"
-                    session.event_key = None
-                    session.retry_result = None
-                    raise
+
+                task = _create_owned_task(
+                    workflow,
+                    name="accounting-session-commit",
+                    rollback=_rollback,
+                )
                 session.owner_task = task
                 self._session_tasks.add(task)
                 task.add_done_callback(self._session_task_done)
@@ -1906,14 +2122,7 @@ class AccountingService:
             changes=changes,
             reset_spent=reset_spent,
         )
-        try:
-            task = asyncio.create_task(workflow, name="accounting-key-update")
-        except Exception:
-            workflow.close()
-            raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
-        except BaseException:
-            workflow.close()
-            raise
+        task = _create_owned_task(workflow, name="accounting-key-update")
         self._key_mutation_tasks.add(task)
         task.add_done_callback(self._key_mutation_task_done)
         return await asyncio.shield(task)
@@ -1971,14 +2180,7 @@ class AccountingService:
     async def reset_due_budgets(self, *, now: datetime) -> None:
         self._bind_loop()
         workflow = self._reset_due_budgets_workflow(now=now)
-        try:
-            task = asyncio.create_task(workflow, name="accounting-due-reset")
-        except Exception:
-            workflow.close()
-            raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
-        except BaseException:
-            workflow.close()
-            raise
+        task = _create_owned_task(workflow, name="accounting-due-reset")
         self._key_mutation_tasks.add(task)
         task.add_done_callback(self._key_mutation_task_done)
         await asyncio.shield(task)
@@ -1986,7 +2188,7 @@ class AccountingService:
     async def _reset_due_budgets_workflow(self, *, now: datetime) -> None:
         if not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None:
             raise AccountingValidationError
-        moment = now.astimezone(timezone.utc)
+        moment = now.astimezone(UTC)
         with self._state_guard:
             if self._state not in {
                 AccountingHealthState.RUNNING,
@@ -2092,14 +2294,7 @@ class AccountingService:
     async def delete_key(self, key_id: int) -> bool:
         self._bind_loop()
         workflow = self._delete_key_workflow(key_id)
-        try:
-            task = asyncio.create_task(workflow, name="accounting-key-delete")
-        except Exception:
-            workflow.close()
-            raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
-        except BaseException:
-            workflow.close()
-            raise
+        task = _create_owned_task(workflow, name="accounting-key-delete")
         self._key_mutation_tasks.add(task)
         task.add_done_callback(self._key_mutation_task_done)
         return await asyncio.shield(task)
@@ -2133,7 +2328,7 @@ class AccountingService:
                     self._key_fences.pop(key_id, None)
                 else:
                     self._key_fences[key_id] = AccountingErrorCode.BUDGET_RESET_IN_PROGRESS
-            if isinstance(exc, AccountingError) or not isinstance(exc, Exception):
+            if _keeps_identity(exc):
                 raise
             raise AccountingError(AccountingErrorCode.PROJECTION_WRITE_FAILED) from None
         if not deleted:
@@ -2174,22 +2369,16 @@ class AccountingService:
             ):
                 raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED)
             self._source_inflight[key] = self._source_inflight.get(key, 0) + 1
-        workflow = self._record_workflow(event, key)
-        try:
-            task = asyncio.create_task(
-                workflow,
-                name="accounting-record",
-            )
-        except Exception:
-            workflow.close()
+
+        def _rollback() -> None:
             with self._state_guard:
                 self._release_source_owner_locked(key)
-            raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
-        except BaseException:
-            workflow.close()
-            with self._state_guard:
-                self._release_source_owner_locked(key)
-            raise
+
+        task = _create_owned_task(
+            self._record_workflow(event, key),
+            name="accounting-record",
+            rollback=_rollback,
+        )
         with self._state_guard:
             self._owner_tasks.add(task)
         task.add_done_callback(self._owner_task_done)
@@ -2224,67 +2413,31 @@ class AccountingService:
                 event,
             )
             stored = self._validate_source_result(acceptance, retained_key)
-        except AccountingError as exc:
-            permanent = exc.code in _PERMANENT_CODES
+        except BaseException as exc:
+            code, permanent = _classify_failure(exc)
+            # Only a permanent typed error is dropped; terminal errors stay retained.
             self._finish_source_failure(
                 retained_key,
                 event,
-                retain_for_retry=not permanent,
+                retain_for_retry=not (isinstance(exc, AccountingError) and permanent),
             )
-            self._record_error(exc.code, permanent=permanent)
+            self._record_error(code, permanent=permanent)
             self._projector_wake.set()
-            raise
-        except Exception:
-            self._finish_source_failure(
-                retained_key,
-                event,
-                retain_for_retry=True,
-            )
-            safe_error = AccountingError(AccountingErrorCode.ACCOUNTING_FAILED)
-            self._record_error(safe_error.code, permanent=False)
-            self._projector_wake.set()
-            raise safe_error from None
-        except BaseException:
-            self._finish_source_failure(
-                retained_key,
-                event,
-                retain_for_retry=True,
-            )
-            self._record_error(
-                AccountingErrorCode.ACCOUNTING_FAILED,
-                permanent=True,
-            )
-            self._projector_wake.set()
-            raise
+            if _keeps_identity(exc):
+                raise
+            raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
         self._accept_source_result(retained_key, stored, source_owner=True)
         if on_acceptance is not None:
             try:
                 on_acceptance(acceptance)
-            except AccountingError as exc:
+            except BaseException as exc:
                 with self._state_guard:
                     self._retained.setdefault(retained_key, stored.event)
-                self._record_error(
-                    exc.code,
-                    permanent=exc.code in _PERMANENT_CODES,
-                )
+                self._record_failure(exc)
                 self._projector_wake.set()
-                raise
-            except Exception:
-                with self._state_guard:
-                    self._retained.setdefault(retained_key, stored.event)
-                safe_error = AccountingError(AccountingErrorCode.ACCOUNTING_FAILED)
-                self._record_error(safe_error.code, permanent=False)
-                self._projector_wake.set()
-                raise safe_error from None
-            except BaseException:
-                with self._state_guard:
-                    self._retained.setdefault(retained_key, stored.event)
-                self._record_error(
-                    AccountingErrorCode.ACCOUNTING_FAILED,
-                    permanent=True,
-                )
-                self._projector_wake.set()
-                raise
+                if _keeps_identity(exc):
+                    raise
+                raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
         if stored.projected_at is not None:
             if stored.event.kind is AccountingEventKind.CHARGE and stored.event.api_key_id is not None:
                 projection_status = ProjectionStatus.ALREADY_APPLIED
@@ -2308,25 +2461,13 @@ class AccountingService:
             self._record_error(exc.code, permanent=False, block=False)
             self._projector_wake.set()
             return self._receipt(acceptance, ProjectionStatus.PENDING)
-        except AccountingError as exc:
-            self._record_error(
-                exc.code,
-                permanent=exc.code in _PERMANENT_CODES,
-            )
+        except BaseException as exc:
+            # Sink state is unknown after an unexpected projection error: fail closed.
+            self._record_failure(exc, exception_permanent=True)
             self._projector_wake.set()
-            raise
-        except Exception:
-            safe_error = AccountingError(AccountingErrorCode.ACCOUNTING_FAILED)
-            self._record_error(safe_error.code, permanent=True)
-            self._projector_wake.set()
-            raise safe_error from None
-        except BaseException:
-            self._record_error(
-                AccountingErrorCode.ACCOUNTING_FAILED,
-                permanent=True,
-            )
-            self._projector_wake.set()
-            raise
+            if _keeps_identity(exc):
+                raise
+            raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
         return self._receipt(acceptance, projection_status)
 
     @staticmethod
@@ -2776,26 +2917,18 @@ class AccountingService:
         task = self._stop_task
         if task is None or task.done():
             previous_stop_task = task
-            workflow = self._stop_workflow(timeout=drain_timeout)
-            try:
-                task = asyncio.create_task(
-                    workflow,
-                    name="accounting-stop",
-                )
-            except Exception:
-                workflow.close()
+
+            def _rollback() -> None:
                 with self._state_guard:
                     if self._state is AccountingHealthState.STOPPING and self._stop_task is previous_stop_task:
                         self._state = previous_state
                         self._accepting = previous_accepting
-                raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED) from None
-            except BaseException:
-                workflow.close()
-                with self._state_guard:
-                    if self._state is AccountingHealthState.STOPPING and self._stop_task is previous_stop_task:
-                        self._state = previous_state
-                        self._accepting = previous_accepting
-                raise
+
+            task = _create_owned_task(
+                self._stop_workflow(timeout=drain_timeout),
+                name="accounting-stop",
+                rollback=_rollback,
+            )
             self._stop_task = task
             task.add_done_callback(self._stop_task_done)
         await asyncio.shield(task)
@@ -3003,24 +3136,9 @@ class AccountingService:
                             retained_clean = not self._retained
                     if retained_clean and pending_clean:
                         report = await self._full_reconcile_locked()
-            except AccountingError as exc:
-                self._record_error(
-                    exc.code,
-                    permanent=exc.code in _PERMANENT_CODES,
-                )
-                pending_clean = False
-            except Exception:
-                self._record_error(
-                    AccountingErrorCode.ACCOUNTING_FAILED,
-                    permanent=False,
-                )
-                pending_clean = False
             except BaseException as exc:
-                self._record_error(
-                    AccountingErrorCode.ACCOUNTING_FAILED,
-                    permanent=True,
-                )
-                if terminal_error is None:
+                self._record_failure(exc)
+                if not isinstance(exc, Exception) and terminal_error is None:
                     terminal_error = exc
                 pending_clean = False
             if report is not None and not report.clean:

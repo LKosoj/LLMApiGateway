@@ -1,14 +1,14 @@
 import asyncio
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 import pytest
 from fastapi.responses import StreamingResponse
 
-from llm_gateway_core.api.v1.chat_accounting import ChatStreamDialect
-from llm_gateway_core.api.v1.chat_streaming import _DirectChatStreamObservationBuilder, _openai_stream_to_responses
-from llm_gateway_core.api.v1.responses_upstream import responses_response_to_chat, responses_stream_to_chat
+from llm_gateway_core.chat.accounting import ChatStreamDialect
+from llm_gateway_core.chat.streaming import _DirectChatStreamObservationBuilder, _openai_stream_to_responses
+from llm_gateway_core.chat.responses_upstream import responses_response_to_chat, responses_stream_to_chat
 from llm_gateway_core.config.schemas import ProviderDetails
 from llm_gateway_core.db.tokens_usage_db import TokensUsageDB
 from llm_gateway_core.middleware.accounting_admission import AccountingRequestContext
@@ -71,7 +71,7 @@ def test_responses_usage_is_persisted_with_upstream_cost_or_model_rates(tmp_path
         context,
         observation,
         gateway_model="gateway/model",
-        occurred_at=datetime(2026, 10, 20, tzinfo=timezone.utc),
+        occurred_at=datetime(2026, 10, 20, tzinfo=UTC),
     )
     monkeypatch.setenv("GATEWAY_DB_DIR", str(tmp_path))
     database = TokensUsageDB(db_filename="responses-usage.db")
@@ -161,7 +161,7 @@ def test_chat_partial_cache_usage_persists_actual_tokens_and_cost(tmp_path, monk
         ),
     )
     event = build_chat_accounting_event(
-        context, observation, gateway_model="gateway/model", occurred_at=datetime(2026, 10, 20, tzinfo=timezone.utc)
+        context, observation, gateway_model="gateway/model", occurred_at=datetime(2026, 10, 20, tzinfo=UTC)
     )
     monkeypatch.setenv("GATEWAY_DB_DIR", str(tmp_path))
     database = TokensUsageDB(db_filename="chat-usage.db")

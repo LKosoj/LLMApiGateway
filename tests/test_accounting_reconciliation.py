@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import sqlite3
 import traceback
-from datetime import datetime, timezone
+from dataclasses import replace
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from typing import Literal
 
@@ -32,7 +33,7 @@ from llm_gateway_core.services.accounting_reconciliation import (
 )
 
 
-NOW = datetime(2026, 7, 14, 8, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 7, 14, 8, 0, tzinfo=UTC)
 
 
 def _source(
@@ -142,6 +143,28 @@ class FakeSinkAuditRepository:
             )
             for api_key_id in api_key_ids
         )
+
+
+def test_receipt_horizon_ignores_only_old_unmatched_receipts() -> None:
+    horizon = NOW - timedelta(days=1)
+    old_receipt = replace(_sink("a-old-receipt"), applied_at=horizon - timedelta(seconds=1))
+    fresh_receipt = replace(
+        _sink("c-fresh-receipt", owner_state=AccountingOwnerState.MISSING),
+        applied_at=horizon,
+    )
+    tail_receipt = replace(_sink("z-old-tail-receipt"), applied_at=horizon - timedelta(days=3))
+    source = FakeSourceAuditRepository((_source("b-matched"),))
+    sink = FakeSinkAuditRepository(
+        (old_receipt, _sink("b-matched"), fresh_receipt, tail_receipt),
+        owners={7: AccountingOwnerState.ACTIVE},
+    )
+
+    report = reconcile_accounting_repositories(source, sink, receipt_horizon=horizon)
+    unbounded = reconcile_accounting_repositories(source, sink)
+
+    assert report.receipt_without_source == 1
+    assert report.owner_orphans == 1
+    assert unbounded.receipt_without_source == 3
 
 
 def test_empty_repositories_are_clean() -> None:

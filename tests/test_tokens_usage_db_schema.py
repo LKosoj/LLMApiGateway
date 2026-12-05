@@ -1,7 +1,7 @@
 import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 from llm_gateway_core.config.paths import resolve_db_dir
 from llm_gateway_core.db.tokens_usage_db import TokensUsageDB
@@ -78,7 +78,7 @@ class TokensUsageDBSchemaTests(unittest.TestCase):
             self.assertEqual(latest_record["provider"], "provider-name")
             self.assertEqual(latest_record["duration_ms"], 3210)
             self.assertEqual(latest_record["x_title"], "tgBot")
-            self.assertIs(created_at.tzinfo, timezone.utc)
+            self.assertIs(created_at.tzinfo, UTC)
         finally:
             db_path.unlink(missing_ok=True)
 
@@ -464,8 +464,8 @@ class TokensUsageDBSchemaTests(unittest.TestCase):
                     "operation": "chat",
                 }
             )
-            start = datetime.now(timezone.utc).replace(year=2000)
-            end = datetime.now(timezone.utc).replace(year=2100)
+            start = datetime.now(UTC).replace(year=2000)
+            end = datetime.now(UTC).replace(year=2100)
 
             all_data = run_async(db.get_dashboard_usage("day", start, end))
             key_data = run_async(

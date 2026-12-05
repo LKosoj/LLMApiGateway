@@ -5,7 +5,7 @@ import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from sys import float_info
 
@@ -29,7 +29,7 @@ from llm_gateway_core.services.accounting import (
 )
 
 
-OCCURRED_AT = datetime(2026, 7, 13, 12, 0, tzinfo=timezone.utc)
+OCCURRED_AT = datetime(2026, 7, 13, 12, 0, tzinfo=UTC)
 APPLIED_AT = OCCURRED_AT + timedelta(seconds=1)
 
 
@@ -1367,7 +1367,7 @@ def test_manual_accounting_reset_preserves_existing_period_boundary(
 def test_due_key_pages_are_bounded_and_reset_rechecks_exact_eligibility(
     sink_db: ApiKeysDB,
 ) -> None:
-    now = datetime(2026, 7, 14, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 7, 14, 12, 0, tzinfo=UTC)
     due_one = sink_db.create(name="due-one", budget_period="daily")
     due_two = sink_db.create(name="due-two", budget_period="monthly")
     future = sink_db.create(name="future", budget_period="daily")
@@ -1450,7 +1450,7 @@ def test_delete_moves_only_accounting_state_and_late_spend_to_tombstone(
         budget_reset_at=None,
         last_used_at=last_used_at,
     )
-    deleted_at = datetime(2026, 7, 14, 12, 0, tzinfo=timezone.utc)
+    deleted_at = datetime(2026, 7, 14, 12, 0, tzinfo=UTC)
 
     assert sink_db.delete_to_accounting_tombstone(key.id, deleted_at=deleted_at) is True
     assert sink_db.get_by_id(key.id) is None
@@ -2083,3 +2083,46 @@ def test_accounting_transaction_row_factory_failure_uses_cleanup_arbitration(
         rendered = "".join(traceback.format_exception(error.value))
         assert "sensitive" not in rendered
     assert sink_db.get_by_id(key.id) == key
+
+
+def test_sink_deletes_only_receipts_older_than_before(sink_db: ApiKeysDB) -> None:
+    key = sink_db.create(name="retention")
+    before = OCCURRED_AT
+    for event_id, applied_at in (
+        ("receipt-a-old", before - timedelta(days=2)),
+        ("receipt-b-old", before - timedelta(seconds=1)),
+        ("receipt-c-fresh", before),
+    ):
+        sink_db.apply_spend_event(
+            _stored_charge(event_id=event_id, api_key_id=key.id, cost=0.1),
+            applied_at,
+        )
+
+    assert sink_db.list_applied_accounting_event_ids_before(
+        before=before,
+        limit=1,
+    ) == ("receipt-a-old",)
+    assert sink_db.list_applied_accounting_event_ids_before(
+        before=before,
+        limit=10,
+        after_event_id="receipt-a-old",
+    ) == ("receipt-b-old",)
+    assert sink_db.delete_applied_accounting_events(
+        event_ids=("receipt-a-old",),
+        before=before,
+    ) == 1
+    assert [row[0] for row in _receipt_rows(sink_db)] == ["receipt-b-old", "receipt-c-fresh"]
+
+
+def test_delete_applied_events_respects_before_guard(sink_db: ApiKeysDB) -> None:
+    key = sink_db.create(name="retention-guard")
+    sink_db.apply_spend_event(
+        _stored_charge(event_id="receipt-fresh", api_key_id=key.id, cost=0.1),
+        OCCURRED_AT,
+    )
+
+    assert sink_db.delete_applied_accounting_events(
+        event_ids=("receipt-fresh", "receipt-missing"),
+        before=OCCURRED_AT,
+    ) == 0
+    assert [row[0] for row in _receipt_rows(sink_db)] == ["receipt-fresh"]

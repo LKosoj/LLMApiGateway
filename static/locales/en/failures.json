@@ -134,6 +134,8 @@
     "upstream_provider_error": "Provider returned an error as text",
     "leading_ideograph": "Ideograph in the first response chunk",
     "mixed_script_word": "Mixed alphabets in one word",
+    "stream_probe_overflow": "Stream check buffer exceeded",
+    "schema_mismatch": "Answer does not match the JSON schema",
     "unknown": "Other error"
   },
   "values": {

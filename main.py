@@ -8,6 +8,7 @@ import asyncio
 import inspect
 import logging
 import os
+import time
 import uvicorn
 import httpx
 from asyncio import sleep as scheduler_sleep
@@ -19,7 +20,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from contextlib import AsyncExitStack, asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path, PurePath
 from threading import Lock
 from typing import TypeVar
@@ -77,7 +78,9 @@ from llm_gateway_core.db.fallback_events_db import FallbackEventsDB
 from llm_gateway_core.db.rejections_db import RejectionsDB
 from llm_gateway_core.db.model_rotation_db import ModelRotationDB
 from llm_gateway_core.db.api_keys_db import ApiKeysDB
+from llm_gateway_core.db.ui_sessions_db import UiSessionsDB
 from llm_gateway_core.db.write_batcher import WriteBatcher
+from llm_gateway_core.db.pdf_jobs_db import PdfJobsDB
 from llm_gateway_core.db.video_jobs_db import VideoJobsDB
 from llm_gateway_core.services import session_secret
 from llm_gateway_core.services.openrouter_free_models import (
@@ -99,6 +102,8 @@ from llm_gateway_core.services.config_updates import ConfigUpdateCoordinator
 from llm_gateway_core.services.deep_research_process import DeepResearchProcessRunner
 from llm_gateway_core.services.rate_limiter import RateLimiter
 from llm_gateway_core.services.ip_blocklist import IpBlockGuard
+from llm_gateway_core.services.ui_session_revocations import UiSessionRevocations
+from llm_gateway_core.services.upstream_latency_stats import UpstreamLatencyStats
 from llm_gateway_core.services.upstream_routing_state import UpstreamRoutingState, fingerprint_api_key
 from llm_gateway_core.services.upstream_subscription_quota import UpstreamSubscriptionQuotaService
 from llm_gateway_core.services.runtime_candidate import build_runtime_candidate
@@ -189,6 +194,7 @@ async def run_usage_stats_cleanup_loop(
     retention_days: int = USAGE_STATS_RETENTION_DAYS,
     interval_seconds: float = USAGE_STATS_CLEANUP_INTERVAL_SECONDS,
     ip_block_guard: IpBlockGuard | None = None,
+    ui_session_revocations: UiSessionRevocations | None = None,
 ) -> None:
     logger.info(
         "Usage statistics cleanup task started. Interval: %s seconds. Retention: %s days.",
@@ -200,6 +206,14 @@ async def run_usage_stats_cleanup_loop(
             try:
                 if ip_block_guard is not None:
                     await run_cancellation_resistant_thread_worker(ip_block_guard.scan_permanent_blocks)
+                if ui_session_revocations is not None:
+                    try:
+                        await run_cancellation_resistant_thread_worker(
+                            ui_session_revocations.purge_expired,
+                            now=int(time.time()),
+                        )
+                    except Exception:
+                        logger.exception("UI session revocation cleanup failed.")
                 await accounting_service.wait_for_history_audit()
                 await run_cancellation_resistant_thread_worker(
                     tokens_usage_db.cleanup_old_records,
@@ -215,6 +229,13 @@ async def run_usage_stats_cleanup_loop(
                 )
             except Exception:
                 logger.exception("Usage statistics cleanup iteration failed.")
+            # Separate step: an accounting failure must not cancel statistics
+            # cleanup, and retention never runs after a failed history audit.
+            try:
+                await accounting_service.run_history_audit()
+                await accounting_service.apply_retention()
+            except Exception:
+                logger.exception("Accounting audit/retention iteration failed.")
             await scheduler_sleep(interval_seconds)
     except asyncio.CancelledError:
         logger.info("Usage statistics cleanup task stopped.")
@@ -229,11 +250,13 @@ def start_usage_stats_cleanup_task(
     accounting_service: AccountingService,
     supervisor: TaskSupervisor,
     ip_block_guard: IpBlockGuard | None = None,
+    ui_session_revocations: UiSessionRevocations | None = None,
 ) -> asyncio.Task:
     return supervisor.create_task(
         run_usage_stats_cleanup_loop(
             tokens_usage_db, fallback_events_db, rejections_db, ip_block_guard=ip_block_guard,
             accounting_service=accounting_service,
+            ui_session_revocations=ui_session_revocations,
         ),
         name="usage-stats-cleanup",
     )
@@ -305,7 +328,7 @@ async def run_budget_reset_loop(
         while True:
             try:
                 await accounting_service.reset_due_budgets(
-                    now=datetime.now(timezone.utc),
+                    now=datetime.now(UTC),
                 )
             except Exception:
                 logger.exception("Periodic budget reset iteration failed.")
@@ -522,7 +545,7 @@ async def run_cancellation_resistant_thread_worker(
         if cancellation is None:
             raise
         _log_cleanup_failure("periodic-blocking-worker", worker_exc)
-        raise cancellation
+        raise cancellation  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
     if cancellation is not None:
         raise cancellation
     return result
@@ -642,7 +665,7 @@ class _TemporaryStateBinding:
             if previous_services is _MISSING_STATE_VALUE:
                 delattr(self._state, "services")
             else:
-                setattr(self._state, "services", previous_services)
+                self._state.services = previous_services
         except BaseException as exc:
             _log_cleanup_failure("app_state.services", exc)
         finally:
@@ -711,6 +734,26 @@ def _release_lifespan_owner(
             delattr(state, _LIFESPAN_OWNER_ATTRIBUTE)
 
 
+async def _warm_up_upstream_latency_stats(
+    tokens_usage_db: TokensUsageDB,
+    fallback_events_db: FallbackEventsDB,
+) -> UpstreamLatencyStats:
+    """Replay recent latency for strategy=fastest; a failure leaves it empty, logged."""
+    stats = UpstreamLatencyStats()
+    try:
+        samples = await asyncio.to_thread(
+            stats.warm_up, tokens_usage_db.db_path, fallback_events_db.db_path
+        )
+    except Exception:
+        logger.exception(
+            "Upstream latency warm-up failed; strategy=fastest keeps the configured "
+            "order until new samples arrive."
+        )
+    else:
+        logger.info("Upstream latency warm-up loaded %d samples.", samples)
+    return stats
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     validate_single_worker_environment(os.environ)
@@ -767,8 +810,12 @@ async def lifespan(app: FastAPI):
         fallback_events_db = FallbackEventsDB()
         rejections_db = RejectionsDB()
         api_keys_db = ApiKeysDB()
+        ui_session_revocations = UiSessionRevocations.load(
+            UiSessionsDB(), now=int(time.time())
+        )
         usd_budget_ledger = UsdBudgetLedger(
             default_estimate_usd=settings.usd_budget_reservation_estimate,
+            admission_floor_usd=settings.usd_budget_admission_floor,
         )
         active_requests_registry = ActiveRequestsRegistry()
         rate_limiter = RateLimiter()
@@ -782,6 +829,9 @@ async def lifespan(app: FastAPI):
             else None
         )
         upstream_routing_state = UpstreamRoutingState()
+        upstream_latency_stats = await _warm_up_upstream_latency_stats(
+            tokens_usage_db, fallback_events_db
+        )
 
         write_batcher = WriteBatcher(
             resolve_write_batcher_db_path(tokens_usage_db),
@@ -793,12 +843,19 @@ async def lifespan(app: FastAPI):
             if hasattr(database, "set_batcher"):
                 database.set_batcher(write_batcher)
 
+        if settings.accounting_retention_days < USAGE_STATS_RETENTION_DAYS:
+            raise RuntimeError(
+                f"ACCOUNTING_RETENTION_DAYS must be >= {USAGE_STATS_RETENTION_DAYS} "
+                "(usage stats retention)"
+            )
         accounting_service = AccountingService(
             tokens_usage_db,
             api_keys_db,
             budget_ledger=usd_budget_ledger,
             rate_limiter=rate_limiter,
             max_deep_research_children=settings.deep_research_max_children,
+            accounting_retention_days=settings.accounting_retention_days,
+            audit_window_days=settings.accounting_audit_window_days,
         )
         # Deliberately not wrapped in _push_safe_cleanup: stop() raises when a
         # charge stayed unsettled (e.g. a projection the sink kept rejecting),
@@ -960,6 +1017,7 @@ async def lifespan(app: FastAPI):
             accounting_service=accounting_service,
             supervisor=task_supervisor,
             ip_block_guard=ip_block_guard,
+            ui_session_revocations=ui_session_revocations,
         )
         start_deep_research_images_cleanup_task(
             image_retention_service,
@@ -996,6 +1054,7 @@ async def lifespan(app: FastAPI):
         try:
             services = AppServices(
                 video_jobs_db=VideoJobsDB(),
+                pdf_jobs_db=PdfJobsDB(),
                 runtime_manager=runtime_manager,
                 config_update_coordinator=config_update_coordinator,
                 http_client=http_client,
@@ -1014,6 +1073,7 @@ async def lifespan(app: FastAPI):
                 rate_limiter=rate_limiter,
                 ip_block_guard=ip_block_guard,
                 upstream_routing_state=upstream_routing_state,
+                upstream_latency_stats=upstream_latency_stats,
                 upstream_subscription_quota_service=upstream_subscription_quota_service,
                 openrouter_free_models_service=openrouter_free_models_service,
                 fallback_model_eval_service=fallback_model_eval_service,
@@ -1029,6 +1089,7 @@ async def lifespan(app: FastAPI):
                 stream_event_max_bytes=settings.stream_event_max_bytes,
                 json_response_max_bytes=settings.json_response_max_bytes,
                 task_supervisor=task_supervisor,
+                ui_session_revocations=ui_session_revocations,
             )
             state_binding = _TemporaryStateBinding(state)
             state_binding.bind(services)

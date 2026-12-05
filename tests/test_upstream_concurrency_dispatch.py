@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.responses import StreamingResponse
 
-from llm_gateway_core.api.v1.chat import _attempt_model_fallback_rule
+from llm_gateway_core.chat.entrypoints import _attempt_model_fallback_rule
 from llm_gateway_core.services.request_handler import _OwnedStreamingResponse, _StreamResourceOwner
 from llm_gateway_core.services.upstream_routing_state import (
     UpstreamRoutingState,
@@ -49,7 +49,7 @@ def _attempt(
     if provider_order:
         rule["providers_order"] = ["sub-provider"]
     request = SimpleNamespace(state=SimpleNamespace(), headers={})
-    with patch("llm_gateway_core.api.v1.chat.make_llm_request", new=make_llm_request):
+    with patch("llm_gateway_core.chat.entrypoints.make_llm_request", new=make_llm_request):
         return run_async(
             _attempt_model_fallback_rule(
                 request,
@@ -67,6 +67,7 @@ def _attempt(
                 upstream_routing_state=state,
                 fallback_events_db=fallback_events_db,
                 request_id=request_id,
+                stream_event_max_bytes=1024 * 1024,
             )
         )
 
@@ -213,9 +214,9 @@ class UpstreamConcurrencyDispatchTests(unittest.TestCase):
                     nonlocal calls, winning_lease
                     calls += 1
                     if calls == 1:
-                        winning_lease = original_acquire(*args, **kwargs)
+                        winning_lease = original_acquire(*args, **kwargs)  # noqa: B023  # closure is used only in this iteration
                         return None
-                    return original_acquire(*args, **kwargs)
+                    return original_acquire(*args, **kwargs)  # noqa: B023  # closure is used only in this iteration
 
                 with patch.object(state, "acquire_concurrency", side_effect=race_once):
                     response_data, error_detail, attempt_number = _attempt(
@@ -259,7 +260,7 @@ class UpstreamConcurrencyDispatchTests(unittest.TestCase):
         request = AsyncMock(return_value=(StreamingResponse(_stream_source()), None))
 
         with patch(
-            "llm_gateway_core.api.v1.chat_dispatch.detect_upstream_provider_error_stream",
+            "llm_gateway_core.chat.attempt.detect_upstream_provider_error_stream",
             new=AsyncMock(side_effect=lambda response, *_args, **_kwargs: (response, None)),
         ):
             response_data, error_detail, _attempt_number = _attempt(
@@ -305,7 +306,7 @@ class UpstreamConcurrencyDispatchTests(unittest.TestCase):
         request = AsyncMock(return_value=(upstream_response, None))
 
         with patch(
-            "llm_gateway_core.api.v1.chat_dispatch.responses_stream_to_chat",
+            "llm_gateway_core.chat.attempt.responses_stream_to_chat",
             side_effect=RuntimeError("primary failure"),
         ):
             with self.assertRaisesRegex(RuntimeError, "primary failure"):
@@ -363,7 +364,7 @@ class UpstreamConcurrencyDispatchTests(unittest.TestCase):
                     source = failing_source()
                 request = AsyncMock(return_value=(StreamingResponse(source), None))
                 with patch(
-                    "llm_gateway_core.api.v1.chat_dispatch.detect_upstream_provider_error_stream",
+                    "llm_gateway_core.chat.attempt.detect_upstream_provider_error_stream",
                     new=AsyncMock(side_effect=lambda response, *_args, **_kwargs: (response, None)),
                 ):
                     response_data, error_detail, _attempt_number = _attempt(
@@ -381,8 +382,8 @@ class UpstreamConcurrencyDispatchTests(unittest.TestCase):
                         run_async(_send_stream(response_data))
                 else:
                     async def cancel_response():
-                        task = asyncio.create_task(_send_stream(response_data))
-                        await started.wait()
+                        task = asyncio.create_task(_send_stream(response_data))  # noqa: B023  # closure is used only in this iteration
+                        await started.wait()  # noqa: B023  # closure is used only in this iteration
                         task.cancel()
                         with self.assertRaises(asyncio.CancelledError):
                             await task
@@ -398,7 +399,7 @@ class UpstreamConcurrencyDispatchTests(unittest.TestCase):
         postprocess_state = UpstreamRoutingState()
         postprocess_request = AsyncMock(return_value=(StreamingResponse(_stream_source()), None))
         with patch(
-            "llm_gateway_core.api.v1.chat_dispatch.responses_stream_to_chat",
+            "llm_gateway_core.chat.attempt.responses_stream_to_chat",
             side_effect=RuntimeError("postprocess failed"),
         ):
             with self.assertRaisesRegex(RuntimeError, "postprocess failed"):

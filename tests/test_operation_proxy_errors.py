@@ -199,8 +199,8 @@ class OperationProxyErrorDisclosureTests(unittest.TestCase):
                     attempt_contents = []
                     for _, (_, content, _) in kwargs["files"]:
                         attempt_contents.append(content if isinstance(content, bytes) else content.read())
-                    uploaded_contents.append(attempt_contents)
-                    status_code = 500 if len(uploaded_contents) == 1 else 200
+                    uploaded_contents.append(attempt_contents)  # noqa: B023  # closure is used only in this iteration
+                    status_code = 500 if len(uploaded_contents) == 1 else 200  # noqa: B023  # closure is used only in this iteration
                     return _FakeDownstreamResponse(status_code, "ok")
 
                 http_client.post = AsyncMock(side_effect=post)

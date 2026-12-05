@@ -169,7 +169,7 @@ class OperationRulesIntegrationTests(unittest.TestCase):
             stack.enter_context(patch.object(main.settings, "gateway_api_key", "test-gateway-key"))
             stack.enter_context(patch.object(main.settings, "fallback_provider", "openai"))
             chat_make_request_mock = stack.enter_context(
-                patch("llm_gateway_core.api.v1.chat.make_llm_request", new_callable=AsyncMock)
+                patch("llm_gateway_core.chat.entrypoints.make_llm_request", new_callable=AsyncMock)
             )
 
             with TestClient(main.app) as client:

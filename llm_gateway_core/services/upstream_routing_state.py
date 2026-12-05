@@ -4,7 +4,7 @@ import hashlib
 import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from threading import Lock
 from typing import Any, Iterable, Literal, Mapping
 
@@ -632,7 +632,7 @@ class UpstreamRoutingState:
         return self._seconds_until_next_utc_midnight()
 
     def _seconds_until_next_utc_midnight(self) -> float:
-        now_wall = datetime.fromtimestamp(self._time_func(), tz=timezone.utc)
+        now_wall = datetime.fromtimestamp(self._time_func(), tz=UTC)
         next_midnight = (now_wall + timedelta(days=1)).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
@@ -1045,7 +1045,7 @@ class UpstreamRoutingState:
         return sum(tokens for timestamp, tokens in values if timestamp >= cutoff)
 
     def _utc_now_iso(self) -> str:
-        return datetime.fromtimestamp(self._time_func(), tz=timezone.utc).isoformat()
+        return datetime.fromtimestamp(self._time_func(), tz=UTC).isoformat()
 
 
 def upstream_limits_for_model(provider_config: Any, model: str) -> UpstreamQuotaLimits | None:

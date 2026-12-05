@@ -3,14 +3,17 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import ExitStack, contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.testclient import TestClient
 
 import main
 from llm_gateway_core.db.fallback_events_db import FallbackEventsDB, validate_fallback_records_pagination
-from llm_gateway_core.api.v1.chat import _build_fallback_error_message, classify_error
+from llm_gateway_core.services.error_classifier import (
+    _build_fallback_error_message,
+    classify_error,
+)
 from llm_gateway_core.services.request_handler import RequestErrorDetail
 from tests._async_compat import run_async
 from tests.chat_accounting_test_support import install_main_chat_accounting_double
@@ -237,8 +240,8 @@ class FallbackEventsDBTests(unittest.TestCase):
         data = run_async(
             self.db.get_dashboard_fallback(
                 "day",
-                datetime.now(timezone.utc) - timedelta(minutes=1),
-                datetime.now(timezone.utc) + timedelta(minutes=1),
+                datetime.now(UTC) - timedelta(minutes=1),
+                datetime.now(UTC) + timedelta(minutes=1),
             )
         )
         self.assertEqual(data["requests"], {"total": 4, "rescued": 2, "failed": 1})
@@ -458,8 +461,8 @@ class FallbackEventsDBTests(unittest.TestCase):
         data = run_async(
             self.db.get_dashboard_fallback(
                 "day",
-                datetime.now(timezone.utc) - timedelta(minutes=1),
-                datetime.now(timezone.utc) + timedelta(minutes=1),
+                datetime.now(UTC) - timedelta(minutes=1),
+                datetime.now(UTC) + timedelta(minutes=1),
                 api_key_id=7,
                 operation="chat",
                 provider="openrouter",
@@ -513,8 +516,8 @@ class FallbackEventsDBTests(unittest.TestCase):
         data = run_async(
             self.db.get_dashboard_fallback(
                 "day",
-                datetime.now(timezone.utc) - timedelta(minutes=1),
-                datetime.now(timezone.utc) + timedelta(minutes=1),
+                datetime.now(UTC) - timedelta(minutes=1),
+                datetime.now(UTC) + timedelta(minutes=1),
             )
         )
 
@@ -553,8 +556,8 @@ class FallbackEventsDBTests(unittest.TestCase):
         data = run_async(
             self.db.get_dashboard_fallback(
                 "day",
-                datetime.now(timezone.utc) - timedelta(minutes=1),
-                datetime.now(timezone.utc) + timedelta(minutes=1),
+                datetime.now(UTC) - timedelta(minutes=1),
+                datetime.now(UTC) + timedelta(minutes=1),
             )
         )
 
@@ -579,8 +582,8 @@ class FallbackEventsDBTests(unittest.TestCase):
         stats = run_async(
             self.db.get_aggregated_stats(
                 "day",
-                start_date=datetime.now(timezone.utc) - timedelta(minutes=1),
-                end_date=datetime.now(timezone.utc) + timedelta(minutes=1),
+                start_date=datetime.now(UTC) - timedelta(minutes=1),
+                end_date=datetime.now(UTC) + timedelta(minutes=1),
             )
         )
 
@@ -939,7 +942,7 @@ class FallbackEventsIntegrationTests(unittest.TestCase):
         for patcher in patchers:
             stack.enter_context(patcher)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -1013,7 +1016,7 @@ class FallbackEventsIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(call_kwargs.kwargs["request_id"])
         self.assertGreater(len(call_kwargs.kwargs["request_id"]), 0)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -1111,7 +1114,7 @@ class FallbackEventsIntegrationTests(unittest.TestCase):
         self.assertTrue(second_call["success"])
         self.assertEqual(second_call["attempt_number"], 2)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")

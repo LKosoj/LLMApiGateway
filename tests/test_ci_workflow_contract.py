@@ -89,6 +89,19 @@ def test_topology_lock_is_reincluded_for_reproducible_builds():
     assert not _is_ignored("frontend/editor/package-lock.json")
 
 
+def test_live_runtime_configs_are_ignored_and_examples_are_tracked():
+    for name in (
+        "providers.json",
+        "models_fallback_rules.json",
+        "models_operation_rules.json",
+        "models_fusion_rules.json",
+        "models_router_rules.json",
+        "models_model_rules.json",
+    ):
+        assert _is_ignored(name)
+        assert not _is_ignored(f"examples/config/{name}")
+
+
 def test_ci_has_independent_required_jobs():
     workflow = _workflow_text()
     jobs = set(re.findall(r"^  ([a-z][a-z0-9_-]*):\n", workflow, flags=re.MULTILINE))
@@ -131,7 +144,7 @@ def test_browser_marker_is_registered_and_applied_to_every_browser_module():
         assert re.search(r"^pytestmark = pytest\.mark\.browser$", content, flags=re.MULTILINE), module
 
 
-def test_browser_marker_collects_exactly_216_tests_from_the_expected_modules():
+def test_browser_marker_collects_exactly_220_tests_from_the_expected_modules():
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "--collect-only", "-q", "-m", "browser"],
         cwd=PROJECT_ROOT,
@@ -145,7 +158,7 @@ def test_browser_marker_collects_exactly_216_tests_from_the_expected_modules():
 
     assert result.returncode == 0, output
     assert "PytestUnknownMarkWarning" not in output
-    assert len(node_ids) == 216
+    assert len(node_ids) == 220
     assert collected_modules == set(BROWSER_TEST_MODULES)
 
 
@@ -208,11 +221,11 @@ def test_browser_job_proves_collection_and_cannot_silently_skip_tests():
     assert "python -m playwright install --with-deps chromium" in browser
     assert "python -m pytest --fixtures -q" in browser
     assert "python -m pytest --collect-only -q -m browser" in browser
-    assert 'test "$collected" -eq 216' in browser
+    assert 'test "$collected" -eq 220' in browser
     assert "python -m pytest -q -rs -m browser" in browser
     assert "browser-pytest.log" in browser
     assert "skipped" in browser
-    assert "216 passed" in browser
+    assert "220 passed" in browser
 
 
 def test_ui_runtime_job_uses_the_exact_lock_and_rejects_bundle_drift():

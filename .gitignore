@@ -75,8 +75,9 @@ logs/
 .claude/
 /docs/
 outputs/
-# Local operation routes. The file stays on disk and is not committed.
-/models_operation_rules.json
+# Live runtime configs stay on disk and are not committed; templates live in examples/config/.
+/providers.json
+/models_*_rules.json
 # mypy
 .mypy_cache/
 .dmypy.json

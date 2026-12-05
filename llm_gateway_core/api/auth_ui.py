@@ -16,7 +16,6 @@ from ..middleware.auth import (
     DEFAULT_UI_PATH,
     ROLE_MASTER,
     ROLE_USER,
-    SESSION_COOKIE_NAME,
     SESSION_HMAC_CONFIGURATION_ERROR,
     _note_auth_failure,
     _note_auth_success,
@@ -24,13 +23,12 @@ from ..middleware.auth import (
     build_login_redirect_path,
     clear_authenticated_session_cookie,
     create_authenticated_session,
-    invalidate_authenticated_session,
     is_session_hmac_configured,
     is_request_authenticated,
     normalize_next_path,
     set_authenticated_session_cookie,
 )
-from ..db.rejections_db import record_rejection
+from ..services.rejection_audit import record_request_rejection
 from ..utils.client_ip import get_client_ip
 from ..services.ip_blocklist import PERMANENT_BLOCK
 
@@ -48,7 +46,7 @@ def _invalid_login_response(
     request: Request,
     guard: "IpBlockGuard | None",
 ) -> JSONResponse:
-    record_rejection(
+    record_request_rejection(
         request,
         status_code=status.HTTP_401_UNAUTHORIZED,
         reason="Invalid API Key",
@@ -69,7 +67,7 @@ def _disabled_login_response(
     request: Request,
     guard: "IpBlockGuard | None",
 ) -> JSONResponse:
-    record_rejection(
+    record_request_rejection(
         request,
         status_code=status.HTTP_401_UNAUTHORIZED,
         reason=API_KEY_DISABLED_DETAIL,
@@ -97,7 +95,7 @@ async def _render_login_page(next_path: str, error_message: str | None = None) -
         raise
     except Exception as exc:
         logging.error(f"Error reading login HTML file: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load login page.")
+        raise HTTPException(status_code=500, detail="Could not load login page.") from exc
 
     safe_next = html.escape(next_path, quote=True)
     safe_error = html.escape(error_message or "", quote=False)
@@ -141,7 +139,7 @@ async def access_denied_page(request: Request):
         raise
     except Exception as exc:
         logging.error(f"Error reading access denied HTML file: {exc}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load access denied page.")
+        raise HTTPException(status_code=500, detail="Could not load access denied page.") from exc
 
 
 @auth_router.post("/auth/login", include_in_schema=False)
@@ -215,7 +213,11 @@ async def login_submit(request: Request):
         role = ROLE_USER
         key_id = record.id
 
-    session_id = create_authenticated_session(role=role, key_id=key_id)
+    session_id = create_authenticated_session(
+        role=role,
+        key_id=key_id,
+        generation=services.ui_session_revocations.generation,
+    )
     response = JSONResponse(content={"redirect_to": next_path, "role": role})
     set_authenticated_session_cookie(response, session_id)
     _note_auth_success(request, guard)
@@ -224,7 +226,24 @@ async def login_submit(request: Request):
 
 @auth_router.post("/auth/logout", include_in_schema=False)
 async def logout(request: Request):
-    invalidate_authenticated_session(request.cookies.get(SESSION_COOKIE_NAME))
+    # Revoke the presented session server-side so copies of the cookie stop
+    # working too. A failed write propagates (500) and keeps the cookie, so
+    # the user sees that logout did not happen. Bearer callers have no claims.
+    claims = getattr(request.state, "llmgateway_session_claims", None)
+    if claims is not None:
+        services = cast("AppServices", request.app.state.services)
+        await asyncio.to_thread(services.ui_session_revocations.revoke, claims.nonce)
+    response = JSONResponse(content={"redirect_to": build_login_redirect_path(request, DEFAULT_UI_PATH)})
+    clear_authenticated_session_cookie(response)
+    return response
+
+
+@auth_router.post("/auth/logout-all", include_in_schema=False)
+async def logout_all(request: Request):
+    # Master-only and CSRF-checked by ApiKeyAuthMiddleware. Bumping the
+    # generation ends every browser session, the current one included.
+    services = cast("AppServices", request.app.state.services)
+    await asyncio.to_thread(services.ui_session_revocations.bump_generation)
     response = JSONResponse(content={"redirect_to": build_login_redirect_path(request, DEFAULT_UI_PATH)})
     clear_authenticated_session_cookie(response)
     return response

@@ -30,8 +30,10 @@ class AuthHmacEmptySecretTests(unittest.TestCase):
         expires_at = int(time.time()) + 60
 
         with patch("llm_gateway_core.middleware.auth.settings.gateway_api_key", ""):
-            self.assertFalse(verify_session_hmac("forged-token", 1, expires_at, "nonce"))
-            self.assertFalse(verify_session_hmac("", 1, expires_at, "nonce"))
+            self.assertFalse(
+                verify_session_hmac("forged-token", 1, expires_at, "nonce", generation=0)
+            )
+            self.assertFalse(verify_session_hmac("", 1, expires_at, "nonce", generation=0))
 
     def test_create_authenticated_session_fails_closed_when_runtime_secret_is_empty(self):
         with patch("llm_gateway_core.middleware.auth.settings.gateway_api_key", ""):
@@ -57,8 +59,8 @@ class AuthHmacEmptySecretTests(unittest.TestCase):
 
 
 class SessionBehaviorTests(unittest.TestCase):
-    def test_session_ttl_is_one_year(self):
-        self.assertEqual(auth_module.SESSION_TTL_SECONDS, 365 * 24 * 60 * 60)
+    def test_session_ttl_is_thirty_days(self):
+        self.assertEqual(auth_module.SESSION_TTL_SECONDS, 30 * 24 * 60 * 60)
 
     @patch(
         "llm_gateway_core.middleware.auth.settings.gateway_api_key",

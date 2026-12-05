@@ -235,7 +235,7 @@ def test_decisions_upstream_error_tries_next_route(monkeypatch, upstream_status)
 
 
 def test_decisions_configured_chain_reaches_aitunnel_after_429_and_404(monkeypatch):
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[1] / "examples" / "config"
     rule = json.loads((root / "models_operation_rules.json").read_text())["decisions"][0]
     rule["gateway_model_name"] = PAYLOAD["model"]
     status, _, calls, service = _endpoint_case(
@@ -269,7 +269,7 @@ def test_decisions_uses_upstream_usd_without_registry(monkeypatch):
 
 
 def test_configured_jev_route_registry_and_usage_record(monkeypatch):
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[1] / "examples" / "config"
     providers = {}
     for item in json.loads((root / "providers.json").read_text()):
         providers.update(item)
@@ -335,7 +335,7 @@ def test_decisions_exhausted_fallbacks_return_error_and_release(monkeypatch, las
 
 @pytest.mark.parametrize("upstream_cost,expected", [(None, 0.000042), (0, 0), (0.123, 0.123)])
 def test_zen_jev_usage_uses_configured_rates_and_preserves_upstream_cost(monkeypatch, upstream_cost, expected):
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[1] / "examples" / "config"
     rule = json.loads((root / "models_operation_rules.json").read_text())["decisions"][0]
     rule["gateway_model_name"] = PAYLOAD["model"]
     providers = {}

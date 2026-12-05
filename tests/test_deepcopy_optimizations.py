@@ -14,7 +14,7 @@ import httpx
 
 from llm_gateway_core.utils.text_sanitize import sanitize_payload
 from llm_gateway_core.utils.log_redaction import redact_payload_for_log
-from llm_gateway_core.api.v1.chat import (
+from llm_gateway_core.chat.streaming import (
     _extract_stream_template,
     _build_openai_stream_delta_chunk,
 )

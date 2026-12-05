@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import Any
 from urllib.parse import SplitResult, urlsplit
 
@@ -250,7 +250,7 @@ def _fx_date(tweet: dict[str, Any]) -> str:
     created = tweet.get("created_at")
     if isinstance(created, str) and created:
         try:
-            return datetime.strptime(created, _FX_DATE_FORMAT).astimezone(timezone.utc).strftime(_UTC_FORMAT)
+            return datetime.strptime(created, _FX_DATE_FORMAT).astimezone(UTC).strftime(_UTC_FORMAT)
         except ValueError:
             return _line(created)
     return _epoch_iso(tweet.get("created_timestamp"))
@@ -425,6 +425,6 @@ def _epoch_iso(value: Any) -> str:
     if number is None:
         return "unknown date"
     try:
-        return datetime.fromtimestamp(number, timezone.utc).strftime(_UTC_FORMAT)
+        return datetime.fromtimestamp(number, UTC).strftime(_UTC_FORMAT)
     except (OverflowError, OSError, ValueError):
         return "unknown date"

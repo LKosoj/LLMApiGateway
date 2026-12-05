@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
-from llm_gateway_core.api.v1.chat import _dispatch_chat_request
-from llm_gateway_core.api.v1.chat_accounting import ChatTerminalHandoff
+from llm_gateway_core.chat.entrypoints import _dispatch_chat_request
+from llm_gateway_core.chat.accounting import ChatTerminalHandoff
 from llm_gateway_core.config.loader import ConfigLoader, ProviderDetails
 from llm_gateway_core.services.accounting import (
     AccountingCostError,
@@ -90,7 +90,7 @@ def _upstreams(chat, decide=None):
         return decide(payload), 200
 
     with (
-        patch("llm_gateway_core.api.v1.chat.make_llm_request", side_effect=chat),
+        patch("llm_gateway_core.chat.entrypoints.make_llm_request", side_effect=chat),
         patch("llm_gateway_core.api.v1.decisions.proxy_json_to_downstream", side_effect=fake_proxy),
         patch(
             "llm_gateway_core.api.v1.decisions.resolve_provider_auth_headers",
@@ -380,6 +380,7 @@ class RouterDispatchTests(unittest.TestCase):
                     "model": "gateway/router",
                     "messages": messages or [{"role": "user", "content": "hard task"}],
                 },
+                dispatch=_dispatch_chat_request,
             )
         )
 
@@ -485,7 +486,7 @@ class RouterDispatchTests(unittest.TestCase):
                 payloads = []
 
                 async def fake_chat(client, url, headers, payload, is_streaming, **_kwargs):
-                    payloads.append(payload)
+                    payloads.append(payload)  # noqa: B023  # closure is used only in this iteration
                     return _openai_response("image described", cost=0.02)
 
                 def decide(payload):
@@ -913,7 +914,7 @@ class RouterDispatchTests(unittest.TestCase):
                 with _upstreams(
                     fake_make_llm_request,
                     lambda payload: _decision_response(
-                        "gateway:gateway/high", cost=decision_upstream_cost
+                        "gateway:gateway/high", cost=decision_upstream_cost  # noqa: B023  # closure is used only in this iteration
                     ),
                 ):
                     response = run_async(
@@ -961,8 +962,8 @@ class RouterDispatchTests(unittest.TestCase):
                     response = {
                         "choices": [{"message": {"role": "assistant", "content": "final without usage"}}],
                     }
-                    if delegate_usage is not None:
-                        response["usage"] = delegate_usage
+                    if delegate_usage is not None:  # noqa: B023  # closure is used only in this iteration
+                        response["usage"] = delegate_usage  # noqa: B023  # closure is used only in this iteration
                     return response, None
 
                 with _upstreams(
@@ -1306,7 +1307,6 @@ class RouterStreamTests(unittest.TestCase):
                 None,
                 lambda payload: _decision_response("gateway:gateway/high", cost=0.01),
             ),
-            patch("llm_gateway_core.api.v1.chat._dispatch_chat_request", side_effect=fake_dispatch),
         ):
             response = run_async(
                 request.state.runtime_snapshot.router_model_service.run_stream(
@@ -1318,6 +1318,7 @@ class RouterStreamTests(unittest.TestCase):
                         "stream": True,
                         "messages": [{"role": "user", "content": "hard task"}],
                     },
+                    dispatch=AsyncMock(side_effect=fake_dispatch),
                     accounting_handoff=handoff,
                 )
             )
@@ -1349,15 +1350,14 @@ class RouterStreamTests(unittest.TestCase):
             {"role": "user", "content": "Describe it again"},
         ]}
         stream = StreamingResponse(iter([b"data: [DONE]\n\n"]), media_type="text/event-stream")
-        with (
-            patch.object(service, "_call_decision_model", AsyncMock()) as decide,
-            patch("llm_gateway_core.api.v1.chat._dispatch_chat_request", AsyncMock(return_value=stream)) as dispatch,
-        ):
+        dispatch = AsyncMock(return_value=stream)
+        with patch.object(service, "_call_decision_model", AsyncMock()) as decide:
             response = run_async(service.run_stream(
                 request=request,
                 gateway_model_name="gateway/router",
                 router_config=config_loader.router_rules["gateway/router"],
                 request_body=body,
+                dispatch=dispatch,
                 accounting_handoff=handoff,
             ))
         self.assertIs(response, stream)

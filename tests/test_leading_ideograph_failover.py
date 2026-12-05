@@ -8,11 +8,11 @@ from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 import main
-from llm_gateway_core.api.v1.chat_model_behavior import (
+from llm_gateway_core.chat.model_behavior import (
     LEADING_IDEOGRAPH_FAILURE_MESSAGE,
     MIXED_SCRIPT_WORD_FAILURE_MESSAGE,
 )
-from llm_gateway_core.api.v1.chat_streaming import detect_leading_ideograph_stream
+from llm_gateway_core.chat.streaming import detect_leading_ideograph_stream
 from llm_gateway_core.api.v1.rules_editor import StructuredProviderItem, _serialize_structured_providers
 from tests._async_compat import run_async
 from tests.chat_accounting_test_support import install_main_chat_accounting_double
@@ -92,7 +92,7 @@ class LeadingIdeographStreamTests(unittest.TestCase):
         failure, forwarded = self._detect_and_read(_openai_delta("This "), _openai_delta("金"))
 
         self.assertIsNone(failure)
-        self.assertIn("This ".encode(), forwarded)
+        self.assertIn(b"This ", forwarded)
         self.assertIn("金".encode(), forwarded)
 
     def test_hiragana_first_chunk_is_forwarded(self):
@@ -128,7 +128,7 @@ class LeadingIdeographStreamTests(unittest.TestCase):
 
         self.assertIsNone(failure)
         self.assertIn("добром ".encode(), forwarded)
-        self.assertIn("company".encode(), forwarded)
+        self.assertIn(b"company", forwarded)
         self.assertNotIn(b"mixed_script_word", forwarded)
 
     def test_tool_call_before_text_is_forwarded(self):
@@ -237,7 +237,7 @@ class LeadingIdeographFailoverTests(unittest.TestCase):
                     headers={"Authorization": "Bearer test-gateway-key"},
                 )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -273,7 +273,7 @@ class LeadingIdeographFailoverTests(unittest.TestCase):
             ["a6-first", "other-model"],
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -298,7 +298,7 @@ class LeadingIdeographFailoverTests(unittest.TestCase):
         self.assertEqual(response.json()["choices"][0]["message"]["content"], "金狻猊传奇")
         self.assertEqual(make_llm_request_mock.await_count, 1)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -335,7 +335,7 @@ class LeadingIdeographFailoverTests(unittest.TestCase):
             ["a6-first", "other-model"],
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -391,4 +391,59 @@ class LeadingIdeographFailoverTests(unittest.TestCase):
         self.assertEqual(
             [call.args[3]["model"] for call in make_llm_request_mock.await_args_list],
             ["a6-first", "other-model"],
+        )
+
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
+    @patch("main.TokensUsageDB")
+    @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
+    @patch("main.ConfigLoader")
+    def test_stream_probe_overflow_falls_back_to_next_model(
+        self,
+        config_loader_cls,
+        async_client_ctor,
+        _tokens_usage_db,
+        make_llm_request_mock,
+    ):
+        config_loader_cls.return_value = self._loader(enabled=False)
+        fake_http_client = Mock()
+        fake_http_client.aclose = AsyncMock()
+        async_client_ctor.return_value = fake_http_client
+
+        async def ambiguous_body():
+            for _ in range(10):
+                yield _sse({"choices": [{"index": 0, "delta": {"role": "assistant"}}]})
+
+        async def good_body():
+            yield _openai_delta("Кэш хранит готовый ответ.")
+            yield b"data: [DONE]\n\n"
+
+        make_llm_request_mock.side_effect = [
+            (StreamingResponse(ambiguous_body(), media_type="text/event-stream"), None),
+            (StreamingResponse(good_body(), media_type="text/event-stream"), None),
+        ]
+
+        request_payload = {
+            "model": "gateway-model",
+            "stream": True,
+            "messages": [{"role": "user", "content": "Объясни, как работает кэш"}],
+        }
+        with (
+            patch.object(main.settings, "gateway_api_key", "test-gateway-key"),
+            patch.object(main.settings, "stream_event_max_bytes", 256),
+        ):
+            with TestClient(main.app) as client:
+                with self.assertLogs(level="WARNING") as captured:
+                    response = client.post(
+                        "/v1/chat/completions",
+                        json=request_payload,
+                        headers={"Authorization": "Bearer test-gateway-key"},
+                    )
+
+        self.assertTrue(any("(stream_probe_overflow)" in line for line in captured.output))
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Кэш хранит готовый ответ.", response.text)
+        # retry_count=2 on a6-first is skipped: the overflow is a model-behavior failure.
+        self.assertEqual(
+            [call.args[3]["model"] for call in make_llm_request_mock.await_args_list],
+            ["a6-first", "a6-second"],
         )

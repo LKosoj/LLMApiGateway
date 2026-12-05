@@ -271,9 +271,9 @@ def test_checker_loads_the_exact_source_allowlist() -> None:
     assert "app/llm_gateway_core/config/placeholder_secrets.py" in allowlist
     assert "app/static/login.html" in allowlist
     for runtime_path in (
-        "llm_gateway_core/api/v1/chat_dialects.py",
-        "llm_gateway_core/api/v1/chat_dispatch.py",
-        "llm_gateway_core/api/v1/chat_streaming.py",
+        "llm_gateway_core/chat/dialects.py",
+        "llm_gateway_core/chat/dispatch.py",
+        "llm_gateway_core/chat/streaming.py",
         "llm_gateway_core/api/v1/web_adapters.py",
         "llm_gateway_core/api/v1/web_extraction.py",
         "llm_gateway_core/api/v1/web_research_orchestration.py",
@@ -281,6 +281,9 @@ def test_checker_loads_the_exact_source_allowlist() -> None:
         "llm_gateway_core/config/loading.py",
         "llm_gateway_core/config/schemas.py",
         "llm_gateway_core/config/validation.py",
+        "llm_gateway_core/db/accounting_source_sql.py",
+        "llm_gateway_core/db/pdf_jobs_db.py",
+        "llm_gateway_core/db/usage_analytics.py",
         "static/locales/en/free-tier-providers.md",
         "static/locales/ru/free-tier-providers.md",
         "static/login.js",
@@ -301,6 +304,24 @@ def test_checker_loads_the_exact_source_allowlist() -> None:
     assert "app/llm_gateway_core/services/_image_storage_cli_rogue.py" not in allowlist
     assert "app/llm_gateway_core/rogue.py" not in allowlist
     assert "app/static/rogue.html" not in allowlist
+
+
+def test_every_python_module_of_the_package_is_allowlisted() -> None:
+    allowlist = checker._load_exact_source_allowlist()
+    package_root = checker.PROJECT_ROOT / "llm_gateway_core"
+
+    relative_paths = (
+        path.relative_to(checker.PROJECT_ROOT).as_posix()
+        for path in package_root.rglob("*.py")
+        if "__pycache__" not in path.parts
+    )
+    missing = sorted(
+        relative
+        for relative in relative_paths
+        if allowlist.get(f"app/{relative}") != "file"
+    )
+
+    assert missing == []
 
 
 @pytest.mark.parametrize(

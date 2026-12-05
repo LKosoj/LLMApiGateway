@@ -209,7 +209,7 @@ class ToolCallRescueDispatchTests(unittest.TestCase):
         fake_config_loader.load_complete.return_value = fake_config_loader
         return fake_config_loader
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -243,7 +243,7 @@ class ToolCallRescueDispatchTests(unittest.TestCase):
         self.assertNotIn("tool_calls", message)
         self.assertEqual(make_llm_request_mock.await_count, 1)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -278,7 +278,7 @@ class ToolCallRescueDispatchTests(unittest.TestCase):
         self.assertEqual(tool_call["function"]["arguments"], '{"location": "Paris"}')
         self.assertEqual(make_llm_request_mock.await_count, 1)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -312,7 +312,7 @@ class ToolCallRescueDispatchTests(unittest.TestCase):
         tool_call = response.json()["choices"][0]["message"]["tool_calls"][0]
         self.assertEqual(json.loads(tool_call["function"]["arguments"]), {"location": "Paris"})
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -362,7 +362,7 @@ class ToolCallRescueDispatchTests(unittest.TestCase):
             ["first-model", "second-model", "first-model"],
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -397,7 +397,7 @@ class ToolCallRescueDispatchTests(unittest.TestCase):
         for entry in body["attempts"]:
             self.assertEqual(entry["error_class"], "unparsed_tool_call_dialect")
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -433,7 +433,7 @@ class ToolCallRescueDispatchTests(unittest.TestCase):
         )
         self.assertNotIn("tool_calls", message)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -471,7 +471,7 @@ class ToolCallRescueDispatchTests(unittest.TestCase):
         )
         self.assertNotIn("tool_calls", message)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -572,7 +572,7 @@ class ToolCallRescueDispatchTests(unittest.TestCase):
         # check) instead of the plain path: non-empty "providers_order" +
         # "use_provider_order_as_fallback": True. This branch is
         # structurally unreachable for a native Anthropic provider (see the
-        # "or is_anthropic_provider" guard in chat_dispatch.py), so
+        # "or is_anthropic_provider" guard in chat/dispatch.py), so
         # provider_type stays "openai".
         fake_config_loader = Mock()
         fake_config_loader.providers_config = {
@@ -601,7 +601,7 @@ class ToolCallRescueDispatchTests(unittest.TestCase):
         fake_config_loader.load_complete.return_value = fake_config_loader
         return fake_config_loader
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -675,7 +675,7 @@ class ToolCallRescueDispatchTests(unittest.TestCase):
         self.assertIn("tool_calls", finish_reasons)
         self.assertIn("data: [DONE]", response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")

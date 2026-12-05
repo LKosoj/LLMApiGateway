@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from llm_gateway_core.api.v1.chat import _attempt_model_fallback_rule
+from llm_gateway_core.chat.entrypoints import _attempt_model_fallback_rule
 from llm_gateway_core.config.loader import (
     ProviderDetails,
     resolve_provider_config_auth_headers,
@@ -54,7 +54,7 @@ class ProviderCustomHeadersChatTests(unittest.TestCase):
     def _run_attempt(self, provider, rule, requested_model="gpt-5.6-sol"):
         make_request = AsyncMock(return_value=(self._success_payload(), None))
         fake_request = SimpleNamespace(state=SimpleNamespace(), headers={})
-        with patch("llm_gateway_core.api.v1.chat.make_llm_request", new=make_request):
+        with patch("llm_gateway_core.chat.entrypoints.make_llm_request", new=make_request):
             response_data, error_detail, _attempt_number = run_async(
                 _attempt_model_fallback_rule(
                     fake_request,

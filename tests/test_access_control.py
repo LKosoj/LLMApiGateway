@@ -457,5 +457,124 @@ class UsdBudgetLedgerTests(unittest.TestCase):
         self.assertEqual(ledger.reserved_for(1), 2.0)
 
 
+class UsdBudgetLedgerResizeTests(unittest.TestCase):
+    def _ledger(self, budget_usd: float | None = 10.0) -> UsdBudgetLedger:
+        ledger = UsdBudgetLedger(default_estimate_usd=5.0, admission_floor_usd=0.01)
+        ledger.sync_record(1, budget_usd=budget_usd, spent_usd=0.0)
+        return ledger
+
+    def test_ledger_floor_is_clamped_to_ceiling(self):
+        self.assertEqual(
+            UsdBudgetLedger(default_estimate_usd=0.0, admission_floor_usd=0.01).admission_floor_usd,
+            0.0,
+        )
+        self.assertEqual(UsdBudgetLedger().admission_floor_usd, 0.01)
+
+    def test_resize_request_grows_within_headroom(self):
+        ledger = self._ledger()
+        ledger.reserve_request_amount("a", 1, 0.01, allow_partial=True)
+        self.assertEqual(ledger.resize_request("a", 1, 3.0, minimum=1.0), 3.0)
+        self.assertEqual(ledger.reserved_for(1), 3.0)
+
+    def test_resize_request_shrinks_and_frees_headroom(self):
+        ledger = self._ledger()
+        ledger.reserve_request_amount("a", 1, 5.0, allow_partial=True)
+        self.assertEqual(ledger.resize_request("a", 1, 1.0, minimum=0.5), 1.0)
+        self.assertEqual(
+            ledger.reserve_request_amount("b", 1, 20.0, allow_partial=True),
+            9.0,
+        )
+
+    def test_resize_request_caps_at_available_above_minimum(self):
+        ledger = self._ledger()
+        ledger.reserve_request_amount("other", 1, 8.0, allow_partial=True)
+        ledger.reserve_request_amount("a", 1, 0.01, allow_partial=True)
+        self.assertAlmostEqual(ledger.resize_request("a", 1, 5.0, minimum=1.0), 2.0)
+        self.assertAlmostEqual(ledger.reserved_for(1), 10.0)
+
+    def test_resize_request_below_minimum_returns_none_without_mutation(self):
+        ledger = self._ledger()
+        ledger.reserve_request_amount("other", 1, 9.5, allow_partial=True)
+        ledger.reserve_request_amount("a", 1, 0.01, allow_partial=True)
+        before = ledger.reserved_for(1)
+        self.assertIsNone(ledger.resize_request("a", 1, 5.0, minimum=1.0))
+        self.assertEqual(ledger.reserved_for(1), before)
+        self.assertTrue(ledger.release_request("a", 1))
+        self.assertAlmostEqual(ledger.reserved_for(1), 9.5)
+
+    def test_resize_request_respects_non_partial_reservation(self):
+        ledger = self._ledger()
+        ledger.reserve_request_amount("other", 1, 7.0)
+        ledger.reserve_request_amount("a", 1, 1.0)
+        self.assertIsNone(ledger.resize_request("a", 1, 5.0, minimum=0.5))
+        self.assertEqual(ledger.reserved_for(1), 8.0)
+
+    def test_resize_request_unenforced_budget_tracks_estimate(self):
+        ledger = self._ledger(budget_usd=None)
+        ledger.reserve_request_amount("a", 1, 0.01, allow_partial=True)
+        self.assertEqual(ledger.resize_request("a", 1, 42.0, minimum=1.0), 42.0)
+        self.assertEqual(ledger.reserved_for(1), 42.0)
+
+    def test_resize_request_validates_inputs_and_unknown_request(self):
+        ledger = self._ledger()
+        ledger.reserve_request_amount("a", 1, 0.01, allow_partial=True)
+        for estimate, minimum in (
+            (math.nan, 0.0),
+            (-1.0, 0.0),
+            (1.0, math.inf),
+            (1.0, 2.0),
+            (True, 0.0),
+        ):
+            with self.subTest(estimate=estimate, minimum=minimum):
+                with self.assertRaises(AccountingValidationError):
+                    ledger.resize_request("a", 1, estimate, minimum=minimum)
+        with self.assertRaises(AccountingValidationError):
+            ledger.resize_request("missing", 1, 1.0, minimum=0.0)
+        with self.assertRaises(AccountingValidationError):
+            ledger.resize_request("a", 2, 1.0, minimum=0.0)
+        self.assertEqual(ledger.reserved_for(1), 0.01)
+
+    def test_resize_does_not_change_admission_idempotency(self):
+        ledger = self._ledger()
+        ledger.reserve_request_amount("a", 1, 0.01, allow_partial=True)
+        ledger.resize_request("a", 1, 3.0, minimum=1.0)
+        self.assertEqual(
+            ledger.reserve_request_amount("a", 1, 0.01, allow_partial=True),
+            3.0,
+        )
+
+    def test_commit_after_resize_charges_actual_overrun(self):
+        ledger = self._ledger()
+        ledger.reserve_request_amount("a", 1, 0.01, allow_partial=True)
+        ledger.resize_request("a", 1, 1.0, minimum=0.5)
+        self.assertTrue(ledger.commit_request("a", 1, 3.0))
+        self.assertEqual(ledger.reserved_for(1), 0.0)
+        self.assertEqual(ledger._entries[1].spent_usd, 3.0)
+
+    def test_four_parallel_resizes_with_12_usd_budget(self):
+        ledger = self._ledger(budget_usd=12.0)
+        for index in range(4):
+            ledger.reserve_request_amount(f"r{index}", 1, 0.01, allow_partial=True)
+        barrier = threading.Barrier(4)
+        results: list[float | None] = [None] * 4
+
+        def resize(index: int) -> None:
+            barrier.wait()
+            results[index] = ledger.resize_request(f"r{index}", 1, 5.0, minimum=1.0)
+
+        threads = [threading.Thread(target=resize, args=(index,)) for index in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        granted = sorted(value for value in results if value is not None)
+        self.assertEqual(results.count(None), 1)
+        self.assertEqual(len(granted), 3)
+        self.assertAlmostEqual(granted[0], 1.99)
+        self.assertEqual(granted[1:], [5.0, 5.0])
+        self.assertLessEqual(ledger.reserved_for(1), 12.0 + 1e-9)
+
+
 if __name__ == "__main__":
     unittest.main()

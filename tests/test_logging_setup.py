@@ -9,6 +9,7 @@ from unittest.mock import patch
 import dotenv
 import llm_gateway_core.config.settings as settings_module
 from llm_gateway_core.config import paths as project_paths
+from llm_gateway_core.chat import stream_observer
 from llm_gateway_core.middleware import chat_logging
 from llm_gateway_core.utils import logging_setup
 
@@ -76,7 +77,7 @@ class LoggingSetupTests(unittest.TestCase):
                     clear=False,
                 ):
                     with patch.object(chat_logging.settings, "log_file_limit", 5):
-                        chat_logging.write_log(
+                        stream_observer.write_log(
                             {"Authorization": "Bearer secret"},
                             '{"messages":[{"role":"user","content":"hello"}]}',
                             "response",
@@ -121,11 +122,11 @@ class LoggingSetupTests(unittest.TestCase):
                         clear=False,
                     ),
                     patch.object(chat_logging.settings, "log_file_limit", 1),
-                    patch.object(chat_logging, "_LOG_CLEANUP_INTERVAL", 1),
-                    patch.object(chat_logging, "_log_write_counter", 0),
+                    patch.object(stream_observer, "_LOG_CLEANUP_INTERVAL", 1),
+                    patch.object(stream_observer, "_log_write_counter", 0),
                 ):
                     for response in ("first", "second"):
-                        chat_logging.write_log({}, "{}", response, {})
+                        stream_observer.write_log({}, "{}", response, {})
             finally:
                 os.chdir(original_cwd)
 

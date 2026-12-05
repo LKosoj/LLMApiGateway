@@ -1,7 +1,7 @@
 def test_rules_editor_no_longer_uses_raw_codemirror_editor():
-    with open('static/editor.js', 'r') as f:
+    with open('static/editor.js') as f:
         js_content = f.read()
-    with open('static/rules-editor.html', 'r') as f:
+    with open('static/rules-editor.html') as f:
         html_content = f.read()
 
     assert "CodeMirror" not in js_content
@@ -10,7 +10,7 @@ def test_rules_editor_no_longer_uses_raw_codemirror_editor():
 
 
 def test_rules_editor_html_hint_added():
-    with open('static/rules-editor.html', 'r') as f:
+    with open('static/rules-editor.html') as f:
         content = f.read()
     
     assert "JSON5" in content, "A hint about JSON5 support should be added to rules-editor.html"

@@ -77,8 +77,8 @@ VALID_PROVIDERS_TEXT = """
 """.strip()
 
 
-PROJECT_ROOT_OPERATION_RULES_PATH = Path(__file__).resolve().parent.parent / "models_operation_rules.json"
-PROJECT_ROOT_FALLBACK_RULES_PATH = Path(__file__).resolve().parent.parent / "models_fallback_rules.json"
+EXAMPLE_OPERATION_RULES_PATH = Path(__file__).resolve().parent.parent / "examples" / "config" / "models_operation_rules.json"
+EXAMPLE_FALLBACK_RULES_PATH = Path(__file__).resolve().parent.parent / "examples" / "config" / "models_fallback_rules.json"
 
 
 INVALID_OPERATION_RULES_TEXT = """
@@ -263,49 +263,49 @@ class OperationRulesLoadingTests(unittest.TestCase):
 
         self.assertIn("Invalid provider 'missing-provider'", "\n".join(captured_logs.output))
 
-    def _load_project_root_operation_rules(self) -> tuple[ConfigLoader, dict]:
-        """Загружает боевые models_operation_rules.json + models_fallback_rules.json.
+    def _load_example_operation_rules(self) -> tuple[ConfigLoader, dict]:
+        """Загружает примерные (examples/config) models_operation_rules.json + models_fallback_rules.json.
 
         providers.json синтезируется из имён провайдеров, реально использованных в обоих
         файлах: тест проверяет согласованность конфигов между собой, а не то, какой именно
         провайдер настроен в деплое сегодня.
         """
-        self.assertTrue(PROJECT_ROOT_OPERATION_RULES_PATH.exists())
-        self.assertTrue(PROJECT_ROOT_FALLBACK_RULES_PATH.exists())
-        raw_operation_rules = _read_json5(PROJECT_ROOT_OPERATION_RULES_PATH)
-        raw_fallback_rules = _read_json5(PROJECT_ROOT_FALLBACK_RULES_PATH)
+        self.assertTrue(EXAMPLE_OPERATION_RULES_PATH.exists())
+        self.assertTrue(EXAMPLE_FALLBACK_RULES_PATH.exists())
+        raw_operation_rules = _read_json5(EXAMPLE_OPERATION_RULES_PATH)
+        raw_fallback_rules = _read_json5(EXAMPLE_FALLBACK_RULES_PATH)
 
         provider_names = {main.settings.fallback_provider}
         provider_names.update(_operation_rules_providers(raw_operation_rules))
         provider_names.update(_fallback_rules_providers(raw_fallback_rules))
         self.providers_path.write_text(_providers_payload(provider_names), encoding="utf-8")
         self.fallback_rules_path.write_text(
-            PROJECT_ROOT_FALLBACK_RULES_PATH.read_text(encoding="utf-8"),
+            EXAMPLE_FALLBACK_RULES_PATH.read_text(encoding="utf-8"),
             encoding="utf-8",
         )
 
         config_loader = ConfigLoader(
             providers_filename=str(self.providers_path),
             fallback_rules_filename=str(self.fallback_rules_path),
-            operation_rules_filename=str(PROJECT_ROOT_OPERATION_RULES_PATH),
+            operation_rules_filename=str(EXAMPLE_OPERATION_RULES_PATH),
         )
         config_loader.load_providers()
         config_loader.load_fallback_rules()
 
         return config_loader, config_loader.load_operation_rules()
 
-    def test_project_root_operation_rules_load_against_project_root_fallback_rules(self):
-        _config_loader, operation_rules = self._load_project_root_operation_rules()
+    def test_example_operation_rules_load_against_example_fallback_rules(self):
+        _config_loader, operation_rules = self._load_example_operation_rules()
 
         self.assertEqual(set(operation_rules), set(EMPTY_OPERATION_RULES) | {"decisions", "audio_diarizations", "audio_speaker_transcriptions", "videos_generations"})
         configured_models = [name for section in operation_rules.values() for name in section]
-        self.assertTrue(configured_models, "боевые operation rules не должны быть пустыми")
+        self.assertTrue(configured_models, "примерные (examples/config) operation rules не должны быть пустыми")
 
-    def test_project_root_operation_rules_reference_project_root_chat_models(self):
-        _config_loader, operation_rules = self._load_project_root_operation_rules()
+    def test_example_operation_rules_reference_example_chat_models(self):
+        _config_loader, operation_rules = self._load_example_operation_rules()
         chat_models = {
             rule["gateway_model_name"]
-            for rule in _read_json5(PROJECT_ROOT_FALLBACK_RULES_PATH)
+            for rule in _read_json5(EXAMPLE_FALLBACK_RULES_PATH)
             if isinstance(rule, dict) and isinstance(rule.get("gateway_model_name"), str)
         }
 
@@ -323,7 +323,7 @@ class OperationRulesLoadingTests(unittest.TestCase):
                         f"{section_name}.{gateway_model_name}.{field_name}",
                     )
 
-        self.assertTrue(checked_references, "боевые operation rules должны ссылаться на chat-модели")
+        self.assertTrue(checked_references, "примерные (examples/config) operation rules должны ссылаться на chat-модели")
 
 
 if __name__ == "__main__":

@@ -94,9 +94,9 @@ class SessionCookieTests(unittest.TestCase):
             self.assertTrue(auth_module._has_valid_session(session_id))
 
     def test_rotating_the_api_key_invalidates_existing_cookies(self):
-        # The README promises a cookie lives until logout or a GATEWAY_API_KEY
-        # change. Signing with a separate secret must not cost that guarantee,
-        # because logout is a no-op and rotation is the only way to end sessions.
+        # Rotating GATEWAY_API_KEY ends every session. Signing with a separate
+        # secret must not cost that guarantee, even though logout and
+        # logout-all now revoke sessions server-side as well.
         with patch(GATEWAY_API_KEY_TARGET, "master-key"):
             session_id = auth_module.create_authenticated_session(role=auth_module.ROLE_MASTER)
 
@@ -113,13 +113,16 @@ class SessionCookieTests(unittest.TestCase):
         with patch(GATEWAY_API_KEY_TARGET, api_key):
             session_id = auth_module.create_authenticated_session(role=auth_module.ROLE_MASTER)
 
-        issued_at, expires_at, nonce, role, _key_id, signature = session_id.split(".")
+        issued_at, expires_at, generation, nonce, role, _key_id, signature = (
+            session_id.split(".")
+        )
         payload = auth_module._build_session_signature_payload(
             int(issued_at),
             int(expires_at),
             nonce,
             role,
             None,
+            generation=int(generation),
         )
         signed_with_the_master_key = hmac.new(
             api_key.encode("utf-8"),

@@ -20,10 +20,12 @@
         return response;
     }
 
-    async function logout() {
+    async function postLogout(url) {
         try {
-            const response = await global.fetch('/auth/logout', {method: 'POST'});
-            if (!response.ok) {
+            const response = await global.fetch(url, {method: 'POST'});
+            // 401 means the session is already revoked (e.g. logout-all on
+            // another device), which is the outcome the user asked for.
+            if (!response.ok && response.status !== 401) {
                 console.error(`Logout failed with HTTP ${response.status}`);
                 return false;
             }
@@ -33,6 +35,14 @@
             console.error('Logout request failed', error);
             return false;
         }
+    }
+
+    function logout() {
+        return postLogout('/auth/logout');
+    }
+
+    function logoutAll() {
+        return postLogout('/auth/logout-all');
     }
 
     const controller = ui.createAuthController({fetch: global.fetch.bind(global)});
@@ -64,6 +74,7 @@
     global.gatewayAuth = Object.freeze({
         apiFetch,
         logout,
+        logoutAll,
         fetchIdentity,
         applyRoleVisibility,
         bootstrapRoleUI,

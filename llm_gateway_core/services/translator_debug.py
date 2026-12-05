@@ -11,12 +11,13 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from ..api.v1.chat import (
+from ..chat.dialects import (
     _anthropic_request_to_openai_payload,
     _anthropic_response_to_openai,
     _openai_request_to_anthropic_payload,
     _openai_response_to_anthropic,
 )
+from .prompt_cache_markers import remove_cache_markers
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Default mock response used when the caller does not supply one.
@@ -107,8 +108,9 @@ def build_translation_steps(
 
     # ── Step 3: intermediate OpenAI request ──────────────────────────────────
     if source_format == "anthropic":
+        # Show what targets without prompt_cache=auto receive.
         openai_request, requested_model = _anthropic_request_to_openai_payload(
-            copy.deepcopy(request_body)
+            remove_cache_markers(copy.deepcopy(request_body))
         )
         step3_notes = (
             "Anthropic request converted to OpenAI format via "
@@ -130,7 +132,7 @@ def build_translation_steps(
 
     # ── Step 4: target request ────────────────────────────────────────────────
     if target_format == "anthropic":
-        target_request = _openai_request_to_anthropic_payload(copy.deepcopy(openai_request))
+        target_request = _openai_request_to_anthropic_payload(remove_cache_markers(copy.deepcopy(openai_request)))
         step4_notes = (
             "OpenAI request converted to Anthropic format via "
             "_openai_request_to_anthropic_payload."

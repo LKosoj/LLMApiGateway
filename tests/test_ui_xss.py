@@ -4,7 +4,7 @@ import os
 def test_no_inner_html_in_ui():
     """Check that innerHTML is not used in UI JS files."""
     for filepath in ['static/editor.js', 'static/usage-stats.js', 'static/gateway-docs.js']:
-        with open(filepath, 'r') as f:
+        with open(filepath) as f:
             lines = f.readlines()
             for line in lines:
                 # Allow commented out innerHTML
@@ -13,7 +13,7 @@ def test_no_inner_html_in_ui():
 
 
 def test_web_playground_usage_values_are_escaped_before_inner_html_render():
-    with open("static/web-playground.js", "r", encoding="utf-8") as file:
+    with open("static/web-playground.js", encoding="utf-8") as file:
         content = file.read()
 
     for field in ("prompt_tokens", "completion_tokens", "total_tokens", "credits"):

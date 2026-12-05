@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from types import MappingProxyType
 from unittest.mock import patch
 
@@ -54,7 +54,7 @@ from tests._async_compat import run_async
 from tests.runtime_test_support import make_app_services, make_runtime_snapshot
 
 
-NOW = datetime(2026, 7, 14, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 7, 14, 12, 0, tzinfo=UTC)
 
 
 class _TerminalPrimary(BaseException):

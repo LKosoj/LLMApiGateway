@@ -21,7 +21,7 @@ DONE = b"data: [DONE]\n\n"
 
 
 def _sse(payload: dict) -> bytes:
-    return f"data: {json.dumps(payload)}\n\n".encode("utf-8")
+    return f"data: {json.dumps(payload)}\n\n".encode()
 
 
 def _content_chunk(text: str) -> bytes:

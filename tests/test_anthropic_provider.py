@@ -22,7 +22,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 import main
-from llm_gateway_core.api.v1 import chat as chat_module
+from llm_gateway_core.chat import dialects as chat_dialects
 from llm_gateway_core.config.loader import ANTHROPIC_API_VERSION, ProviderDetails
 from llm_gateway_core.services.provider_models import ProviderModelsService
 from tests._async_compat import run_async
@@ -197,13 +197,13 @@ class OpenAIRequestToAnthropicPayloadTests(unittest.TestCase):
                 {"role": "user", "content": "Hi"},
             ],
         }
-        result = chat_module._openai_request_to_anthropic_payload(payload)
+        result = chat_dialects._openai_request_to_anthropic_payload(payload)
         self.assertEqual(result["system"], "Be concise.")
         self.assertEqual(
             result["messages"],
             [{"role": "user", "content": [{"type": "text", "text": "Hi"}]}],
         )
-        self.assertEqual(result["max_tokens"], chat_module.ANTHROPIC_DEFAULT_MAX_TOKENS)
+        self.assertEqual(result["max_tokens"], chat_dialects.ANTHROPIC_DEFAULT_MAX_TOKENS)
         self.assertEqual(result["max_tokens"], 32768)
 
     def test_developer_role_joins_system_in_encounter_order(self):
@@ -221,7 +221,7 @@ class OpenAIRequestToAnthropicPayloadTests(unittest.TestCase):
                 {"role": "user", "content": "Hi"},
             ],
         }
-        result = chat_module._openai_request_to_anthropic_payload(payload)
+        result = chat_dialects._openai_request_to_anthropic_payload(payload)
         self.assertEqual(
             result["system"],
             "Be concise.\n\nFollow the repository instructions.",
@@ -258,7 +258,7 @@ class OpenAIRequestToAnthropicPayloadTests(unittest.TestCase):
             ],
             "max_tokens": 100,
         }
-        result = chat_module._openai_request_to_anthropic_payload(payload)
+        result = chat_dialects._openai_request_to_anthropic_payload(payload)
         assistant = result["messages"][1]
         self.assertEqual(assistant["role"], "assistant")
         self.assertEqual(assistant["content"][0], {"type": "text", "text": "Checking."})
@@ -291,7 +291,7 @@ class OpenAIRequestToAnthropicPayloadTests(unittest.TestCase):
             "tool_choice": {"type": "function", "function": {"name": "lookup"}},
             "stop": ["STOP"],
         }
-        result = chat_module._openai_request_to_anthropic_payload(payload)
+        result = chat_dialects._openai_request_to_anthropic_payload(payload)
         self.assertEqual(
             result["tools"],
             [
@@ -338,7 +338,7 @@ class OpenAIRequestToAnthropicPayloadTests(unittest.TestCase):
             "tool_choice": {"type": "function", "function": {"name": "1bad_tool"}},
         }
 
-        result = chat_module._openai_request_to_anthropic_payload(
+        result = chat_dialects._openai_request_to_anthropic_payload(
             payload,
             tool_name_map=tool_name_map,
         )
@@ -364,7 +364,7 @@ class OpenAIRequestToAnthropicPayloadTests(unittest.TestCase):
             "tool_choice": "none",
         }
 
-        result = chat_module._openai_request_to_anthropic_payload(payload)
+        result = chat_dialects._openai_request_to_anthropic_payload(payload)
 
         self.assertEqual(result["tool_choice"], {"type": "none"})
         self.assertIn("tools", result)
@@ -381,7 +381,7 @@ class AnthropicResponseToOpenAITests(unittest.TestCase):
             "stop_reason": "end_turn",
             "usage": {"input_tokens": 11, "output_tokens": 3},
         }
-        openai_response = chat_module._anthropic_response_to_openai(
+        openai_response = chat_dialects._anthropic_response_to_openai(
             anthropic_response, "gateway-model"
         )
         self.assertEqual(openai_response["id"], "msg_1")
@@ -410,7 +410,7 @@ class AnthropicResponseToOpenAITests(unittest.TestCase):
             },
         }
 
-        openai_response = chat_module._anthropic_response_to_openai(
+        openai_response = chat_dialects._anthropic_response_to_openai(
             anthropic_response, "gateway-model"
         )
 
@@ -439,7 +439,7 @@ class AnthropicResponseToOpenAITests(unittest.TestCase):
             "stop_reason": "tool_use",
             "usage": {"input_tokens": 5, "output_tokens": 6},
         }
-        openai_response = chat_module._anthropic_response_to_openai(
+        openai_response = chat_dialects._anthropic_response_to_openai(
             anthropic_response, "gateway-model"
         )
         message = openai_response["choices"][0]["message"]
@@ -497,7 +497,7 @@ class DispatcherAnthropicProviderTests(unittest.TestCase):
         coordinator_patcher.start()
         self.addCleanup(coordinator_patcher.stop)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -557,7 +557,7 @@ class DispatcherAnthropicProviderTests(unittest.TestCase):
             provider_payload["messages"],
             [{"role": "user", "content": [{"type": "text", "text": "Hi"}]}],
         )
-        self.assertEqual(provider_payload["max_tokens"], chat_module.ANTHROPIC_DEFAULT_MAX_TOKENS)
+        self.assertEqual(provider_payload["max_tokens"], chat_dialects.ANTHROPIC_DEFAULT_MAX_TOKENS)
         self.assertNotIn("stream", provider_payload)
 
         body = response.json()
@@ -568,7 +568,7 @@ class DispatcherAnthropicProviderTests(unittest.TestCase):
             {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9, "cost": 0.04},
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -645,7 +645,7 @@ class DispatcherAnthropicProviderTests(unittest.TestCase):
         self.assertEqual(body["usage"]["input_tokens"], 7)
         self.assertEqual(body["usage"]["output_tokens"], 2)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -712,7 +712,7 @@ class DispatcherAnthropicProviderTests(unittest.TestCase):
             "Hello",
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -780,7 +780,7 @@ class DispatcherAnthropicProviderTests(unittest.TestCase):
         self.assertEqual(tool_call["function"]["name"], "1bad_tool")
         self.assertEqual(json.loads(tool_call["function"]["arguments"]), {"city": "Moscow"})
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -848,7 +848,7 @@ class DispatcherAnthropicProviderTests(unittest.TestCase):
         self.assertEqual(provider_payload["model"], "claude-sonnet-4-6")
         self.assertEqual(provider_payload["max_tokens"], 64)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -900,7 +900,7 @@ class DispatcherAnthropicProviderTests(unittest.TestCase):
         # Upstream was reached — dispatcher did NOT short-circuit.
         make_llm_request_mock.assert_awaited_once()
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -944,7 +944,7 @@ class DispatcherAnthropicProviderTests(unittest.TestCase):
             },
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -999,7 +999,7 @@ class DispatcherAnthropicProviderTests(unittest.TestCase):
         self.assertEqual(json.loads("".join(arguments_parts)), {"city": "Moscow"})
         self.assertEqual(chunks[-1]["choices"][0]["finish_reason"], "tool_calls")
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -1055,7 +1055,7 @@ class DispatcherAnthropicProviderTests(unittest.TestCase):
 
         self.assertEqual(tool_call_name, "1bad_tool")
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")

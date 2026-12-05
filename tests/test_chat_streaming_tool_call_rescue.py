@@ -3,7 +3,7 @@ import unittest
 
 from fastapi.responses import StreamingResponse
 
-from llm_gateway_core.api.v1.chat_streaming import _sanitize_openai_stream_tool_call_rescue
+from llm_gateway_core.chat.streaming import _sanitize_openai_stream_tool_call_rescue
 from tests._async_compat import run_async
 
 
@@ -16,7 +16,7 @@ WEATHER_SCHEMA_MAP = {
 
 
 def _sse(payload: dict) -> bytes:
-    return f"data: {json.dumps(payload)}\n\n".encode("utf-8")
+    return f"data: {json.dumps(payload)}\n\n".encode()
 
 
 async def _collect(body_iterator) -> list[bytes]:

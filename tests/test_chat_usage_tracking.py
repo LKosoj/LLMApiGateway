@@ -7,7 +7,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.testclient import TestClient
 
-from llm_gateway_core.api.v1 import chat
+from llm_gateway_core.chat import dispatch as chat_dispatch
+from llm_gateway_core.chat import stream_observer
 from llm_gateway_core.middleware import chat_logging
 from llm_gateway_core.middleware.response_observation import (
     ResponseObservationMiddleware,
@@ -73,9 +74,9 @@ class ChatUsageTrackingTests(unittest.TestCase):
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
             with patch.object(
-                chat_logging,
+                stream_observer,
                 "record_chat_observability",
-                wraps=chat_logging.record_chat_observability,
+                wraps=stream_observer.record_chat_observability,
             ) as observability_mock:
                 with TestClient(app) as client:
                     response = client.post(
@@ -113,9 +114,9 @@ class ChatUsageTrackingTests(unittest.TestCase):
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
             with patch.object(
-                chat_logging,
+                stream_observer,
                 "record_chat_observability",
-                wraps=chat_logging.record_chat_observability,
+                wraps=stream_observer.record_chat_observability,
             ) as observability_mock:
                 with TestClient(app) as client:
                     response = client.post("/v1/chat/completions", json={"model": "demo-model"})
@@ -155,9 +156,9 @@ class ChatUsageTrackingTests(unittest.TestCase):
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
             with patch.object(
-                chat_logging,
+                stream_observer,
                 "record_chat_observability",
-                wraps=chat_logging.record_chat_observability,
+                wraps=stream_observer.record_chat_observability,
             ) as observability_mock:
                 with TestClient(first_app) as first_client:
                     first_response = first_client.post("/v1/chat/completions", json={"model": "first-model"})
@@ -195,14 +196,14 @@ class ChatUsageTrackingTests(unittest.TestCase):
         app.state.model_rotation_db = legacy_db
         request = SimpleNamespace(app=app)
 
-        self.assertIs(chat._require_model_rotation_db(request), typed_db)
-        self.assertIsNot(chat._require_model_rotation_db(request), legacy_db)
+        self.assertIs(chat_dispatch._require_model_rotation_db(request), typed_db)
+        self.assertIsNot(chat_dispatch._require_model_rotation_db(request), legacy_db)
 
     def test_model_rotation_db_fails_closed_without_services(self):
         request = SimpleNamespace(app=FastAPI())
 
         with self.assertRaises(AttributeError):
-            chat._require_model_rotation_db(request)
+            chat_dispatch._require_model_rotation_db(request)
 
     def test_usage_stats_are_recorded_even_when_file_logging_is_disabled(self):
         app = FastAPI()
@@ -235,11 +236,11 @@ class ChatUsageTrackingTests(unittest.TestCase):
             )
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
-            with patch.object(chat_logging, "write_log") as write_log_mock:
+            with patch.object(stream_observer, "write_log") as write_log_mock:
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "record_chat_observability",
-                    wraps=chat_logging.record_chat_observability,
+                    wraps=stream_observer.record_chat_observability,
                 ) as observability_mock:
                     with TestClient(app) as client:
                         response = client.post("/v1/chat/completions", json={"model": "demo-model"})
@@ -299,11 +300,11 @@ class ChatUsageTrackingTests(unittest.TestCase):
             )
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
-            with patch.object(chat_logging, "write_log") as write_log_mock:
+            with patch.object(stream_observer, "write_log") as write_log_mock:
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "record_chat_observability",
-                    wraps=chat_logging.record_chat_observability,
+                    wraps=stream_observer.record_chat_observability,
                 ) as observability_mock:
                     with TestClient(app) as client:
                         response = client.post("/v1/chat/completions", json={"model": "demo-model"})
@@ -333,8 +334,8 @@ class ChatUsageTrackingTests(unittest.TestCase):
         )
 
     def test_get_token_usage_handles_null_usage_details_without_dropping_fields(self):
-        with patch.object(chat_logging.logging, "error") as logging_error_mock:
-            tokens_usage = chat_logging.get_token_usage(
+        with patch.object(stream_observer.logging, "error") as logging_error_mock:
+            tokens_usage = stream_observer.get_token_usage(
                 {
                     "usage": {
                         "prompt_tokens": 3,
@@ -393,11 +394,11 @@ class ChatUsageTrackingTests(unittest.TestCase):
             )
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
-            with patch.object(chat_logging, "write_log") as write_log_mock:
+            with patch.object(stream_observer, "write_log") as write_log_mock:
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "record_chat_observability",
-                    wraps=chat_logging.record_chat_observability,
+                    wraps=stream_observer.record_chat_observability,
                 ) as observability_mock:
                     with TestClient(app) as client:
                         response = client.post(
@@ -455,11 +456,11 @@ class ChatUsageTrackingTests(unittest.TestCase):
             )
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
-            with patch.object(chat_logging, "write_log") as write_log_mock:
+            with patch.object(stream_observer, "write_log") as write_log_mock:
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "record_chat_observability",
-                    wraps=chat_logging.record_chat_observability,
+                    wraps=stream_observer.record_chat_observability,
                 ) as observability_mock:
                     with TestClient(app) as client:
                         response = client.post("/v1/chat/completions", json={"model": "demo-model"})
@@ -501,11 +502,11 @@ class ChatUsageTrackingTests(unittest.TestCase):
             )
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
-            with patch.object(chat_logging, "write_log") as write_log_mock:
+            with patch.object(stream_observer, "write_log") as write_log_mock:
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "record_chat_observability",
-                    wraps=chat_logging.record_chat_observability,
+                    wraps=stream_observer.record_chat_observability,
                 ) as observability_mock:
                     with TestClient(app) as client:
                         response = client.post("/v1/chat/completions", json={"model": "demo-model"})
@@ -545,11 +546,11 @@ class ChatUsageTrackingTests(unittest.TestCase):
             )
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
-            with patch.object(chat_logging, "write_log") as write_log_mock:
+            with patch.object(stream_observer, "write_log") as write_log_mock:
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "record_chat_observability",
-                    wraps=chat_logging.record_chat_observability,
+                    wraps=stream_observer.record_chat_observability,
                 ) as observability_mock:
                     with TestClient(app) as client:
                         response = client.post("/v1/chat/completions", json={"model": "demo-model"})
@@ -598,11 +599,11 @@ class ChatUsageTrackingTests(unittest.TestCase):
             )
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
-            with patch.object(chat_logging, "write_log") as write_log_mock:
+            with patch.object(stream_observer, "write_log") as write_log_mock:
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "record_chat_observability",
-                    wraps=chat_logging.record_chat_observability,
+                    wraps=stream_observer.record_chat_observability,
                 ) as observability_mock:
                     with TestClient(app) as client:
                         response = client.post("/v1/responses", json={"model": "gateway-model", "input": "Hi"})
@@ -647,11 +648,11 @@ class ChatUsageTrackingTests(unittest.TestCase):
             return StreamingResponse(body(), media_type="text/event-stream")
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
-            with patch.object(chat_logging, "write_log") as write_log_mock:
+            with patch.object(stream_observer, "write_log") as write_log_mock:
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "record_chat_observability",
-                    wraps=chat_logging.record_chat_observability,
+                    wraps=stream_observer.record_chat_observability,
                 ) as observability_mock:
                     with TestClient(app) as client:
                         with client.stream(
@@ -704,11 +705,11 @@ class ChatUsageTrackingTests(unittest.TestCase):
             return StreamingResponse(body(), media_type="text/event-stream")
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
-            with patch.object(chat_logging, "write_log") as write_log_mock:
+            with patch.object(stream_observer, "write_log") as write_log_mock:
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "record_chat_observability",
-                    wraps=chat_logging.record_chat_observability,
+                    wraps=stream_observer.record_chat_observability,
                 ) as observability_mock:
                     with TestClient(app) as client:
                         with client.stream(
@@ -740,11 +741,11 @@ class ChatUsageTrackingTests(unittest.TestCase):
             return JSONResponse(content={"input_tokens": 42})
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
-            with patch.object(chat_logging, "write_log") as write_log_mock:
+            with patch.object(stream_observer, "write_log") as write_log_mock:
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "record_chat_observability",
-                    wraps=chat_logging.record_chat_observability,
+                    wraps=stream_observer.record_chat_observability,
                 ) as observability_mock:
                     with TestClient(app) as client:
                         response = client.post(
@@ -778,9 +779,9 @@ class ChatUsageTrackingTests(unittest.TestCase):
 
         with patch.object(chat_logging.settings, "log_chat_messages", False):
             with patch.object(
-                chat_logging,
+                stream_observer,
                 "record_chat_observability",
-                wraps=chat_logging.record_chat_observability,
+                wraps=stream_observer.record_chat_observability,
             ) as observability_mock:
                 with TestClient(app) as client:
                     response = client.post(
@@ -849,9 +850,9 @@ class ChatUsageTrackingTests(unittest.TestCase):
                 side_effect=_tracking_estimate,
             ):
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "record_chat_observability",
-                    wraps=chat_logging.record_chat_observability,
+                    wraps=stream_observer.record_chat_observability,
                 ) as observability_mock:
                     with TestClient(app) as client:
                         response = client.post(

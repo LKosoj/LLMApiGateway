@@ -42,8 +42,8 @@ class RetrySettingsTests(unittest.TestCase):
         self.assertEqual(retry_count, DEFAULT_RETRY_COUNT)
         self.assertEqual(retry_delay, DEFAULT_RETRY_DELAY_SECONDS)
 
-    @patch("llm_gateway_core.api.v1.chat.asyncio")
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.asyncio")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")

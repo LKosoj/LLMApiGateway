@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -84,7 +84,7 @@ def _charge(
         model="model-a",
         usage=usage or _usage(),
         cost_source=CostSource.UPSTREAM,
-        occurred_at=occurred_at or datetime(2026, 7, 13, 10, 0, tzinfo=timezone.utc),
+        occurred_at=occurred_at or datetime(2026, 7, 13, 10, 0, tzinfo=UTC),
         client_ip=client_ip,
         client_user_agent=client_user_agent,
         fallback_depth=fallback_depth,
@@ -92,8 +92,8 @@ def _charge(
 
 
 def _dashboard(db: TokensUsageDB, **kwargs) -> dict:
-    start = datetime(2020, 1, 1, tzinfo=timezone.utc)
-    end = datetime(2100, 1, 1, tzinfo=timezone.utc)
+    start = datetime(2020, 1, 1, tzinfo=UTC)
+    end = datetime(2100, 1, 1, tzinfo=UTC)
     return run_async(db.get_dashboard_usage("day", start, end, **kwargs))
 
 
@@ -172,17 +172,17 @@ def test_accepted_events_fold_into_hourly_and_lifetime(
     first = _charge(
         "evt-agg-1",
         usage=_usage(prompt_tokens=10, completion_tokens=5, cost=0.1, cost_saved=0.2, duration_ms=100),
-        occurred_at=datetime(2026, 7, 13, 10, 15, tzinfo=timezone.utc),
+        occurred_at=datetime(2026, 7, 13, 10, 15, tzinfo=UTC),
     )
     same_hour = _charge(
         "evt-agg-2",
         usage=_usage(prompt_tokens=1, completion_tokens=2, cost=0.3, cost_saved=0.0, duration_ms=None),
-        occurred_at=datetime(2026, 7, 13, 10, 45, tzinfo=timezone.utc),
+        occurred_at=datetime(2026, 7, 13, 10, 45, tzinfo=UTC),
     )
     other_hour = _charge(
         "evt-agg-3",
         usage=_usage(prompt_tokens=7, completion_tokens=3, cost=0.05, cost_saved=0.5, duration_ms=40),
-        occurred_at=datetime(2026, 7, 13, 11, 5, tzinfo=timezone.utc),
+        occurred_at=datetime(2026, 7, 13, 11, 5, tzinfo=UTC),
     )
     for event in (first, same_hour, other_hour):
         assert source_db.accept_accounting_event(event).status is SourceStatus.ACCEPTED
@@ -230,14 +230,14 @@ def test_cleanup_old_records_preserves_aggregates(
 ) -> None:
     stale = _charge(
         "evt-agg-old",
-        occurred_at=datetime(2020, 1, 1, 0, 0, tzinfo=timezone.utc),
+        occurred_at=datetime(2020, 1, 1, 0, 0, tzinfo=UTC),
     )
     assert source_db.accept_accounting_event(stale).status is SourceStatus.ACCEPTED
     # Retention is pending-safe: only projected rows are prunable.
     source_db.mark_accounting_event_projected(
         stale.event_id,
         stale.billing_fingerprint,
-        datetime(2020, 1, 1, 0, 5, tzinfo=timezone.utc),
+        datetime(2020, 1, 1, 0, 5, tzinfo=UTC),
     )
 
     source_db.cleanup_old_records(retention_days=180)
@@ -305,10 +305,10 @@ def test_dashboard_unfiltered_series_survives_raw_pruning(
     source_db: TokensUsageDB,
 ) -> None:
     early = _charge(
-        "evt-series-1", occurred_at=datetime(2026, 7, 10, 8, 0, tzinfo=timezone.utc)
+        "evt-series-1", occurred_at=datetime(2026, 7, 10, 8, 0, tzinfo=UTC)
     )
     late = _charge(
-        "evt-series-2", occurred_at=datetime(2026, 7, 12, 9, 30, tzinfo=timezone.utc)
+        "evt-series-2", occurred_at=datetime(2026, 7, 12, 9, 30, tzinfo=UTC)
     )
     for event in (early, late):
         assert source_db.accept_accounting_event(event).status is SourceStatus.ACCEPTED
@@ -348,7 +348,7 @@ def test_get_lifetime_totals_returns_counters(source_db: TokensUsageDB) -> None:
     event = _charge(
         "evt-life-1",
         usage=_usage(prompt_tokens=10, completion_tokens=5, cost=0.1, cost_saved=0.2),
-        occurred_at=datetime(2026, 7, 13, 10, 15, tzinfo=timezone.utc),
+        occurred_at=datetime(2026, 7, 13, 10, 15, tzinfo=UTC),
     )
     assert source_db.accept_accounting_event(event).status is SourceStatus.ACCEPTED
 
@@ -368,10 +368,10 @@ def test_init_backfills_aggregates_from_existing_rows(
     source_db: TokensUsageDB,
 ) -> None:
     first = _charge(
-        "evt-backfill-1", occurred_at=datetime(2026, 7, 13, 10, 15, tzinfo=timezone.utc)
+        "evt-backfill-1", occurred_at=datetime(2026, 7, 13, 10, 15, tzinfo=UTC)
     )
     second = _charge(
-        "evt-backfill-2", occurred_at=datetime(2026, 7, 13, 11, 5, tzinfo=timezone.utc)
+        "evt-backfill-2", occurred_at=datetime(2026, 7, 13, 11, 5, tzinfo=UTC)
     )
     for event in (first, second):
         assert source_db.accept_accounting_event(event).status is SourceStatus.ACCEPTED

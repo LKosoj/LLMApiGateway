@@ -8,7 +8,7 @@ import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from enum import StrEnum
 from typing import TypeVar
 
@@ -245,7 +245,7 @@ class DeepResearchTerminalOwner:
                 operation_cost_calculator_registry=(
                     self._operation_cost_calculator_registry
                 ),
-                occurred_at=datetime.now(timezone.utc),
+                occurred_at=datetime.now(UTC),
                 duration_ms=int((time.monotonic() - started_at) * 1000),
             )
             event = build_operation_accounting_event(context, observation)
@@ -282,7 +282,7 @@ class DeepResearchTerminalOwner:
         self._rollup_event = build_deep_research_rollup_event(
             self._handle,
             seal,
-            occurred_at=datetime.now(timezone.utc),
+            occurred_at=datetime.now(UTC),
             x_title=self._context.x_title,
         )
         self._response_cost_usd = seal.aggregate_usage.cost

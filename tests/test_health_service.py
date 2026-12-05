@@ -192,6 +192,47 @@ def test_each_mandatory_component_failure_makes_report_unready(
     assert report.as_dict()["checks"][component]["status"] == "error"
 
 
+def test_accounting_check_reports_tolerated_pending_events(tmp_path: Path) -> None:
+    database = tmp_path / "health.sqlite"
+    _create_database(database)
+    service, _, _, accounting, _ = _service((database,))
+    service.mark_ready()
+    accounting.snapshot = replace(
+        accounting.snapshot,
+        pending_source_events=2,
+        tolerated_pending_events=1,
+    )
+
+    report = run_async(service.report())
+
+    assert report.ok
+    assert report.as_dict()["checks"]["accounting"] == {
+        "status": "ok",
+        "reason": "accepting",
+        "counters": {
+            "active_sessions": 0,
+            "pending_source_events": 2,
+            "tolerated_pending_events": 1,
+        },
+    }
+
+
+def test_history_audit_inconsistency_degrades_accounting_check_only(tmp_path: Path) -> None:
+    database = tmp_path / "health.sqlite"
+    _create_database(database)
+    service, _, _, accounting, _ = _service((database,))
+    service.mark_ready()
+    accounting.snapshot = replace(accounting.snapshot, history_audit_inconsistent=True)
+
+    report = run_async(service.report())
+
+    assert report.ok
+    payload = report.as_dict()
+    assert payload["status"] == "ok"
+    assert payload["checks"]["accounting"]["status"] == "degraded"
+    assert payload["checks"]["accounting"]["reason"] == "history_audit_inconsistent"
+
+
 def test_image_retention_never_run_is_path_free_failure(tmp_path: Path) -> None:
     database = tmp_path / "health.sqlite"
     _create_database(database)

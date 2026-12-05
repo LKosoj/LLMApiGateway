@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from llm_gateway_core.db import tokens_usage_db as tokens_usage_db_module
 from llm_gateway_core.db.tokens_usage_db import TokensUsageDB
+from llm_gateway_core.chat import stream_observer
 from llm_gateway_core.middleware import chat_logging
 from llm_gateway_core.middleware.response_observation import (
     ResponseObservationMiddleware,
@@ -87,9 +88,9 @@ class ChatLoggingTailExceptionTests(unittest.TestCase):
                 raise_process_decoded_parts,
             ):
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "record_chat_observability",
-                    wraps=chat_logging.record_chat_observability,
+                    wraps=stream_observer.record_chat_observability,
                 ) as observability_mock:
                     with self.assertLogs(chat_logging.logger, level="ERROR") as logs:
                         with TestClient(app) as client:

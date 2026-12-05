@@ -1,6 +1,6 @@
 import unittest
 
-from llm_gateway_core.api.v1.chat_model_behavior import ModelBehaviorFailureDetail
+from llm_gateway_core.chat.model_behavior import ModelBehaviorFailureDetail
 from llm_gateway_core.services.error_classifier import (
     classify_error,
     is_confirmed_upstream_overload_error,

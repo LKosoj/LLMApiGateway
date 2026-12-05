@@ -134,6 +134,7 @@ class StructuredProviderItem(BaseModel):
     upstream_key_pools: dict[str, Any] | None = None
     upstream_limits: UpstreamQuotaConfig | None = None
     switch_on_leading_ideograph: bool | None = None
+    prompt_cache: Literal["auto", "off"] | None = None
     auth: dict[str, Any] | None = None
 
     @field_validator("name")
@@ -363,6 +364,8 @@ def _serialize_structured_providers(providers: list[StructuredProviderItem]) -> 
             provider_payload["upstream_limits"] = provider.upstream_limits.model_dump(exclude_none=True)
         if provider.switch_on_leading_ideograph is True:
             provider_payload["switch_on_leading_ideograph"] = True
+        if provider.prompt_cache is not None:
+            provider_payload["prompt_cache"] = provider.prompt_cache
         if provider.auth is not None:
             provider_payload["auth"] = provider.auth
         payload.append({provider.name: provider_payload})
@@ -395,6 +398,8 @@ def _build_structured_rules_response(config_loader) -> dict:
             "strip_think_tags": config.get("strip_think_tags", False),
             "compress_tool_results": config.get("compress_tool_results", False),
             "tool_call_rescue": config.get("tool_call_rescue", False),
+            "validate_response_schema": config.get("validate_response_schema", False),
+            "strategy": config.get("strategy", "ordered"),
         }
         max_total_attempts = config.get("max_total_attempts")
         if max_total_attempts is not None:
@@ -890,7 +895,7 @@ async def get_editor_page(request: Request):
         raise
     except Exception as e:
         logging.error(f"Error reading editor HTML file: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load editor page.")
+        raise HTTPException(status_code=500, detail="Could not load editor page.") from e
 
 
 async def _serve_playground_page() -> HTMLResponse:
@@ -904,7 +909,7 @@ async def _serve_playground_page() -> HTMLResponse:
         raise
     except Exception as e:
         logging.error("Error reading playground HTML file: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load playground page.")
+        raise HTTPException(status_code=500, detail="Could not load playground page.") from e
 
 
 @editor_router.get("/ui/playground", response_class=HTMLResponse, tags=["Config Editor UI"])
@@ -932,7 +937,7 @@ async def get_gateway_docs_page(request: Request):
         raise
     except Exception as e:
         logging.error("Error reading gateway docs HTML file: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load gateway docs page.")
+        raise HTTPException(status_code=500, detail="Could not load gateway docs page.") from e
 
 
 @editor_router.get("/ui/docs/models", tags=["Config Editor API"])
@@ -958,7 +963,7 @@ async def get_free_tier_providers_doc():
         )
     except OSError as exc:
         logging.error("Error reading free-tier provider catalog: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load free-tier provider catalog.")
+        raise HTTPException(status_code=500, detail="Could not load free-tier provider catalog.") from exc
 
 
 def _build_playground_models(config_loader) -> dict[str, list[str]]:

@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -684,7 +684,7 @@ def test_per_key_locks_cleanup_and_cancellation() -> None:
 
 
 def _make_stored_charge(event_id: str, api_key_id: int) -> StoredAccountingEvent:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     event = AccountingEvent(
         version=1,
         event_id=event_id,

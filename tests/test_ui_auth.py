@@ -35,7 +35,7 @@ def test_shared_auth_redirects_only_401_and_uses_one_runtime_identity_controller
     assert "if (response.status === 401)" in content
     assert "response.status === 403" not in content
     assert "global.location.assign(buildLoginUrl())" in content
-    assert "if (!response.ok)" in content
+    assert "if (!response.ok && response.status !== 401)" in content
     assert "console.error" in content
     assert "return false;" in content
     assert "return true;" in content
@@ -104,6 +104,11 @@ def test_shared_nav_renders_identity_role_name_and_logout_for_both_roles():
     assert "i18n.t('common:identity.name', {name: currentIdentity.name})" in content
     assert "i18n.t('common:identity.logout')" in content
     assert "currentIdentity.role !== 'master' && currentIdentity.role !== 'user'" in content
+    assert "data-gateway-identity-logout-all" in content
+    assert "auth.logoutAll()" in content
+    assert "i18n.t('common:identity.logoutAll')" in content
+    assert "global.confirm(i18n.t('common:identity.logoutAllConfirm'))" in content
+    assert "identityLogoutAllButton.hidden = currentIdentity.role !== 'master'" in content
     assert "innerHTML" not in content
     # The bootstrap Promise.all must remain the single identity fetch (no duplicate call).
     assert content.count("auth.fetchIdentity()") == 1
@@ -176,6 +181,18 @@ def test_identity_locale_keys_exist_for_en_and_ru():
         assert isinstance(identity["role"]["user"], str) and identity["role"]["user"]
         assert isinstance(identity["name"], str) and "{name}" in identity["name"]
         assert isinstance(identity["logout"], str) and identity["logout"]
+        assert isinstance(identity["logoutAll"], str) and identity["logoutAll"]
+        assert isinstance(identity["logoutAllConfirm"], str) and identity["logoutAllConfirm"]
+
+
+def test_shared_auth_exposes_logout_all_posting_to_endpoint():
+    content = read_static("shared-auth.js")
+
+    assert "postLogout('/auth/logout-all')" in content
+    exports = content[content.index("global.gatewayAuth = Object.freeze({"):]
+    assert "logoutAll," in exports.split("});", 1)[0]
+    # A 401 means the session is already revoked: treat it as signed out.
+    assert "response.status !== 401" in content
 
 
 def test_login_uses_synchronous_submit_guard_and_shared_error_contract():

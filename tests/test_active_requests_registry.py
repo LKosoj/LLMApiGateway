@@ -3,6 +3,7 @@ import json
 import threading
 import unittest
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -10,6 +11,7 @@ from starlette.requests import Request
 
 from llm_gateway_core.middleware import chat_logging
 from llm_gateway_core.services.active_requests import (
+    JOB_IDLE_TTL_SECONDS,
     ActiveRequestsRegistry,
     get_active_requests_registry,
     update_active_request,
@@ -73,6 +75,37 @@ class ActiveRequestsRegistryRecordShapeTests(unittest.TestCase):
         self.assertEqual(record["provider"], "openrouter")
 
 
+class ActiveRequestsRegistryJobTests(unittest.TestCase):
+    def _track(self, registry, started_at):
+        registry.track_job(
+            "video:job-1", started_at=started_at, api_key_id=7, gateway_model="llmgateway/wan3.0",
+            operation="video_generation", provider="bettertoken", model="wan3.0-video",
+        )
+
+    def test_job_is_running_with_duration_from_its_creation(self):
+        registry = ActiveRequestsRegistry()
+        self._track(registry, datetime.now(UTC) - timedelta(seconds=90))
+        self._track(registry, datetime.now(UTC))  # a repeated poll keeps the original start
+
+        [record] = registry.list_records(api_key_id=7)
+        self.assertEqual(record["status"], "running")
+        self.assertEqual(record["operation"], "video_generation")
+        self.assertEqual(record["provider"], "bettertoken")
+        self.assertGreaterEqual(record["duration_ms"], 90_000)
+        self.assertNotIn("_expires_monotonic", record)
+
+    def test_job_without_polls_expires_but_requests_do_not(self):
+        registry = ActiveRequestsRegistry()
+        registry.start(request_id="req-1", path="/v1/chat/completions", api_key_id=None)
+        with patch("llm_gateway_core.services.active_requests.time.monotonic", return_value=1000.0):
+            self._track(registry, datetime.now(UTC))
+        later = 1000.0 + JOB_IDLE_TTL_SECONDS + 1
+        with patch("llm_gateway_core.services.active_requests.time.monotonic", return_value=later):
+            records = registry.list_records()
+
+        self.assertEqual([record["request_id"] for record in records], ["req-1"])
+
+
 class ActiveRequestsRegistryBindingTests(unittest.TestCase):
     def test_container_wins_over_conflicting_legacy_alias(self):
         app = FastAPI()
@@ -91,7 +124,7 @@ class ActiveRequestsRegistryBindingTests(unittest.TestCase):
             get_active_requests_registry(app)
 
         with self.assertRaises(AttributeError):
-            getattr(app.state, "active_requests_registry")
+            app.state.active_requests_registry
 
     def test_update_without_request_id_is_noop_without_app_wiring(self):
         request = Request(
@@ -133,7 +166,7 @@ class ActiveRequestsRegistryBindingTests(unittest.TestCase):
             update_active_request(missing_services, provider="openai")
 
         with self.assertRaises(AttributeError):
-            getattr(app_without_services.state, "active_requests_registry")
+            app_without_services.state.active_requests_registry
 
 
 class ActiveRequestPromptEstimateTests(unittest.TestCase):

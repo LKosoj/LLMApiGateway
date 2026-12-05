@@ -12,7 +12,7 @@ import unittest
 import urllib.parse
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -256,7 +256,7 @@ class TokensUsageDBServerFilterTests(unittest.TestCase):
             [r["request_id"] for r in registry.list_records(request_id="LIVE-2")],
             ["req-live-2"],
         )
-        future_since = datetime(2099, 1, 1, tzinfo=timezone.utc).isoformat()
+        future_since = datetime(2099, 1, 1, tzinfo=UTC).isoformat()
         self.assertEqual(registry.list_records(since=future_since), [])
         with self.assertRaises(ValueError):
             registry.list_records(since="invalid-iso")

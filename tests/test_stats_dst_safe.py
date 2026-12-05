@@ -1,6 +1,6 @@
 import sqlite3
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -26,7 +26,7 @@ class StatsDstSafeTests(unittest.TestCase):
                 datetime(2021, 10, 31, 2, 30, tzinfo=berlin, fold=0),
                 datetime(2021, 10, 31, 2, 30, tzinfo=berlin, fold=1),
             ]
-            utc_events = [local_time.astimezone(timezone.utc) for local_time in repeated_local_hour]
+            utc_events = [local_time.astimezone(UTC) for local_time in repeated_local_hour]
 
             with sqlite3.connect(db_path) as conn:
                 conn.executemany(
@@ -43,8 +43,8 @@ class StatsDstSafeTests(unittest.TestCase):
             rows = run_async(
                 db.get_aggregated_usage(
                     "hour",
-                    start_date=datetime(2021, 10, 31, 0, 0, tzinfo=timezone.utc),
-                    end_date=datetime(2021, 10, 31, 2, 0, tzinfo=timezone.utc),
+                    start_date=datetime(2021, 10, 31, 0, 0, tzinfo=UTC),
+                    end_date=datetime(2021, 10, 31, 2, 0, tzinfo=UTC),
                 )
             )
 

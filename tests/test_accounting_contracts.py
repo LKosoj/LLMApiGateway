@@ -4,7 +4,7 @@ import math
 import traceback
 from collections.abc import Callable
 from dataclasses import FrozenInstanceError, replace
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from types import MappingProxyType
 
 import pytest
@@ -82,7 +82,7 @@ def _event(
         model="image-a",
         usage=usage or _usage(),
         cost_source=cost_source,
-        occurred_at=occurred_at or datetime(2026, 7, 13, 8, 0, tzinfo=timezone.utc),
+        occurred_at=occurred_at or datetime(2026, 7, 13, 8, 0, tzinfo=UTC),
         request_id=request_id,
         components=components,
     )
@@ -102,7 +102,7 @@ def _rollup_event() -> AccountingEvent:
         model=None,
         usage=AccountingUsage(),
         cost_source=CostSource.RECEIPT_ROLLUP,
-        occurred_at=datetime(2026, 7, 13, 8, 0, tzinfo=timezone.utc),
+        occurred_at=datetime(2026, 7, 13, 8, 0, tzinfo=UTC),
         parent_event_id="usage:v1:http:parent",
         child_event_ids=("usage:v1:http:child-a", "usage:v1:http:child-b"),
         child_fingerprints=("a" * 64, "b" * 64),
@@ -829,7 +829,7 @@ def test_stored_event_and_source_acceptance_are_frozen_safe_contracts():
     stored = StoredAccountingEvent(
         event=event,
         usage_row_id=11,
-        created_at=datetime(2026, 7, 13, 8, 1, tzinfo=timezone.utc),
+        created_at=datetime(2026, 7, 13, 8, 1, tzinfo=UTC),
         projection_attempts=2,
         last_error_code=AccountingErrorCode.PROJECTION_WRITE_FAILED,
     )
@@ -847,7 +847,7 @@ def test_stored_event_and_source_acceptance_are_frozen_safe_contracts():
 
 
 def test_projection_mark_is_frozen_and_credential_safe() -> None:
-    attempted_at = datetime(2026, 7, 13, 8, 2, tzinfo=timezone.utc)
+    attempted_at = datetime(2026, 7, 13, 8, 2, tzinfo=UTC)
     mark = AccountingProjectionMark(
         event_id="raw-secret-event-id",
         billing_fingerprint="a" * 64,
@@ -871,11 +871,11 @@ def test_projection_mark_is_frozen_and_credential_safe() -> None:
         {"projected_at": datetime(2026, 7, 13, 8, 2)},
         {"projection_attempts": True},
         {"projection_attempts": -1},
-        {"projection_attempts": 0, "last_attempt_at": datetime(2026, 7, 13, 8, 2, tzinfo=timezone.utc)},
+        {"projection_attempts": 0, "last_attempt_at": datetime(2026, 7, 13, 8, 2, tzinfo=UTC)},
         {"projection_attempts": 1, "last_attempt_at": None},
         {
             "projection_attempts": 1,
-            "last_attempt_at": datetime(2026, 7, 13, 8, 2, tzinfo=timezone.utc),
+            "last_attempt_at": datetime(2026, 7, 13, 8, 2, tzinfo=UTC),
             "last_error_code": AccountingErrorCode.PROJECTION_WRITE_FAILED,
         },
     ),
@@ -884,9 +884,9 @@ def test_projection_mark_rejects_invalid_contract(changes: dict[str, object]) ->
     mark = AccountingProjectionMark(
         event_id="event-id",
         billing_fingerprint="a" * 64,
-        projected_at=datetime(2026, 7, 13, 8, 2, tzinfo=timezone.utc),
+        projected_at=datetime(2026, 7, 13, 8, 2, tzinfo=UTC),
         projection_attempts=1,
-        last_attempt_at=datetime(2026, 7, 13, 8, 2, tzinfo=timezone.utc),
+        last_attempt_at=datetime(2026, 7, 13, 8, 2, tzinfo=UTC),
         last_error_code=None,
     )
 
@@ -910,7 +910,7 @@ def test_stored_event_rejects_invalid_contract(changes: dict[str, object]):
     stored = StoredAccountingEvent(
         event=_event(),
         usage_row_id=11,
-        created_at=datetime(2026, 7, 13, 8, 1, tzinfo=timezone.utc),
+        created_at=datetime(2026, 7, 13, 8, 1, tzinfo=UTC),
     )
 
     with pytest.raises(AccountingValidationError):
@@ -921,8 +921,8 @@ def test_stored_projected_event_allows_retained_usage_row_to_be_absent():
     stored = StoredAccountingEvent(
         event=_event(),
         usage_row_id=None,
-        created_at=datetime(2026, 7, 13, 8, 1, tzinfo=timezone.utc),
-        projected_at=datetime(2026, 7, 13, 8, 2, tzinfo=timezone.utc),
+        created_at=datetime(2026, 7, 13, 8, 1, tzinfo=UTC),
+        projected_at=datetime(2026, 7, 13, 8, 2, tzinfo=UTC),
     )
 
     assert stored.usage_row_id is None
@@ -1028,7 +1028,7 @@ def test_reconciliation_contracts_are_bounded_frozen_and_credential_safe() -> No
         billing_fingerprint="a" * 64,
         api_key_id=7,
         spend_usd=0.25,
-        projected_at=datetime(2026, 7, 13, 8, 2, tzinfo=timezone.utc),
+        projected_at=datetime(2026, 7, 13, 8, 2, tzinfo=UTC),
         usage_present=True,
         parent_link_state=AccountingParentLinkState.NOT_APPLICABLE,
     )
@@ -1037,7 +1037,7 @@ def test_reconciliation_contracts_are_bounded_frozen_and_credential_safe() -> No
         billing_fingerprint="b" * 64,
         api_key_id=7,
         spend_usd=0.25,
-        applied_at=datetime(2026, 7, 13, 8, 3, tzinfo=timezone.utc),
+        applied_at=datetime(2026, 7, 13, 8, 3, tzinfo=UTC),
         sink_kind="active",
         owner_state=AccountingOwnerState.TOMBSTONE,
     )
@@ -1112,7 +1112,7 @@ def test_usage_without_outbox_contract_has_no_fabricated_source_identity() -> No
             billing_fingerprint="a" * 64,
             api_key_id=7,
             spend_usd=0.25,
-            applied_at=datetime(2026, 7, 13, 8, 3, tzinfo=timezone.utc),
+            applied_at=datetime(2026, 7, 13, 8, 3, tzinfo=UTC),
             sink_kind="active",
             owner_state=AccountingOwnerState.ACTIVE,
         ),

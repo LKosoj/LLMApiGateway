@@ -281,9 +281,9 @@ class CommentsBackupLifecycle:
                 cleanup_error,
                 Exception,
             ):
-                raise cleanup_error
+                raise cleanup_error  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
             if close_error is not None and not isinstance(close_error, Exception):
-                raise close_error
+                raise close_error  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
             effective_error = cleanup_error or close_error or exc
             raise CommentsBackupError(
                 self._config_file,
@@ -514,9 +514,9 @@ class CommentsBackupLifecycle:
                 cleanup_error,
                 Exception,
             ):
-                raise cleanup_error
+                raise cleanup_error  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
             if close_error is not None and not isinstance(close_error, Exception):
-                raise close_error
+                raise close_error  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
             return False
 
     def _rotate_backups(self) -> None:

@@ -9,7 +9,8 @@ from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 import main
-from llm_gateway_core.api.v1 import chat as chat_api
+from llm_gateway_core.chat import streaming as chat_streaming
+from llm_gateway_core.chat import stream_observer
 from llm_gateway_core.middleware import chat_logging
 from llm_gateway_core.utils.usage_tracking import initialize_tokens_usage
 from tests._async_compat import run_async
@@ -64,7 +65,7 @@ class ChatLoggingAnthropicWrapperUsageTests(unittest.TestCase):
             self._accounting_stack
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.ConfigLoader")
     def test_anthropic_fronted_stream_records_inner_openai_usage_from_request_state(
@@ -87,11 +88,11 @@ class ChatLoggingAnthropicWrapperUsageTests(unittest.TestCase):
         with patch.object(main.settings, "gateway_api_key", "test-gateway-key"):
             with patch.object(chat_logging.settings, "log_chat_messages", False):
                 with patch.object(
-                    chat_logging,
+                    stream_observer,
                     "get_token_usage",
                     side_effect=lambda _, **__: initialize_tokens_usage(),
                 ):
-                    with patch.object(chat_logging, "backfill_zero_token_counts", return_value=False):
+                    with patch.object(stream_observer, "backfill_zero_token_counts", return_value=False):
                         with patch.object(main, "create_shared_http_client", return_value=fake_http_client):
                             with patch.object(
                                 main,
@@ -100,9 +101,9 @@ class ChatLoggingAnthropicWrapperUsageTests(unittest.TestCase):
                             ):
                                 with patch.object(main.AtomicConfigFileTransaction, "recover_pending"):
                                     with patch.object(
-                                        chat_logging,
+                                        stream_observer,
                                         "record_chat_observability",
-                                        wraps=chat_logging.record_chat_observability,
+                                        wraps=stream_observer.record_chat_observability,
                                     ) as observability_mock:
                                         with TestClient(main.app) as client:
                                             with client.stream(
@@ -140,7 +141,7 @@ class ChatLoggingAnthropicWrapperUsageTests(unittest.TestCase):
 
         request = Request(scope={"type": "http", "method": "POST", "path": "/v1/responses"})
         response = StreamingResponse(body(), media_type="text/event-stream")
-        result = chat_api._openai_stream_to_responses(response, "gateway-model", request=request)
+        result = chat_streaming._openai_stream_to_responses(response, "gateway-model", request=request)
 
         async def consume():
             return [chunk async for chunk in result.body_iterator]

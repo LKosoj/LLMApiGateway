@@ -4,8 +4,8 @@ import asyncio
 import logging
 import urllib.parse
 from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import dataclass, field
+from datetime import datetime, UTC
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlsplit, urlunsplit
 
@@ -35,7 +35,7 @@ from ...utils.ttl_cache import AsyncTtlCache
 from ...utils.provider_error_redaction import redact_provider_error_text
 from ...utils.usage_tracking import extract_tokens_usage, initialize_tokens_usage
 from ...utils.zai_mcp import detect_zai_search_location, zai_mcp_tool_call
-from .chat import _attempt_model_fallback_rule
+from ...chat.entrypoints import _attempt_model_fallback_rule
 from .operation_accounting import OperationTerminalOwner
 from .web_content import (
     append_images_to_markdown as _append_images_to_markdown,
@@ -72,6 +72,21 @@ _FREE_POOL_SETTLE_SECONDS = 1.0
 
 _BUILTIN_SEARCH_ADAPTERS: tuple[str, ...] = ("proxy", "tavily", "jina", "zai")
 _BUILTIN_READ_ADAPTERS: tuple[str, ...] = ("proxy", "tavily", "jina", "zai")
+
+
+@dataclass
+class _SearchEngineOutcomes:
+    """Per-request engine outcomes: tells 'all engines failed' (503) from 'nothing found' (200 [])."""
+
+    answered: bool = False
+    failures: dict[str, str] = field(default_factory=dict)
+
+    def record_failure(self, engine: str, kind: str) -> None:
+        self.failures.setdefault(engine, kind)
+
+    def error_detail(self) -> str:
+        summary = ", ".join(f"{engine}: {kind}" for engine, kind in self.failures.items())
+        return f"All web search engines failed: {summary}"
 
 
 class _UsageAccumulator:
@@ -140,7 +155,7 @@ def _build_web_operation_component(
         model=None,
         cost_rate_registry=runtime_snapshot.cost_rate_registry,
         operation_cost_calculator_registry=(runtime_snapshot.operation_cost_calculator_registry),
-        occurred_at=datetime.now(timezone.utc),
+        occurred_at=datetime.now(UTC),
     )
     return BillingComponent(
         provider=None,
@@ -167,7 +182,7 @@ def _parse_web_terminal_observation(
         model=gateway_model,
         cost_rate_registry=owner.cost_rate_registry,
         operation_cost_calculator_registry=(owner.operation_cost_calculator_registry),
-        occurred_at=datetime.now(timezone.utc),
+        occurred_at=datetime.now(UTC),
         duration_ms=duration_ms,
     )
 
@@ -821,8 +836,11 @@ async def _run_free_pool(
     max_results: int,
     include_domains: list[str],
     exclude_domains: list[str],
+    outcomes: _SearchEngineOutcomes | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Run the free pool in parallel under one budget; return relevant results per engine."""
+    if outcomes is None:
+        outcomes = _SearchEngineOutcomes()
 
     async def _run_engine(name: str) -> list[dict[str, Any]] | None:
         engine = FREE_ENGINES[name]
@@ -832,6 +850,10 @@ async def _run_free_pool(
             kwargs["bearer_token"] = settings.searxng_bearer_token
         try:
             results = await run_engine(state, name, lambda: engine(http_client, query, max_results, **kwargs))
+            if results is None:
+                outcomes.record_failure(name, "cooldown")
+            else:
+                outcomes.answered = True
             if not results or not looks_relevant(query, results):
                 return None
             # Domain filters apply per engine before counting successes, so an engine
@@ -845,6 +867,7 @@ async def _run_free_pool(
             return filtered or None
         except Exception as exc:
             logger.warning("Free search engine '%s' failed for query '%s': %s", name, query, exc)
+            outcomes.record_failure(name, type(exc).__name__)
             return None
 
     loop = asyncio.get_running_loop()
@@ -872,6 +895,7 @@ async def _run_free_pool(
                 exc = task.exception()
                 if exc is not None:
                     logger.warning("Free search engine '%s' raised unexpectedly for query '%s': %s", tasks[task], query, exc)
+                    outcomes.record_failure(tasks[task], type(exc).__name__)
                     continue
                 results = task.result()
                 if results:
@@ -885,6 +909,7 @@ async def _run_free_pool(
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
     for task in pending:
+        outcomes.record_failure(tasks[task], "timeout")
         task.cancel()
     if pending:
         await asyncio.gather(*pending, return_exceptions=True)
@@ -1037,6 +1062,7 @@ async def _search_with_model_uncached(
     semaphore = asyncio.Semaphore(WEB_SEARCH_QUERY_CONCURRENCY)
     used_free_engines: set[str] = set()
     used_paid_adapters = False
+    outcomes = _SearchEngineOutcomes()
 
     async def _run_paid_chain(search_query: str) -> list[dict[str, Any]]:
         nonlocal used_paid_adapters
@@ -1047,7 +1073,7 @@ async def _search_with_model_uncached(
                 query_results = await run_engine(
                     routing_state,
                     adapter_name,
-                    lambda: adapter(http_client, search_query, per_query_limit, include_images=include_images),
+                    lambda: adapter(http_client, search_query, per_query_limit, include_images=include_images),  # noqa: B023  # awaited by run_engine in this iteration
                     concurrency_limit=0,
                     provider=WEB_PAID_SEARCH_PROVIDER,
                     key_fingerprint=WEB_PAID_KEY_FINGERPRINT,
@@ -1059,6 +1085,7 @@ async def _search_with_model_uncached(
                     search_query,
                     exc,
                 )
+                outcomes.record_failure(adapter_name, type(exc).__name__)
                 continue
             if query_results is None:
                 logger.warning(
@@ -1066,7 +1093,9 @@ async def _search_with_model_uncached(
                     adapter_name,
                     search_query,
                 )
+                outcomes.record_failure(adapter_name, "cooldown")
                 continue
+            outcomes.answered = True
             if query_results:
                 filtered_query_results = _filter_search_results(
                     query_results,
@@ -1114,6 +1143,7 @@ async def _search_with_model_uncached(
                 max_results=per_query_limit,
                 include_domains=include_domains,
                 exclude_domains=exclude_domains,
+                outcomes=outcomes,
             )
             if len(free_results) >= 2:
                 used_free_engines.update(free_results)
@@ -1148,6 +1178,8 @@ async def _search_with_model_uncached(
                 break
         if len(collected) >= max_results:
             break
+    if not collected and not outcomes.answered:
+        raise HTTPException(status_code=503, detail=outcomes.error_detail())
     if used_free_engines:
         free_label = "free:" + ",".join(name for name in free_engines if name in used_free_engines)
         if used_paid_adapters and enabled_adapters:

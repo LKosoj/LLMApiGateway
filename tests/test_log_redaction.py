@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from llm_gateway_core.middleware.chat_logging import write_log
+from llm_gateway_core.chat.stream_observer import write_log
 from llm_gateway_core.utils.log_redaction import (
     redact_headers_for_log,
     redact_payload_for_log,
@@ -99,7 +99,6 @@ class LogRedactionTests(unittest.TestCase):
                 self.assertEqual(len(log_files), 1)
                 with open(
                     os.path.join(configured_logs, log_files[0]),
-                    "r",
                     encoding="utf-8",
                 ) as log_file:
                     content = log_file.read()

@@ -43,7 +43,7 @@ class FallbackChainBudgetTests(unittest.TestCase):
         coordinator_patcher.start()
         self.addCleanup(coordinator_patcher.stop)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -91,7 +91,7 @@ class FallbackChainBudgetTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 503)
         self.assertEqual(make_llm_request_mock.await_count, 6)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -139,7 +139,7 @@ class FallbackChainBudgetTests(unittest.TestCase):
         # Budget of 3 must be respected across both models.
         self.assertEqual(make_llm_request_mock.await_count, 3)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")

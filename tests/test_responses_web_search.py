@@ -5,8 +5,8 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from llm_gateway_core.api.v1 import web_adapters
-from llm_gateway_core.api.v1.chat_accounting import get_chat_terminal_handoff, install_chat_terminal_handoff
-from llm_gateway_core.api.v1.chat_dialects import _translate_responses_request
+from llm_gateway_core.chat.accounting import get_chat_terminal_handoff, install_chat_terminal_handoff
+from llm_gateway_core.chat.dialects import _translate_responses_request
 from llm_gateway_core.api.v1.responses_web_search import (
     complete_responses_web_search,
     parse_web_search_query,
@@ -301,6 +301,51 @@ def test_gateway_search_runs_when_external_web_access_is_true():
     assert request.state.llmgateway_provider_model == "gpt-test"
     assert request.state.llmgateway_target_path == "/v1/chat/completions"
     assert payload["stream"] is True
+
+
+def test_search_failure_becomes_tool_error_text_and_request_completes():
+    request = _request()
+    payloads = []
+    detail = "All web search engines failed: tavily: RuntimeError"
+
+    async def dispatch(request, payload):
+        payloads.append(payload)
+        request.state.llmgateway_provider = "openai"
+        request.state.llmgateway_provider_model = "gpt-test"
+        request.state.llmgateway_target_path = "/v1/chat/completions"
+        if len(payloads) == 1:
+            return _tool_response(
+                [_web_call('{"query":"codex docs"}')],
+                {"prompt_tokens": 2, "completion_tokens": 1, "total_tokens": 3},
+            )
+        return _chat_response(
+            "no search today",
+            {"prompt_tokens": 5, "completion_tokens": 4, "total_tokens": 9},
+        )
+
+    async def search(request, *, query, max_results, include_domains):
+        raise HTTPException(status_code=503, detail=detail)
+
+    payload, _model, bindings = _translate_responses_request(
+        {
+            "model": "llmgateway/high",
+            "input": "look this up",
+            "tools": [{"type": "web_search", "external_web_access": True}],
+        }
+    )
+    result = run_async(
+        complete_responses_web_search(
+            request,
+            payload,
+            bindings,
+            dispatch=_observed_dispatch(dispatch),
+            search=search,
+        )
+    )
+
+    assert result["choices"][0]["message"]["content"] == "no search today"
+    assert payloads[1]["messages"][-1]["role"] == "tool"
+    assert payloads[1]["messages"][-1]["content"] == f"web_search error: {detail}"
 
 
 def test_hosted_search_cost_is_added_to_model_rounds(monkeypatch):

@@ -108,8 +108,8 @@ def _build_streaming_openai_reasoning_response() -> StreamingResponse:
 def _build_streaming_openai_utf8_response() -> StreamingResponse:
     content_chunk = (
         'data: {"id":"chunk-utf8-1","choices":[{"delta":{"role":"assistant","content":"пр"}}]}\n\n'
-    ).encode("utf-8")
-    split_index = content_chunk.index("п".encode("utf-8")) + 1
+    ).encode()
+    split_index = content_chunk.index("п".encode()) + 1
 
     async def body():
         yield content_chunk[:split_index]
@@ -123,7 +123,7 @@ def _build_streaming_openai_utf8_response() -> StreamingResponse:
 def _build_streaming_openai_response_with_unterminated_final_event() -> StreamingResponse:
     async def body():
         yield b'data: {"id":"chunk-tail-1","choices":[{"delta":{"role":"assistant","content":"Hel"}}]}\n\n'
-        yield b'data: {"id":"chunk-tail-1","choices":[{"delta":{"content":"lo"}}]}'
+        yield b'data: {"id":"chunk-tail-1","choices":[{"delta":{"content":"lo"},"finish_reason":"stop"}]}'
 
     return StreamingResponse(body(), media_type="text/event-stream")
 
@@ -152,7 +152,7 @@ class AnthropicMessagesTests(unittest.TestCase):
         coordinator_patcher.start()
         self.addCleanup(coordinator_patcher.stop)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -263,7 +263,7 @@ class AnthropicMessagesTests(unittest.TestCase):
         _tokens_usage_db.return_value.insert_usage.assert_not_called()
         self.accounting_service.release.assert_awaited_once()
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -458,7 +458,7 @@ class AnthropicMessagesTests(unittest.TestCase):
         )
         self.assertFalse(provider_payload["stream"])
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -535,7 +535,7 @@ class AnthropicMessagesTests(unittest.TestCase):
         self.assertIn('"output_tokens"', response_text)
         self.assertIn("event: message_stop", response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -574,7 +574,7 @@ class AnthropicMessagesTests(unittest.TestCase):
         self.assertNotIn("event: message_stop", response_text)
         self.assertNotIn("SECRET_UPSTREAM_STREAM_ERROR", response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -662,7 +662,7 @@ class AnthropicMessagesTests(unittest.TestCase):
         self.assertIn('"output_tokens"', response_text)
         self.assertIn("event: message_stop", response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -700,7 +700,7 @@ class AnthropicMessagesTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('"text":"пр"', response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -741,6 +741,7 @@ class AnthropicMessagesTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('"text":"Hel"', response_text)
         self.assertIn('"text":"lo"', response_text)
+        self.assertIn("event: message_stop", response_text)
 
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
@@ -758,7 +759,7 @@ class AnthropicMessagesTests(unittest.TestCase):
         fake_http_client.aclose = AsyncMock()
         async_client_ctor.return_value = fake_http_client
 
-        with patch("llm_gateway_core.api.v1.chat.make_llm_request", new=AsyncMock(return_value=({"id": "resp-1", "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Seen"}}], "usage": {"prompt_tokens": 9, "completion_tokens": 3}}, None))) as make_llm_request_mock:
+        with patch("llm_gateway_core.chat.entrypoints.make_llm_request", new=AsyncMock(return_value=({"id": "resp-1", "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "Seen"}}], "usage": {"prompt_tokens": 9, "completion_tokens": 3}}, None))) as make_llm_request_mock:
             anthropic_payload = {
                 "model": "gateway-model",
                 "messages": [
@@ -806,7 +807,7 @@ class AnthropicMessagesTests(unittest.TestCase):
             ],
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -878,7 +879,7 @@ class AnthropicMessagesTests(unittest.TestCase):
         # top_k не поддерживается OpenAI (в отличие от top_p)
         self.assertNotIn("top_k", provider_payload)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -952,7 +953,7 @@ class AnthropicMessagesTests(unittest.TestCase):
             ],
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -1017,7 +1018,7 @@ class AnthropicMessagesTests(unittest.TestCase):
             },
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -1080,7 +1081,7 @@ class AnthropicMessagesTests(unittest.TestCase):
                     ), patch("main.TokensUsageDB"), patch(
                         "main.create_shared_http_client", return_value=app_http_client
                     ), patch(
-                        "llm_gateway_core.api.v1.chat.make_llm_request",
+                        "llm_gateway_core.chat.entrypoints.make_llm_request",
                         new=AsyncMock(
                             return_value=(
                                 {
@@ -1126,7 +1127,7 @@ class AnthropicMessagesTests(unittest.TestCase):
                     ), patch("main.TokensUsageDB"), patch(
                         "main.create_shared_http_client", return_value=app_http_client
                     ), patch(
-                        "llm_gateway_core.api.v1.chat.make_llm_request",
+                        "llm_gateway_core.chat.entrypoints.make_llm_request",
                         new=AsyncMock(return_value=(_build_streaming_openai_response(), None)),
                     ):
                         async with main.app.router.lifespan_context(main.app):

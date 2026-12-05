@@ -3,7 +3,7 @@
 import logging
 import time
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 from fastapi import APIRouter, HTTPException, Request
 
@@ -148,7 +148,7 @@ async def create_decisions(request: Request):
             gateway_model=requested_model, provider=route.provider, model=route.model,
             cost_rate_registry=owner.cost_rate_registry,
             operation_cost_calculator_registry=owner.operation_cost_calculator_registry,
-            occurred_at=datetime.now(timezone.utc),
+            occurred_at=datetime.now(UTC),
             duration_ms=request_duration_ms(started_at),
         )
 

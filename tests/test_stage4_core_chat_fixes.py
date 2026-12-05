@@ -11,20 +11,20 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from starlette.requests import Request
 
-from llm_gateway_core.api.v1.chat_accounting import (
+from llm_gateway_core.chat.accounting import (
     ChatStreamDialect,
     ChatTerminalHandoff,
     ChatTerminalOwner,
     install_chat_terminal_handoff,
 )
-from llm_gateway_core.api.v1.chat_dialects import (
+from llm_gateway_core.chat.dialects import (
     _anthropic_response_to_openai,
     _openai_request_to_anthropic_payload,
     _openai_response_to_responses,
     _translate_responses_request,
 )
-from llm_gateway_core.api.v1.chat_dispatch import attempt_model_fallback_rule
-from llm_gateway_core.api.v1.chat_streaming import (
+from llm_gateway_core.chat.attempt import attempt_model_fallback_rule
+from llm_gateway_core.chat.streaming import (
     _DirectChatStreamObservationBuilder,
     _anthropic_stream_to_openai,
     _openai_stream_to_anthropic,
@@ -34,7 +34,7 @@ from llm_gateway_core.api.v1.chat_streaming import (
     _sanitize_openai_stream_think_tags,
     _sanitize_openai_stream_tool_call_rescue,
 )
-from llm_gateway_core.api.v1.responses_upstream import responses_stream_to_chat
+from llm_gateway_core.chat.responses_upstream import responses_stream_to_chat
 from llm_gateway_core.api.v1.responses_web_search import (
     ResponsesWebSearchBinding,
     complete_responses_web_search,
@@ -167,7 +167,7 @@ def test_responses_stream_to_chat_handles_malformed_events_safely() -> None:
     run_async(scenario())
 
 
-# --- 3. chat_streaming.py ---
+# --- 3. chat/streaming.py ---
 
 
 def test_stream_sanitizers_process_delta_on_finish_reason_chunk_and_crlf() -> None:
@@ -332,7 +332,7 @@ def test_stream_observation_builder_anthropic_partial_and_responses_zero_usage()
     assert obs.usage.is_estimated is True
 
 
-# --- 4. chat_dialects.py ---
+# --- 4. chat/dialects.py ---
 
 
 def test_chat_dialects_fixes() -> None:
@@ -482,7 +482,7 @@ def test_tool_call_rescue_leading_whitespace() -> None:
     assert res_fn.tool_calls[0].name == "lookup"
 
 
-# --- 7. chat_dispatch.py ---
+# --- 7. chat/dispatch.py ---
 
 
 def test_subprovider_branch_respects_budget_on_tool_choice_downgrade() -> None:
@@ -541,7 +541,7 @@ def test_subprovider_branch_respects_budget_on_tool_choice_downgrade() -> None:
     run_async(scenario())
 
 
-# --- 8. chat_accounting.py, responses_web_search.py, router_model.py ---
+# --- 8. chat/accounting.py, responses_web_search.py, router_model.py ---
 
 
 def test_chat_terminal_owner_commits_partial_failure_but_releases_normal_publish() -> None:
@@ -700,6 +700,7 @@ def test_router_model_publishes_partial_failure_when_delegate_fails() -> None:
                 gateway_model_name="router-m",
                 router_config={"selector_model": "dec", "targets": []},
                 request_body={"model": "router-m", "messages": [{"role": "user", "content": "hi"}]},
+                dispatch=failing_dispatch,
             )
         partial = outer_handoff.take_partial_failure()
         assert partial is not None
@@ -713,6 +714,7 @@ def test_router_model_publishes_partial_failure_when_delegate_fails() -> None:
                 gateway_model_name="router-m",
                 router_config={"selector_model": "dec", "targets": []},
                 request_body={"model": "router-m", "stream": True, "messages": [{"role": "user", "content": "hi"}]},
+                dispatch=failing_dispatch,
                 accounting_handoff=stream_handoff,
             )
         stream_partial = stream_handoff.take_partial_failure()

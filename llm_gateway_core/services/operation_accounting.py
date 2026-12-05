@@ -6,7 +6,7 @@ import logging
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 from ..middleware.accounting_admission import AccountingRequestContext
 from ..utils.usage_tracking import ModelCostRates, calculate_model_cost_usd, get_provider_cost_currency
@@ -119,7 +119,7 @@ class OperationTerminalObservation:
             or self.occurred_at.utcoffset() is None
         ):
             raise AccountingValidationError
-        object.__setattr__(self, "occurred_at", self.occurred_at.astimezone(timezone.utc))
+        object.__setattr__(self, "occurred_at", self.occurred_at.astimezone(UTC))
 
         if self.policy.unit is BillingUnit.TOKEN:
             if self.usage.total_tokens == 0:

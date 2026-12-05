@@ -80,7 +80,9 @@
       "user": "User"
     },
     "name": "Key: {name}",
-    "logout": "Sign out"
+    "logout": "Sign out",
+    "logoutAll": "Sign out everywhere",
+    "logoutAllConfirm": "End all sessions, including this one? You will need to sign in again on every device."
   },
   "operations": {
     "chat": "Text",

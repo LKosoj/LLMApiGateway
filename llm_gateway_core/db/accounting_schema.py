@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from collections.abc import Callable, Iterable
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from os import PathLike
 
 from .write_batcher import TUNING_PRAGMAS
@@ -20,7 +20,7 @@ ACCOUNTING_RUNTIME_BUSY_TIMEOUT_MS = 10_000
 
 _SOURCE_COMPONENT = "accounting_source"
 _SINK_COMPONENT = "accounting_sink"
-_SOURCE_SCHEMA_VERSION = 3
+_SOURCE_SCHEMA_VERSION = 4
 _SINK_SCHEMA_VERSION = 1
 _PYTHON_WHITESPACE_CODEPOINTS_SQL = (
     "9, 10, 11, 12, 13, 28, 29, 30, 31, 32, 133, 160, 5760, "
@@ -214,6 +214,11 @@ ON accounting_outbox(api_key_id, created_at) WHERE projected_at IS NULL
 _OUTBOX_CREATED_INDEX_SQL = """
 CREATE INDEX ix_accounting_outbox_created
 ON accounting_outbox(created_at, event_id)
+"""
+
+_EVENT_LINKS_CHILD_INDEX_SQL = """
+CREATE INDEX ix_accounting_event_links_child
+ON accounting_event_links(child_event_id)
 """
 
 _EVENT_COMPONENTS_V1_TABLE_SQL = f"""
@@ -549,6 +554,8 @@ _SOURCE_MIGRATION_V3_SQL = (
     _OUTBOX_CREATED_INDEX_SQL,
     _TOKENS_USAGE_ACCOUNTING_TIME_INDEX_SQL,
 )
+
+_SOURCE_MIGRATION_V4_SQL = (_EVENT_LINKS_CHILD_INDEX_SQL,)
 
 _SINK_MIGRATION_SQL = (
     _APPLIED_EVENTS_TABLE_SQL,
@@ -938,7 +945,11 @@ def _verify_source_schema_version(
         conn,
         component=component,
         table="accounting_event_links",
-        expected={},
+        expected=(
+            {"ix_accounting_event_links_child": _EVENT_LINKS_CHILD_INDEX_SQL}
+            if version >= 4
+            else {}
+        ),
     )
     _verify_unique_indexes(
         conn,
@@ -1024,6 +1035,22 @@ def _verify_source_schema_v2(conn: sqlite3.Connection) -> None:
     _verify_source_schema_version(
         conn,
         version=2,
+        event_components_sql=_EVENT_COMPONENTS_V2_TABLE_SQL,
+        event_component_columns=_EVENT_COMPONENTS_V2_COLUMNS,
+    )
+    if conn.execute(
+        """
+        SELECT 1 FROM sqlite_master
+        WHERE type = 'table' AND name = 'accounting_event_components_v1'
+        """
+    ).fetchone() is not None:
+        _fail_schema(_SOURCE_COMPONENT, "accounting_event_components_v1")
+
+
+def _verify_source_schema_v3(conn: sqlite3.Connection) -> None:
+    _verify_source_schema_version(
+        conn,
+        version=3,
         event_components_sql=_EVENT_COMPONENTS_V2_TABLE_SQL,
         event_component_columns=_EVENT_COMPONENTS_V2_COLUMNS,
     )
@@ -1141,7 +1168,7 @@ def open_accounting_runtime_connection(
             except BaseException:
                 pass
         if not isinstance(exc, Exception):
-            raise exc.with_traceback(exc.__traceback__)
+            raise exc.with_traceback(exc.__traceback__)  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
         if isinstance(exc, AccountingSchemaError):
             raise
         raise AccountingSchemaError("accounting runtime connection failed") from None
@@ -1186,7 +1213,7 @@ def _open_migration_connection(
             except BaseException:
                 pass
         if not isinstance(exc, Exception):
-            raise exc.with_traceback(exc.__traceback__)
+            raise exc.with_traceback(exc.__traceback__)  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
         if isinstance(exc, AccountingSchemaError):
             raise
         raise AccountingSchemaError("accounting migration connection failed") from None
@@ -1197,7 +1224,7 @@ def _insert_migration_marker(
     component: str,
     version: int,
 ) -> None:
-    applied_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    applied_at = datetime.now(UTC).replace(microsecond=0).isoformat()
     conn.execute(
         """
         INSERT INTO gateway_schema_migrations (component, version, applied_at)
@@ -1330,7 +1357,7 @@ def _run_versioned_migrations(
             except BaseException:
                 pass
         if not isinstance(exc, Exception):
-            raise exc.with_traceback(exc.__traceback__)
+            raise exc.with_traceback(exc.__traceback__)  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
         if isinstance(exc, AccountingSchemaError):
             raise
         raise AccountingSchemaError(f"{component} accounting migration failed") from None
@@ -1341,7 +1368,7 @@ def _run_versioned_migrations(
             except BaseException as close_error:
                 if primary_error is None:
                     if not isinstance(close_error, Exception):
-                        raise close_error.with_traceback(close_error.__traceback__)
+                        raise close_error.with_traceback(close_error.__traceback__)  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
                     raise AccountingSchemaError(f"{component} accounting migration failed") from None
 
 
@@ -1413,6 +1440,14 @@ def migrate_accounting_source(db_path: str | PathLike[str]) -> None:
                     _SOURCE_MIGRATION_V3_SQL,
                 ),
                 verify_source_v2,
+            ),
+            (
+                4,
+                lambda conn: _execute_migration_statements(
+                    conn,
+                    _SOURCE_MIGRATION_V4_SQL,
+                ),
+                _verify_source_schema_v3,
             ),
         ),
         verify=verify_source_latest,

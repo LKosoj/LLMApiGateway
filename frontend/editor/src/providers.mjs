@@ -392,6 +392,7 @@ export function registerProviders(ctx) {
         tpd: 'editor:tooltips.tpd',
         maxConcurrency: 'editor:tooltips.maxConcurrency',
         switchOnLeadingIdeograph: 'editor:tooltips.switchOnLeadingIdeograph',
+        promptCache: 'editor:tooltips.promptCache',
         modelApiTypes: 'editor:tooltips.modelApiTypes',
         modelApiType: 'editor:tooltips.modelApiType',
     };
@@ -792,6 +793,10 @@ export function registerProviders(ctx) {
         if (ideographSwitch && ideographSwitch.checked) {
             providerPayload.switch_on_leading_ideograph = true;
         }
+        const promptCacheSelect = providerCard.querySelector('.provider-prompt-cache-select');
+        if (promptCacheSelect && promptCacheSelect.value) {
+            providerPayload.prompt_cache = promptCacheSelect.value;
+        }
         if (routing) {
             providerPayload.routing = routing;
         }
@@ -949,6 +954,11 @@ export function registerProviders(ctx) {
         ideographToggle.appendChild(ideographLabel);
         ctx.attachFieldTooltip(ideographToggle, PROVIDER_FIELD_TOOLTIPS.switchOnLeadingIdeograph);
 
+        const promptCacheSelect = ctx.createSelect('provider-prompt-cache-select');
+        ctx.setSelectOptions(promptCacheSelect, ['auto', 'off'], 'Not set (off)', initialData.prompt_cache || '');
+        const promptCacheField = ctx.createFieldGroup('Prompt Cache', promptCacheSelect, 'provider-prompt-cache-field');
+        ctx.attachFieldTooltip(promptCacheField, PROVIDER_FIELD_TOOLTIPS.promptCache);
+
         fieldsGrid.appendChild(baseUrlField);
         fieldsGrid.appendChild(apiKeyField);
         fieldsGrid.appendChild(typeField);
@@ -956,6 +966,7 @@ export function registerProviders(ctx) {
         fieldsGrid.appendChild(exchangeField);
         fieldsGrid.appendChild(proxyField);
         fieldsGrid.appendChild(ideographToggle);
+        fieldsGrid.appendChild(promptCacheField);
 
         const advancedDetails = document.createElement('details');
         advancedDetails.className = 'advanced-options';

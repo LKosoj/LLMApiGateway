@@ -3,12 +3,12 @@ import unittest
 
 from fastapi.responses import StreamingResponse
 
-from llm_gateway_core.api.v1.chat import _openai_stream_to_responses
+from llm_gateway_core.chat.streaming import _openai_stream_to_responses
 from tests._async_compat import run_async
 
 
 def _sse(payload: dict) -> bytes:
-    return f"data: {json.dumps(payload, separators=(',', ':'))}\n\n".encode("utf-8")
+    return f"data: {json.dumps(payload, separators=(',', ':'))}\n\n".encode()
 
 
 def _parse_sse_events(chunks: list[bytes]) -> list[dict]:

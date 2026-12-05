@@ -8,7 +8,7 @@ import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Literal, NoReturn
@@ -89,7 +89,11 @@ class AccountingEventKind(StrEnum):
 
 @dataclass(frozen=True, slots=True, repr=False)
 class AccountingReservation:
-    """Opaque process-local ownership handle for one admitted request."""
+    """Opaque process-local ownership handle for one admitted request.
+
+    ``reserved_usd`` is the amount held at admission; the live (possibly
+    resized) hold is tracked by ``UsdBudgetLedger``.
+    """
 
     reservation_id: str
     request_id: str
@@ -280,7 +284,7 @@ def _normalize_route_template(value: object) -> str:
 def _normalize_utc_datetime(value: object) -> datetime:
     if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
         _invalid_contract()
-    return value.astimezone(timezone.utc)
+    return value.astimezone(UTC)
 
 
 def _normalize_fingerprint(value: object) -> str:
@@ -1215,6 +1219,8 @@ class AccountingHealthSnapshot:
     source_orphans: int = 0
     sink_orphans: int = 0
     unrolled_children: int = 0
+    tolerated_pending_events: int = 0
+    history_audit_inconsistent: bool = False
     oldest_pending_at: datetime | None = None
     last_full_reconciliation: ReconciliationReport | None = None
     last_error_code: AccountingErrorCode | None = None
@@ -1222,7 +1228,11 @@ class AccountingHealthSnapshot:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "state", _coerce_enum(self.state, AccountingHealthState))
-        if not isinstance(self.initialized, bool) or not isinstance(self.accepting, bool):
+        if (
+            not isinstance(self.initialized, bool)
+            or not isinstance(self.accepting, bool)
+            or not isinstance(self.history_audit_inconsistent, bool)
+        ):
             _invalid_contract()
         if self.accepting and not self.initialized:
             _invalid_contract()
@@ -1236,6 +1246,7 @@ class AccountingHealthSnapshot:
             "source_orphans",
             "sink_orphans",
             "unrolled_children",
+            "tolerated_pending_events",
         ):
             object.__setattr__(
                 self,

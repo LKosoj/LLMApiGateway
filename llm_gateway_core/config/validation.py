@@ -27,6 +27,7 @@ from .schemas import (
 from .settings import settings
 from ..services.model_policy import is_model_excluded
 from ..utils.api_keys import select_next_api_key, split_api_keys
+from ..utils.usage_tracking import build_model_cost_rate_registry
 
 class ConfigError(RuntimeError):
     """Raised when configuration loading or validation fails at startup.
@@ -244,6 +245,28 @@ def _provider_env_reference_error(provider_name: str, field_name: str, env_name:
     )
 
 
+def _validate_cheapest_strategy_prices(
+    gateway_model_name: str,
+    config: Dict[str, Any],
+    providers_config: Dict[str, ProviderDetails],
+) -> None:
+    """strategy=cheapest sorts by providers.json rates, so every target needs them."""
+    registry = build_model_cost_rate_registry(providers_config)
+    targets = list(config.get("fallback_models", []))
+    if config.get("context_overflow_fallback"):
+        targets.append(config["context_overflow_fallback"])
+    missing = sorted({
+        f"{rule.get('provider')}/{rule.get('model')}"
+        for rule in targets
+        if (rule.get("provider"), rule.get("model")) not in registry
+    })
+    if missing:
+        raise ValueError(
+            f"Gateway model '{gateway_model_name}' uses strategy=cheapest, but providers.json "
+            f"has no input_rate/output_rate for: {', '.join(missing)}."
+        )
+
+
 class _ConfigValidationMixin:
     @staticmethod
     def _validate_complete_provider_config(
@@ -313,7 +336,7 @@ class _ConfigValidationMixin:
         try:
             parsed_url = urlsplit(url)
             hostname = parsed_url.hostname
-            parsed_url.port
+            parsed_url.port  # noqa: B018  # property access validates the port
         except (UnicodeError, ValueError):
             raise ValueError("Malformed URL.") from None
         if (
@@ -451,6 +474,8 @@ class _ConfigValidationMixin:
                 "strip_think_tags": rule.strip_think_tags,
                 "compress_tool_results": rule.compress_tool_results,
                 "tool_call_rescue": rule.tool_call_rescue,
+                "validate_response_schema": rule.validate_response_schema,
+                "strategy": rule.strategy,
             }
             if rule.max_total_attempts is not None:
                 rule_config["max_total_attempts"] = rule.max_total_attempts
@@ -491,6 +516,8 @@ class _ConfigValidationMixin:
                 "strip_think_tags": bool(pool_config.get("strip_think_tags", False)),
                 "compress_tool_results": bool(pool_config.get("compress_tool_results", False)),
                 "tool_call_rescue": bool(pool_config.get("tool_call_rescue", False)),
+                "validate_response_schema": bool(pool_config.get("validate_response_schema", False)),
+                "strategy": pool_config.get("strategy", "ordered"),
             }
             if pool_config.get("max_total_attempts") is not None:
                 pool_rule["max_total_attempts"] = pool_config["max_total_attempts"]
@@ -655,6 +682,9 @@ class _ConfigValidationMixin:
                     effective_providers,
                     rule_label="context_overflow_fallback",
                 )
+
+            if config.get("strategy") == "cheapest":
+                _validate_cheapest_strategy_prices(gateway_model_name, config, effective_providers)
 
     def _validate_single_fallback_rule(
         self,

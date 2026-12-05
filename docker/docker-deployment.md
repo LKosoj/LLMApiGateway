@@ -15,7 +15,9 @@ The fastest way to get started is using Docker Compose:
 
 ```bash
 # 1. Edit the root configuration sources before initialization
-# providers.json and models_fallback_rules.json are mandatory
+# providers.json and models_fallback_rules.json are mandatory; live configs are
+# not tracked in git, so copy the templates first (-n keeps existing files)
+cp -n examples/config/*.json .
 nano providers.json models_fallback_rules.json
 
 # 2. Prepare directories for the fixed container UID/GID 10001:10001
@@ -32,7 +34,8 @@ docker compose up -d --build
 ```
 
 Both `providers.json` and `models_fallback_rules.json` are mandatory before
-startup. If a root Operations, Fusion, Router, or Model Rules file exists, the
+startup. Remove unused providers from the copied template or set every
+`${VAR}` it references: startup fails on an unresolved variable. If a root Operations, Fusion, Router, or Model Rules file exists, the
 initializer copies it byte-for-byte. The container atomically materializes
 missing Operations/Model Rules as `{}` and missing Fusion/Router Rules as `[]`.
 It never generates a fallback route. The initialized `config` directory is
@@ -45,8 +48,8 @@ The production installer runs directly from one canonical trusted deployment
 checkout. Its project directory, `.venv`, `main.py`, and deployment helpers must
 be root-owned and not writable by the service identity; a shared group-writable
 development checkout is rejected. Prepare `.venv`, a local ignored `.env`, and
-the mandatory `providers.json` and `models_fallback_rules.json` before
-installation. Keep the source `.env` private because migration preserves it:
+the mandatory `providers.json` and `models_fallback_rules.json` (copy them from
+`examples/config/`) before installation. Keep the source `.env` private because migration preserves it:
 
 ```bash
 chmod 0600 .env
@@ -134,7 +137,8 @@ run the production installer against or mutate a live systemd deployment.
 If you prefer to use Docker CLI directly:
 
 ```bash
-# 1. Edit the mandatory root provider and fallback configurations
+# 1. Copy the templates and edit the mandatory root provider and fallback configurations
+cp -n examples/config/*.json .
 nano providers.json models_fallback_rules.json
 
 # 2. Prepare directories for the fixed container UID/GID 10001:10001

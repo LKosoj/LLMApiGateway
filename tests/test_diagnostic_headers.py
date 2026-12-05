@@ -73,7 +73,7 @@ class DiagnosticHeadersTests(unittest.TestCase):
             stack.enter_context(patch("main.TokensUsageDB"))
             openrouter_service_cls = stack.enter_context(patch("main.OpenRouterFreeModelsService"))
             fallback_eval_service_cls = stack.enter_context(patch("main.FallbackModelEvalService"))
-            make_llm_request = stack.enter_context(patch("llm_gateway_core.api.v1.chat.make_llm_request"))
+            make_llm_request = stack.enter_context(patch("llm_gateway_core.chat.entrypoints.make_llm_request"))
 
             config_loader_cls.return_value = _build_config_loader()
 

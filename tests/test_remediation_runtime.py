@@ -20,7 +20,7 @@ import sqlite3
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -189,7 +189,7 @@ def test_usage_cleanup_loop_survives_iteration_exception() -> None:
                 tokens_db,
                 fallback_db,
                 rejections_db,
-                accounting_service=Mock(wait_for_history_audit=AsyncMock()),
+                accounting_service=Mock(wait_for_history_audit=AsyncMock(), run_history_audit=AsyncMock(), apply_retention=AsyncMock()),
                 retention_days=1,
                 interval_seconds=0,
             )
@@ -210,6 +210,51 @@ def test_usage_cleanup_loop_survives_iteration_exception() -> None:
                 await task
 
     run_async(scenario())
+
+
+def test_usage_stats_cleanup_loop_purges_expired_ui_session_revocations() -> None:
+    ui_sessions = Mock()
+    sleep = AsyncMock(side_effect=asyncio.CancelledError)
+
+    async def scenario() -> None:
+        with pytest.raises(asyncio.CancelledError):
+            await main.run_usage_stats_cleanup_loop(
+                Mock(),
+                Mock(),
+                Mock(),
+                accounting_service=Mock(wait_for_history_audit=AsyncMock(), run_history_audit=AsyncMock(), apply_retention=AsyncMock()),
+                ui_session_revocations=ui_sessions,
+            )
+
+    with patch("main.scheduler_sleep", sleep), patch(
+        "main.time.time", return_value=12_345.6
+    ):
+        run_async(scenario())
+
+    ui_sessions.purge_expired.assert_called_once_with(now=12_345)
+
+
+def test_ui_session_purge_failure_does_not_skip_usage_stats_cleanup() -> None:
+    ui_sessions = Mock()
+    ui_sessions.purge_expired.side_effect = sqlite3.OperationalError("database is locked")
+    tokens_db = Mock()
+
+    async def scenario() -> None:
+        with pytest.raises(asyncio.CancelledError):
+            await main.run_usage_stats_cleanup_loop(
+                tokens_db,
+                Mock(),
+                Mock(),
+                accounting_service=Mock(wait_for_history_audit=AsyncMock()),
+                retention_days=3,
+                ui_session_revocations=ui_sessions,
+            )
+
+    with patch("main.scheduler_sleep", AsyncMock(side_effect=asyncio.CancelledError)):
+        run_async(scenario())
+
+    ui_sessions.purge_expired.assert_called_once()
+    tokens_db.cleanup_old_records.assert_called_once_with(retention_days=3)
 
 
 class _ExternalInterrupt(BaseException):

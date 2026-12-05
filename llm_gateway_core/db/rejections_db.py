@@ -2,18 +2,12 @@ import logging
 import os
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, cast
+from datetime import datetime, timedelta, UTC
 
 import aiosqlite
 
 from ..config.paths import resolve_db_dir
-from ..utils.client_ip import get_client_ip
-from ..utils.usage_tracking import extract_request_x_title
 from .write_batcher import RUNTIME_PRAGMAS, WriteBatcher, apply_runtime_pragmas
-
-if TYPE_CHECKING:
-    from ..services.runtime_config import AppServices
 
 logger = logging.getLogger(__name__)
 _CLEANUP_BATCH_SIZE = 2000
@@ -40,9 +34,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 
 def _utc_isoformat(value: datetime) -> str:
     if value.tzinfo is None or value.utcoffset() is None:
-        value = value.replace(tzinfo=timezone.utc)
+        value = value.replace(tzinfo=UTC)
     else:
-        value = value.astimezone(timezone.utc)
+        value = value.astimezone(UTC)
     return value.isoformat()
 
 
@@ -219,7 +213,7 @@ class RejectionsDB:
             return self._list_permanent_ip_blocks_from_conn(conn)
 
     def promote_repeat_ip_blocks(self, *, now: datetime | None = None) -> list[dict]:
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         since = (now - timedelta(days=1)).isoformat()
         timestamp = now.isoformat()
         with closing(sqlite3.connect(self.db_path, timeout=30.0)) as conn:
@@ -251,7 +245,7 @@ class RejectionsDB:
                 result = conn.execute(
                     "UPDATE permanent_ip_blocks SET released_at = ? "
                     "WHERE client_ip = ? AND released_at IS NULL",
-                    (datetime.now(timezone.utc).isoformat(), ip),
+                    (datetime.now(UTC).isoformat(), ip),
                 )
                 return result.rowcount > 0
 
@@ -273,7 +267,7 @@ class RejectionsDB:
         auth_source: str | None,
         x_title: str | None = None,
     ) -> None:
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = datetime.now(UTC).isoformat()
         params = (
             timestamp,
             request_id,
@@ -495,7 +489,7 @@ class RejectionsDB:
             apply_runtime_pragmas(conn)
             cursor = conn.cursor()
             cutoff_date = (
-                datetime.now(timezone.utc) - timedelta(days=retention_days)
+                datetime.now(UTC) - timedelta(days=retention_days)
             ).isoformat()
             deleted_count = 0
             while True:
@@ -532,53 +526,3 @@ class RejectionsDB:
         finally:
             if conn:
                 conn.close()
-
-
-# ------------------------------------------------------------------
-# Module-level helper — called from middleware and access control
-# ------------------------------------------------------------------
-
-
-def record_rejection(
-    request,
-    *,
-    status_code: int,
-    reason: str,
-    category: str,
-) -> None:
-    """Record a governance rejection through the typed application container.
-
-    A missing container is an application wiring error and is allowed to
-    propagate. Failures while preparing or writing the audit event are logged
-    and isolated so they cannot suppress the caller's error response.
-    """
-    services = cast("AppServices", request.app.state.services)
-    db = services.rejections_db
-
-    try:
-        request_id = getattr(request.state, "llmgateway_request_id", None) or getattr(
-            request.state, "llmgateway_active_request_id", None
-        )
-        api_key_id = getattr(request.state, "api_key_id", None)
-        auth_source = getattr(request.state, "gateway_auth_source", None)
-        x_title = extract_request_x_title(request)
-        client_ip = get_client_ip(request)
-        db.insert_rejection(
-            request_id=request_id,
-            api_key_id=api_key_id,
-            path=request.url.path,
-            method=request.method,
-            client_ip=client_ip,
-            status_code=status_code,
-            category=category,
-            reason=reason,
-            auth_source=auth_source,
-            x_title=x_title,
-        )
-    except Exception:
-        logger.exception(
-            "Unexpected error in record_rejection (path=%s status=%s category=%s)",
-            getattr(request.url, "path", "?"),
-            status_code,
-            category,
-        )

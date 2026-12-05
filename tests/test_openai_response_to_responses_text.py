@@ -1,6 +1,6 @@
 import unittest
 
-from llm_gateway_core.api.v1.chat import _openai_response_to_responses
+from llm_gateway_core.chat.dialects import _openai_response_to_responses
 
 
 def _build_response_with_content(content):

@@ -192,11 +192,21 @@ def _is_sink_owner_orphan(row: AccountingSinkAuditRow) -> bool:
     )
 
 
+def _is_retained_receipt(
+    row: AccountingSinkAuditRow,
+    receipt_horizon: datetime | None,
+) -> bool:
+    # Retention deletes the source event before its receipt, so an unmatched
+    # receipt older than the horizon is a retention remainder, not a mismatch.
+    return receipt_horizon is not None and row.applied_at < receipt_horizon
+
+
 def _reconcile_accounting_repositories(
     source: AccountingSourceAuditRepository,
     sink: AccountingSinkAuditRepository,
     *,
     page_size: int = ACCOUNTING_AUDIT_MAX_PAGE_SIZE,
+    receipt_horizon: datetime | None = None,
 ) -> ReconciliationReport:
     """Merge bounded source/sink pages without cross-database attachment."""
 
@@ -213,10 +223,23 @@ def _reconcile_accounting_repositories(
     )
     sink_rows = iter(_sink_stream(sink, page_size=page_size, scanned=sink_scanned))
 
-    return _compare_audit_streams(source_rows, sink_rows, source_scanned, sink_scanned)
+    return _compare_audit_streams(
+        source_rows,
+        sink_rows,
+        source_scanned,
+        sink_scanned,
+        receipt_horizon=receipt_horizon,
+    )
 
 
-def _compare_audit_streams(source_rows, sink_rows, source_scanned, sink_scanned) -> ReconciliationReport:
+def _compare_audit_streams(
+    source_rows,
+    sink_rows,
+    source_scanned,
+    sink_scanned,
+    *,
+    receipt_horizon: datetime | None = None,
+) -> ReconciliationReport:
     counters = {
         "pending_source_events": 0,
         "usage_without_outbox": 0,
@@ -235,9 +258,10 @@ def _compare_audit_streams(source_rows, sink_rows, source_scanned, sink_scanned)
     sink_row = next(sink_rows, None)
     while source_item is not None or sink_row is not None:
         if source_item is None:
-            counters["receipt_without_source"] += 1
-            if _is_sink_owner_orphan(sink_row):
-                counters["owner_orphans"] += 1
+            if not _is_retained_receipt(sink_row, receipt_horizon):
+                counters["receipt_without_source"] += 1
+                if _is_sink_owner_orphan(sink_row):
+                    counters["owner_orphans"] += 1
             sink_row = next(sink_rows, None)
             continue
 
@@ -263,9 +287,10 @@ def _compare_audit_streams(source_rows, sink_rows, source_scanned, sink_scanned)
             continue
 
         if sink_row.event_id < source_row.event_id:
-            counters["receipt_without_source"] += 1
-            if _is_sink_owner_orphan(sink_row):
-                counters["owner_orphans"] += 1
+            if not _is_retained_receipt(sink_row, receipt_horizon):
+                counters["receipt_without_source"] += 1
+                if _is_sink_owner_orphan(sink_row):
+                    counters["owner_orphans"] += 1
             sink_row = next(sink_rows, None)
             continue
 
@@ -316,6 +341,7 @@ def reconcile_accounting_repositories(
     sink: AccountingSinkAuditRepository,
     *,
     page_size: int = ACCOUNTING_AUDIT_MAX_PAGE_SIZE,
+    receipt_horizon: datetime | None = None,
 ) -> ReconciliationReport:
     """Run one credential-safe full audit while preserving terminal control flow."""
 
@@ -324,6 +350,7 @@ def reconcile_accounting_repositories(
             source,
             sink,
             page_size=page_size,
+            receipt_horizon=receipt_horizon,
         )
     except AccountingError:
         raise
@@ -335,11 +362,15 @@ def reconcile_accounting_repositories(
 
 def accounting_audit_event_ids(
     source: AccountingSourceAuditRepository, sink: AccountingSinkAuditRepository, *,
-    cutoff: datetime, recent: bool, after_event_id: str | None = None,
+    since: datetime | None = None, before: datetime | None = None, after_event_id: str | None = None,
 ) -> tuple[str, ...]:
     """Bound the union before fetching both sides of the same operations."""
-    window = {"since": cutoff} if recent else {"before": cutoff}
-    arguments = {"limit": ACCOUNTING_AUDIT_MAX_PAGE_SIZE, "after_event_id": after_event_id, **window}
+    arguments = {
+        "limit": ACCOUNTING_AUDIT_MAX_PAGE_SIZE,
+        "after_event_id": after_event_id,
+        "since": since,
+        "before": before,
+    }
     ids = set(source.list_accounting_source_audit_event_ids(**arguments))
     ids.update(sink.list_accounting_sink_audit_event_ids(**arguments))
     return tuple(sorted(ids)[:ACCOUNTING_AUDIT_MAX_PAGE_SIZE])

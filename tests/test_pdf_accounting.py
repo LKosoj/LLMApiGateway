@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import io
 from contextlib import ExitStack, asynccontextmanager, contextmanager
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 
 from llm_gateway_core.api.v1 import pdf
 from llm_gateway_core.api.v1.operation_runtime import ValidatedUpload
 from llm_gateway_core.config.loader import OperationRoute
+from llm_gateway_core.db.pdf_jobs_db import PdfJobsDB
 from llm_gateway_core.middleware.accounting_admission import (
     ACCOUNTING_REQUEST_CONTEXT_STATE_KEY,
     AccountingRequestContext,
@@ -49,9 +51,20 @@ def _route(
 
 def _services():
     rate_limiter = Mock(spec=RateLimiter)
-    services = make_app_services(rate_limiter=rate_limiter)
+    services = make_app_services(rate_limiter=rate_limiter, pdf_jobs_db=PdfJobsDB())
     services.accounting_service.release.return_value = True
     return services
+
+
+async def _seed_job(
+    services,
+    job_id: str = "job-1",
+    *,
+    owner: str = "key:7",
+    provider: str = "converter",
+    gateway_model: str = "gateway/pdf",
+) -> None:
+    await services.pdf_jobs_db.create(provider, job_id, owner, gateway_model)
 
 
 def _request(
@@ -90,6 +103,7 @@ def _request(
     state: dict[str, object] = {
         "llmgateway_request_id": request_id,
         "runtime_snapshot": snapshot,
+        "api_key_id": api_key_id,
     }
     if with_context:
         state[ACCOUNTING_REQUEST_CONTEXT_STATE_KEY] = context
@@ -389,6 +403,9 @@ def test_pdf_job_same_identity_route_model_or_usage_drift_changes_fingerprint(
         )
         baseline = {"id": "job-1", "status": "completed", "usage": {"cost": 0.25}}
         changed = {"id": "job-1", "status": "completed", "usage": {"cost": cost}}
+        await _seed_job(services)
+        if route.provider != "converter":
+            await _seed_job(services, provider=route.provider)
 
         with _get_dependencies(baseline):
             first_response = await pdf.get_pdf_job(
@@ -426,6 +443,7 @@ def test_pdf_job_fingerprint_conflict_is_fail_closed() -> None:
             AccountingErrorCode.FINGERPRINT_CONFLICT
         )
         payload = {"id": "job-1", "status": "completed", "usage": {"cost": 0.25}}
+        await _seed_job(services)
 
         with _get_dependencies(payload):
             response = await pdf.get_pdf_job("job-1", "gateway/pdf", request)
@@ -475,6 +493,9 @@ def test_pdf_job_different_auth_identity_uses_separate_event() -> None:
             services=second_services,
         )
         payload = {"id": "job-1", "status": "completed"}
+        # One provider job ID has a single owner, so each identity owns a job at its own provider.
+        await _seed_job(first_services, owner="master")
+        await _seed_job(second_services, provider="converter-b")
 
         with _get_dependencies(payload):
             first_response = await pdf.get_pdf_job(
@@ -482,7 +503,7 @@ def test_pdf_job_different_auth_identity_uses_separate_event() -> None:
                 "gateway/pdf",
                 first_request,
             )
-        with _get_dependencies(payload):
+        with _get_dependencies(payload, route=_route("converter-b")):
             second_response = await pdf.get_pdf_job(
                 "job-1",
                 "gateway/pdf",
@@ -525,6 +546,7 @@ def test_pdf_job_non_success_releases_without_charge(method: str, status: str) -
             with _post_dependencies(payload):
                 response = await pdf.create_pdf_job(request)
         else:
+            await _seed_job(services)
             with _get_dependencies(payload):
                 response = await pdf.get_pdf_job("job-1", "gateway/pdf", request)
 
@@ -573,6 +595,7 @@ def test_pdf_job_success_without_usage_uses_calculator_or_default(
         events: list[object] = []
         _install_successful_commit(services.accounting_service, events)
         payload = {"id": "job-1", "status": "completed", **status_fields}
+        await _seed_job(services)
 
         with _get_dependencies(payload):
             response = await pdf.get_pdf_job("job-1", "gateway/pdf", request)
@@ -601,6 +624,7 @@ def test_pdf_job_invalid_present_cost_fails_closed_and_releases() -> None:
             "status": "completed",
             "usage": {"cost": "invalid"},
         }
+        await _seed_job(services)
 
         with _get_dependencies(payload):
             response = await pdf.get_pdf_job("job-1", "gateway/pdf", request)
@@ -634,6 +658,7 @@ def test_pdf_job_missing_or_mismatched_job_id_fails_closed(payload: dict[str, ob
             with _post_dependencies(payload):
                 response = await pdf.create_pdf_job(request)
         else:
+            await _seed_job(services)
             with _get_dependencies(payload):
                 response = await pdf.get_pdf_job("job-1", "gateway/pdf", request)
 
@@ -719,6 +744,7 @@ def test_pdf_endpoints_convert_rub_provider_usage_to_usd_and_native_costs(
             with _post_dependencies(payload, route=rub_route):
                 response = await pdf.create_pdf_job(request)
         else:
+            await _seed_job(services, "job-rub-1", provider="rub-converter")
             with _get_dependencies(payload, route=rub_route):
                 response = await pdf.get_pdf_job("job-rub-1", "gateway/pdf", request)
 
@@ -735,5 +761,175 @@ def test_pdf_endpoints_convert_rub_provider_usage_to_usd_and_native_costs(
         services.accounting_service.commit.assert_awaited_once()
         services.accounting_service.release.assert_not_awaited()
         _assert_no_legacy_writes(services)
+
+    run_async(scenario())
+
+
+@pytest.mark.parametrize(("api_key_id", "owner"), [(7, "key:7"), (None, "master")])
+def test_pdf_create_job_records_owner(api_key_id: int | None, owner: str) -> None:
+    async def scenario() -> None:
+        request, services = _request("POST", "/v1/pdf/jobs", api_key_id=api_key_id)
+
+        with _post_dependencies({"id": "job-1", "status": "queued"}):
+            response = await pdf.create_pdf_job(request)
+
+        assert response.status_code == 200
+        stored = await services.pdf_jobs_db.get("converter", "job-1", owner)
+        assert stored is not None
+        assert stored["gateway_model"] == "gateway/pdf"
+        services.accounting_service.release.assert_awaited_once()
+
+    run_async(scenario())
+
+
+def test_pdf_create_job_does_not_record_owner_for_non_2xx() -> None:
+    async def scenario() -> None:
+        request, services = _request("POST", "/v1/pdf/jobs")
+
+        with _post_dependencies({"id": "job-1", "status": "failed"}) as (_parse, _resolve, proxy):
+            proxy.return_value = ({"id": "job-1", "status": "failed"}, 422)
+            response = await pdf.create_pdf_job(request)
+
+        assert response.status_code == 422
+        assert await services.pdf_jobs_db.get("converter", "job-1", "key:7") is None
+
+    run_async(scenario())
+
+
+def test_pdf_create_job_with_job_id_owned_by_other_client_fails_closed() -> None:
+    async def scenario() -> None:
+        request, services = _request("POST", "/v1/pdf/jobs")
+        await _seed_job(services, owner="key:8")
+
+        with _post_dependencies({"id": "job-1", "status": "completed", "usage": {"cost": 0.25}}):
+            with pytest.raises(HTTPException) as exc_info:
+                await pdf.create_pdf_job(request)
+
+        assert exc_info.value.status_code == 502
+        services.accounting_service.release.assert_awaited_once()
+        services.accounting_service.commit.assert_not_awaited()
+        assert await services.pdf_jobs_db.get("converter", "job-1", "key:7") is None
+        assert await services.pdf_jobs_db.get("converter", "job-1", "key:8") is not None
+
+    run_async(scenario())
+
+
+@pytest.mark.parametrize(
+    ("stored_owner", "api_key_id"),
+    [
+        (None, 7),
+        ("key:8", 7),
+        ("master", 7),
+        ("key:7", None),
+    ],
+)
+def test_pdf_get_job_without_owned_record_is_404_before_downstream(
+    stored_owner: str | None,
+    api_key_id: int | None,
+) -> None:
+    async def scenario() -> None:
+        request, services = _request(
+            "GET",
+            "/v1/pdf/jobs/{job_id}",
+            path="/v1/pdf/jobs/job-1",
+            api_key_id=api_key_id,
+        )
+        if stored_owner is not None:
+            await _seed_job(services, owner=stored_owner)
+
+        with _get_dependencies({"id": "job-1", "status": "completed"}) as (_resolve, proxy):
+            with pytest.raises(HTTPException) as exc_info:
+                await pdf.get_pdf_job("job-1", "gateway/pdf", request)
+
+        assert exc_info.value.status_code == 404
+        proxy.assert_not_awaited()
+        services.accounting_service.release.assert_awaited_once()
+        services.accounting_service.commit.assert_not_awaited()
+
+    run_async(scenario())
+
+
+@pytest.mark.parametrize(
+    ("api_key_id", "canonical_identity"),
+    [(7, [7, "job-1"]), (None, ["master", "job-1"])],
+)
+def test_pdf_job_event_id_from_stored_owner_is_unchanged(
+    api_key_id: int | None,
+    canonical_identity: list[object],
+) -> None:
+    async def scenario() -> None:
+        services = _services()
+        events: list[object] = []
+        _install_successful_commit(services.accounting_service, events)
+        payload = {"id": "job-1", "status": "completed", "usage": {"cost": 0.25}}
+        post_request, _ = _request(
+            "POST",
+            "/v1/pdf/jobs",
+            request_id="create",
+            api_key_id=api_key_id,
+            services=services,
+        )
+        get_request, _ = _request(
+            "GET",
+            "/v1/pdf/jobs/{job_id}",
+            path="/v1/pdf/jobs/job-1",
+            request_id="poll",
+            api_key_id=api_key_id,
+            services=services,
+        )
+
+        with _post_dependencies(payload):
+            post_response = await pdf.create_pdf_job(post_request)
+        with _get_dependencies(payload):
+            get_response = await pdf.get_pdf_job("job-1", "gateway/pdf", get_request)
+        await _send_response(post_request, post_response)
+        await _send_response(get_request, get_response)
+
+        golden = "pdf-job-" + hashlib.sha256(
+            json.dumps(canonical_identity, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
+        assert [event.event_id for event in events] == [golden, golden]
+
+    run_async(scenario())
+
+
+@pytest.mark.parametrize("endpoint", ["result", "download"])
+@pytest.mark.parametrize(("stored_owner", "allowed"), [(None, False), ("key:8", False), ("key:7", True)])
+def test_pdf_result_and_download_require_owned_job(
+    endpoint: str,
+    stored_owner: str | None,
+    allowed: bool,
+) -> None:
+    async def scenario() -> None:
+        request, services = _request("GET", "/v1/pdf/jobs/{job_id}", path="/v1/pdf/jobs/job-1")
+        if stored_owner is not None:
+            await _seed_job(services, owner=stored_owner)
+        resolve = AsyncMock(
+            return_value=(_route(), "https://converter.example/pdf/api", {}, Mock(), 0, 0.0)
+        )
+        proxy = AsyncMock(return_value="streamed")
+
+        with (
+            patch.object(pdf, "_resolve_pdf_route", resolve),
+            patch.object(pdf, "_proxy_get_stream_to_downstream", proxy),
+        ):
+            if endpoint == "result":
+                call = pdf.get_pdf_job_result("job-1", "gateway/pdf", request)
+                expected_url = "https://converter.example/pdf/api/jobs/job-1/result"
+            else:
+                call = pdf.download_pdf_job_artifact("job-1", "doc.md", "gateway/pdf", request)
+                expected_url = "https://converter.example/pdf/api/jobs/job-1/download/doc.md"
+            if allowed:
+                assert await call == "streamed"
+            else:
+                with pytest.raises(HTTPException) as exc_info:
+                    await call
+                assert exc_info.value.status_code == 404
+
+        if allowed:
+            proxy.assert_awaited_once()
+            assert proxy.await_args.args[0] == expected_url
+        else:
+            proxy.assert_not_awaited()
 
     run_async(scenario())

@@ -43,7 +43,7 @@ async def get_free_models_page(request: Request) -> HTMLResponse:
         raise
     except Exception as exc:
         logger.error("Error reading free models HTML: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load free models page.")
+        raise HTTPException(status_code=500, detail="Could not load free models page.") from exc
 
 
 @free_llm_catalog_router.get(

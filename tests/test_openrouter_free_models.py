@@ -1,6 +1,5 @@
 import asyncio
 import inspect
-import os
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -20,6 +19,7 @@ from llm_gateway_core.services.openrouter_free_models import (
     OpenRouterFreeModelsStateError,
     OpenRouterFreeModelsStopError,
     ScoredOpenRouterModel,
+    _CODE_EVAL_HARNESS,
     _catalog_fingerprint,
     _run_code_unit_tests,
     _is_eligible_free_text_model,
@@ -85,15 +85,23 @@ def _model_entry(model_id, *, price="0", context=262144, parameters=None, output
 
 
 class OpenRouterFreeModelsServiceTests(unittest.TestCase):
-    def test_code_eval_subprocess_uses_posix_rlimits(self):
+    def test_code_eval_subprocess_runs_harness_without_limits(self):
         captured: dict[str, object] = {}
+
+        class FakeStderr:
+            async def read(self, size):
+                return b""
 
         class FakeProcess:
             returncode = 0
+            stdin = Mock()
+            stderr = FakeStderr()
 
-            async def communicate(self, input_data):
-                captured["input"] = input_data
-                return b"", b""
+            def __init__(self):
+                self.stdin.drain = AsyncMock()
+
+            async def wait(self):
+                return 0
 
         async def fake_create_subprocess_exec(*args, **kwargs):
             captured["args"] = args
@@ -110,19 +118,11 @@ class OpenRouterFreeModelsServiceTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         kwargs = captured["kwargs"]
         self.assertIsInstance(kwargs, dict)
-        if os.name == "posix":
-            self.assertTrue(callable(kwargs.get("preexec_fn")))
-        else:
-            self.assertNotIn("preexec_fn", kwargs)
-
-    @unittest.skipIf(os.name != "posix", "POSIX rlimits are required for this regression test")
-    def test_code_eval_rlimit_rejects_large_memory_allocation(self):
-        code = "def sum_even_squares(nums):\n    waste = [0] * (10**12)\n    return len(waste)\n"
-
-        passed, stderr = run_async(_run_code_unit_tests(code, "sum_even_squares", [([1, 2], 4)]))
-
-        self.assertFalse(passed)
-        self.assertIn("MemoryError", stderr)
+        self.assertNotIn("preexec_fn", kwargs)
+        self.assertEqual(kwargs["env"], {})
+        args = captured["args"]
+        # Only the separate process and its timeout remain: no resource-limit arguments.
+        self.assertEqual(args[-1], _CODE_EVAL_HARNESS)
 
     def test_eligible_filter_requires_free_text_model(self):
         free_text = _model_entry("provider/free:free")

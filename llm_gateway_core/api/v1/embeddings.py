@@ -2,7 +2,7 @@ import asyncio  # noqa: F401
 import logging
 import time
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import TYPE_CHECKING, cast
 
 import httpx
@@ -364,7 +364,7 @@ def _parse_terminal_observation(
         operation_cost_calculator_registry=(
             owner.operation_cost_calculator_registry
         ),
-        occurred_at=datetime.now(timezone.utc),
+        occurred_at=datetime.now(UTC),
         duration_ms=duration_ms,
     )
 
@@ -471,11 +471,11 @@ async def create_embeddings(request: Request):
                     request,
                     operation="embeddings",
                     gateway_model=requested_model,
-                    provider=route.provider,
-                    model=route.model,
+                    provider=route.provider,  # noqa: B023  # closure is called only in this iteration
+                    model=route.model,  # noqa: B023  # closure is called only in this iteration
                     success=success,
                     error=error,
-                    started_at=attempt_started_at,
+                    started_at=attempt_started_at,  # noqa: B023  # closure is called only in this iteration
                 )
 
             try:
@@ -633,11 +633,11 @@ async def create_rerank(request: Request):
                     request,
                     operation="rerank",
                     gateway_model=requested_model,
-                    provider=route.provider,
-                    model=route.model,
+                    provider=route.provider,  # noqa: B023  # closure is called only in this iteration
+                    model=route.model,  # noqa: B023  # closure is called only in this iteration
                     success=success,
                     error=error,
-                    started_at=attempt_started_at,
+                    started_at=attempt_started_at,  # noqa: B023  # closure is called only in this iteration
                 )
 
             try:

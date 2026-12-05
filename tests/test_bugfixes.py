@@ -71,7 +71,7 @@ class ResponsesStreamJsonParsingTests(unittest.TestCase):
     """Fix: _openai_stream_to_responses must handle malformed JSON gracefully."""
 
     def test_malformed_json_in_responses_stream_does_not_crash(self):
-        from llm_gateway_core.api.v1.chat import _openai_stream_to_responses
+        from llm_gateway_core.chat.streaming import _openai_stream_to_responses
         from fastapi.responses import StreamingResponse
 
         # Simulate a stream with one valid chunk and one malformed chunk
@@ -103,7 +103,7 @@ class StreamBufferRemainderTests(unittest.TestCase):
     """Fix: stream converters must process data remaining in the buffer after the iterator ends."""
 
     def test_anthropic_stream_processes_final_buffer(self):
-        from llm_gateway_core.api.v1.chat import _openai_stream_to_anthropic
+        from llm_gateway_core.chat.streaming import _openai_stream_to_anthropic
         from fastapi import Request
         from fastapi.responses import StreamingResponse
 
@@ -111,7 +111,7 @@ class StreamBufferRemainderTests(unittest.TestCase):
         async def mock_body_iterator():
             yield b"data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"delta\":{\"content\":\"hello\"},\"index\":0}]}\n\n"
             # Final chunk with usage but no trailing \n — stays in buffer
-            yield b"data: {\"id\":\"chatcmpl-1\",\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}"
+            yield b"data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\",\"index\":0}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5}}"
 
         mock_response = StreamingResponse(
             mock_body_iterator(),

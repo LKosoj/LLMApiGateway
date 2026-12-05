@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from types import MappingProxyType
 
 import pytest
@@ -31,7 +31,7 @@ from llm_gateway_core.services.operation_accounting import (
 from llm_gateway_core.utils.usage_tracking import ModelCostRates, build_model_cost_rate_registry
 
 
-NOW = datetime(2026, 7, 14, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 7, 14, 12, 0, tzinfo=UTC)
 TOKEN_RATES = MappingProxyType(
     {("trusted-provider", "trusted-model"): ModelCostRates(2.0, 4.0)}
 )

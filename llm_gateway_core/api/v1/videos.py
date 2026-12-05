@@ -16,6 +16,7 @@ from starlette.background import BackgroundTask
 from ...config.schemas import OperationRoute
 from ...db.video_jobs_db import VideoJobsDB
 from ...services.access_control import enforce_virtual_key_access
+from ...services.active_requests import get_active_requests_registry
 from ...services.accounting import AccountingError
 from ...services.operation_accounting import (
     OperationEventProvenance,
@@ -24,7 +25,7 @@ from ...services.operation_accounting import (
 )
 from ...services.provider_auth import resolve_provider_auth_headers
 from ...services.runtime_config import AppServices, RuntimeSnapshot
-from ...utils.usage_tracking import get_provider_cost_currency
+from ...utils.usage_tracking import extract_request_x_title, get_provider_cost_currency
 from ..accounting_http import AccountingHttpUse, accounting_error_response
 from .operation_accounting import (
     finalize_buffered_operation,
@@ -41,6 +42,8 @@ SECTION = "videos_generations"
 OPERATION = "video_generation"
 # Other responses can describe uncertain acceptance, especially 409/429/5xx.
 CREATE_REFUSAL_STATUSES = frozenset({400, 401, 402, 403, 404, 413, 415, 422})
+# Any other status means the provider is still working on the task.
+TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "cancelled", "canceled", "expired"})
 
 
 def _owner(request: Request) -> str:
@@ -109,6 +112,25 @@ def _public_task(
     return result
 
 
+def _track_job(request: Request, payload: dict, job: dict) -> None:
+    """Keep an unfinished task on the live requests page between client polls."""
+    registry = get_active_requests_registry(request.app)
+    record_id = f"video:{job['id']}"
+    if payload.get("status") in TERMINAL_TASK_STATUSES:
+        registry.finish(record_id)
+        return
+    registry.track_job(
+        record_id,
+        started_at=datetime.fromisoformat(job["created_at"]),
+        api_key_id=getattr(request.state, "api_key_id", None),
+        gateway_model=job["gateway_model"],
+        operation=OPERATION,
+        provider=job["route"]["provider"],
+        model=job["route"]["model"],
+        x_title=extract_request_x_title(request),
+    )
+
+
 async def _load_job(request: Request, job_id: str) -> dict:
     job = await _store(request).get(job_id, _owner(request))
     if job is None:
@@ -130,6 +152,14 @@ async def _account_task(request: Request, owner, payload: dict, job: dict, statu
         amount = video_cost(payload, currency=currency)
     except (ValueError, TypeError, OverflowError) as exc:
         raise HTTPException(502, "Video provider returned an invalid cost") from exc
+    if amount is None:
+        billing_info = payload.get("billing")
+        billed_currency = billing_info.get("currency") if isinstance(billing_info, dict) else None
+        if billed_currency and billed_currency != currency:
+            logger.warning(
+                "Video provider %s billed task %s in %s, but its usage_cost_currency is %s; cost is not recorded",
+                provider, job["id"], billed_currency, currency,
+            )
     billing = job["billing_payload"]
     cost_usd = None
     if amount is not None:
@@ -249,6 +279,7 @@ async def create_video(body: VideoRequest, request: Request):
                 request, operation=OPERATION, gateway_model=body.model, provider=route.provider,
                 model=route.model, success=True, started_at=started_at,
             )
+            _track_job(request, payload, job)
             return await _account_task(request, owner, payload, job, upstream.status_code)
         raise HTTPException(502, "All video providers refused task creation")
 
@@ -270,6 +301,7 @@ async def get_video(job_id: str, request: Request):
         payload = _task_payload(upstream)
         if payload["id"] != job["upstream_id"]:
             raise HTTPException(502, "Video provider returned a different task ID")
+        _track_job(request, payload, job)
         return await _account_task(request, owner, payload, job)
 
     return await _with_accounting(request, operation)

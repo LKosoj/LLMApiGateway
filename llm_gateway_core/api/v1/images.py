@@ -2,7 +2,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager, nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from functools import partial
 from typing import TYPE_CHECKING, cast
 
@@ -320,7 +320,7 @@ def _parse_image_terminal_observation(
         operation_cost_calculator_registry=(
             owner.operation_cost_calculator_registry
         ),
-        occurred_at=datetime.now(timezone.utc),
+        occurred_at=datetime.now(UTC),
         duration_ms=duration_ms,
     )
 
@@ -380,8 +380,8 @@ async def _proxy_image_with_fallback(
         def record_rejected_image(payload: Mapping[str, object]) -> None:
             try:
                 observation = _parse_image_terminal_observation(
-                    owner, payload, gateway_model=requested_model, route=route,
-                    duration_ms=request_duration_ms(attempt_started_at),
+                    owner, payload, gateway_model=requested_model, route=route,  # noqa: B023  # closure is called only in this iteration
+                    duration_ms=request_duration_ms(attempt_started_at),  # noqa: B023  # closure is called only in this iteration
                 )
             except AccountingError:
                 return
@@ -392,11 +392,11 @@ async def _proxy_image_with_fallback(
                 request,
                 operation=operation_name,
                 gateway_model=requested_model,
-                provider=route.provider,
-                model=route.model,
+                provider=route.provider,  # noqa: B023  # closure is called only in this iteration
+                model=route.model,  # noqa: B023  # closure is called only in this iteration
                 success=success,
                 error=error,
-                started_at=attempt_started_at,
+                started_at=attempt_started_at,  # noqa: B023  # closure is called only in this iteration
             )
 
         try:

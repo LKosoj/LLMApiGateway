@@ -8,7 +8,7 @@ import math
 import time
 import zlib
 from collections.abc import Awaitable, Callable, MutableMapping
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from email.utils import parsedate_to_datetime
 from typing import Dict, Any, Optional
 
@@ -352,7 +352,7 @@ class _DecodedResponseReader:
                         or self._decompressor is None
                         or not self._decompressor.eof
                     ):
-                        raise httpx.DecodingError("compressed_stream_incomplete")
+                        raise httpx.DecodingError("compressed_stream_incomplete") from None
                     return None
                 except BaseException:
                     self._raw_retention.consume(self._chunk_limit)
@@ -799,8 +799,8 @@ def parse_retry_after_header(value: object) -> float | None:
         return None
 
     if target.tzinfo is None:
-        target = target.replace(tzinfo=timezone.utc)
-    delta = (target - datetime.now(tz=timezone.utc)).total_seconds()
+        target = target.replace(tzinfo=UTC)
+    delta = (target - datetime.now(tz=UTC)).total_seconds()
     if delta < 0:
         return 0.0
     return delta
@@ -1278,7 +1278,14 @@ def _stream_chunk_has_response_content(chunk_json: object) -> bool:
                 continue
             delta = choice.get("delta")
             if isinstance(delta, dict):
-                for key in ("content", "reasoning", "reasoning_content", "function_call", "tool_calls"):
+                for key in (
+                    "content",
+                    "reasoning",
+                    "reasoning_content",
+                    "reasoning_details",
+                    "function_call",
+                    "tool_calls",
+                ):
                     if delta.get(key):
                         return True
             message = choice.get("message")

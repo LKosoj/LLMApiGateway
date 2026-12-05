@@ -50,7 +50,7 @@ class ChatRetryPayloadTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -129,7 +129,7 @@ class ChatRetryPayloadTests(unittest.TestCase):
         self.assertNotIn("provider", seen_payloads[0])
         self.assertNotIn("allow_fallbacks", seen_payloads[0])
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -202,7 +202,7 @@ class ChatRetryPayloadTests(unittest.TestCase):
         self.assertEqual(seen_payloads[0]["temperature"], 0.2)
         self.assertEqual(seen_payloads[0]["model"], "provider-model")
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -286,7 +286,7 @@ class ChatRetryPayloadTests(unittest.TestCase):
             {"type": "object", "properties": {}},
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -365,7 +365,7 @@ class ChatRetryPayloadTests(unittest.TestCase):
             ],
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")

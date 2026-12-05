@@ -42,10 +42,12 @@ class HealthCheck:
     ok: bool
     reason: str
     counters: tuple[tuple[str, int], ...] = ()
+    # Degraded checks stay ok for readiness; only the check itself reports it.
+    degraded: bool = False
 
     def as_dict(self) -> dict[str, object]:
         payload: dict[str, object] = {
-            "status": "ok" if self.ok else "error",
+            "status": ("degraded" if self.degraded else "ok") if self.ok else "error",
             "reason": self.reason,
         }
         if self.counters:
@@ -285,14 +287,23 @@ class HealthService:
                 and snapshot.initialized
                 and snapshot.accepting
             )
+            degraded = ok and snapshot.history_audit_inconsistent
+            if not ok:
+                reason = "accounting_unavailable"
+            elif degraded:
+                reason = "history_audit_inconsistent"
+            else:
+                reason = "accepting"
             return HealthCheck(
                 "accounting",
                 ok,
-                "accepting" if ok else "accounting_unavailable",
+                reason,
                 (
                     ("active_sessions", snapshot.active_sessions),
                     ("pending_source_events", snapshot.pending_source_events),
+                    ("tolerated_pending_events", snapshot.tolerated_pending_events),
                 ),
+                degraded=degraded,
             )
         except Exception:
             return HealthCheck("accounting", False, "snapshot_unavailable")

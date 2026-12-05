@@ -160,7 +160,7 @@ async def get_quota_page(request: Request) -> HTMLResponse:
         raise
     except Exception as exc:
         logger.error("Error reading quota dashboard HTML: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load quota dashboard page.")
+        raise HTTPException(status_code=500, detail="Could not load quota dashboard page.") from exc
 
 
 @quota_router.get("/api/quota/keys", response_class=JSONResponse, tags=["Quota Dashboard API"])
@@ -189,9 +189,9 @@ async def get_quota_keys(request: Request) -> JSONResponse:
     cache_key = ("quota_keys", key_id_filter)
     try:
         data = await _quota_cache.get_or_compute(cache_key, _fetch)
-    except Exception:
+    except Exception as exc:
         logger.exception("Error building quota snapshot")
-        raise HTTPException(status_code=500, detail="Could not retrieve quota data.")
+        raise HTTPException(status_code=500, detail="Could not retrieve quota data.") from exc
 
     return JSONResponse(content=data)
 
@@ -208,4 +208,4 @@ async def get_my_key_page(request: Request) -> HTMLResponse:
         raise
     except Exception as exc:
         logger.error("Error reading my key HTML: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load my key page.")
+        raise HTTPException(status_code=500, detail="Could not load my key page.") from exc

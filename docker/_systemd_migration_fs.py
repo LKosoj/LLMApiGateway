@@ -484,7 +484,7 @@ def atomic_copy(
         except FileExistsError:
             existing = validate_target_file(destination, name=artifact.name, uid=uid, gid=gid, mode=mode)
             if existing is None:
-                raise MigrationError("unsafe-existing-target", (artifact.name,))
+                raise MigrationError("unsafe-existing-target", (artifact.name,)) from None
             return existing
         fsync_directory(destination.parent)
     finally:
@@ -703,7 +703,7 @@ def sqlite_backup(
                 hash_content=False,
             )
             if existing is None:
-                raise MigrationError("unsafe-existing-target", (artifact.name,))
+                raise MigrationError("unsafe-existing-target", (artifact.name,)) from None
         fsync_directory(destination.parent)
     except BaseException:
         try:

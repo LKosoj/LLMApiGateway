@@ -7,7 +7,7 @@ own rendering runs against mocked API responses.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 
 import pytest
 from playwright.sync_api import Page, expect
@@ -29,11 +29,11 @@ def _route_json(page: Page, url_pattern: str, payload) -> None:
 
 
 def _current_hour_key() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:00:00")
+    return datetime.now(UTC).strftime("%Y-%m-%d %H:00:00")
 
 
 def _today_key() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return datetime.now(UTC).strftime("%Y-%m-%d")
 
 
 def _dashboard(**overrides) -> dict:
@@ -56,7 +56,7 @@ def _status_row(**overrides) -> dict:
         "model": "kimi-k2",
         "upstream_key_fingerprint": "abcd1234",
         "health_status": "healthy",
-        "last_checked_at": datetime.now(timezone.utc).isoformat(),
+        "last_checked_at": datetime.now(UTC).isoformat(),
         "last_error": None,
         "cooldown_remaining_seconds": 0,
         "cooldown_escalation_level": 0,
@@ -164,7 +164,7 @@ def test_failures_page_lists_unavailable_targets_and_resumes_a_pause(page: Page,
         "requests": {"total": 30, "rescued": 3, "failed": 2},
     }}))
     _route_json(page, f"{r5_2_server}/v1/api/fallback-records*", {"records": [{
-        "request_id": "req-1", "timestamp": datetime.now(timezone.utc).isoformat(),
+        "request_id": "req-1", "timestamp": datetime.now(UTC).isoformat(),
         "gateway_model": "llmgateway/chat", "x_title": "notes-app", "success": True,
         "total_duration_ms": 2500, "attempts": [
             {"provider": "openrouter", "model": "kimi-k2", "success": False, "error_type": "http_429",
@@ -461,7 +461,7 @@ def test_my_key_page_warns_about_a_low_budget_and_explains_rejections(page: Page
         reliability={"fallback": {}, "rejections": {
             "summary": {"rejections": 9},
             "recent": [{
-                "timestamp": datetime.now(timezone.utc).isoformat(), "category": "rate_limited",
+                "timestamp": datetime.now(UTC).isoformat(), "category": "rate_limited",
                 "reason": "rpm limit reached", "status_code": 429, "path": "/v1/chat/completions",
             }],
         }},
@@ -554,7 +554,7 @@ def test_failures_page_30d_range_first_attempt_and_chains_filter_pagination(page
     def make_chain(index: int, *, model: str = "kimi-k2", provider: str = "openrouter") -> dict:
         return {
             "request_id": f"req-{index}",
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": datetime.now(UTC).isoformat(),
             "gateway_model": "llmgateway/chat",
             "x_title": "notes-app",
             "success": True,

@@ -8,7 +8,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from unittest.mock import patch
 
@@ -70,7 +70,7 @@ class ApiKeysDBCrudTests(_ApiKeysDBTestBase):
         self.assertEqual(record.tpm, 1_000)
         self.assertEqual(record.allowed_models, ["gpt-4o", "claude-3"])
         created_at = datetime.fromisoformat(record.created_at)
-        self.assertEqual(created_at.tzinfo, timezone.utc)
+        self.assertEqual(created_at.tzinfo, UTC)
         self.assertEqual(record.metadata, {"owner": "alice"})
         self.assertEqual(record.spent_usd, 0.0)
         self.assertFalse(record.disabled)
@@ -144,7 +144,7 @@ class ApiKeysDBCrudTests(_ApiKeysDBTestBase):
         self.assertAlmostEqual(fresh.spent_usd, 1.0, places=6)
         self.assertIsNotNone(fresh.last_used_at)
         last_used_at = datetime.fromisoformat(fresh.last_used_at)
-        self.assertEqual(last_used_at.tzinfo, timezone.utc)
+        self.assertEqual(last_used_at.tzinfo, UTC)
 
 
 class ApiKeysDBBatcherMismatchTests(_ApiKeysDBTestBase):
@@ -221,7 +221,7 @@ class ComputeNextBudgetResetTests(unittest.TestCase):
         self.assertIsNone(compute_next_budget_reset("whatever"))
 
     def test_daily_returns_next_midnight_utc(self):
-        now = datetime(2026, 5, 29, 12, 34, 56, tzinfo=timezone.utc)
+        now = datetime(2026, 5, 29, 12, 34, 56, tzinfo=UTC)
         self.assertEqual(
             compute_next_budget_reset("daily", now=now),
             "2026-05-30T00:00:00+00:00",
@@ -235,14 +235,14 @@ class ComputeNextBudgetResetTests(unittest.TestCase):
         )
 
     def test_monthly_returns_first_of_next_month_utc(self):
-        now = datetime(2026, 5, 29, 12, 0, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 5, 29, 12, 0, 0, tzinfo=UTC)
         self.assertEqual(
             compute_next_budget_reset("monthly", now=now),
             "2026-06-01T00:00:00+00:00",
         )
 
     def test_monthly_handles_december_rollover(self):
-        now = datetime(2026, 12, 15, 8, 0, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 12, 15, 8, 0, 0, tzinfo=UTC)
         self.assertEqual(
             compute_next_budget_reset("monthly", now=now),
             "2027-01-01T00:00:00+00:00",
@@ -304,7 +304,7 @@ class ResetDueBudgetsTests(_ApiKeysDBTestBase):
         cumulative = self.db.create(name="cumulative", budget_usd=10.0)
         self.db.record_spent(cumulative.id, 4.0)
 
-        now = datetime(2026, 5, 29, 12, 0, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 5, 29, 12, 0, 0, tzinfo=UTC)
         reset = self.db.reset_due_budgets(now=now)
 
         self.assertEqual([r.id for r in reset], [due.id])

@@ -11,7 +11,7 @@ from fastapi import HTTPException, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.security import APIKeyHeader
 from starlette.routing import Match
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ..api.accounting_http import (
     AccountingHttpUse,
@@ -21,7 +21,7 @@ from ..api.accounting_http import (
 from ..api.error_envelope import error_response
 from ..config.settings import settings
 from ..db.api_keys_db import ApiKeyRecord, ApiKeysDB
-from ..db.rejections_db import record_rejection
+from ..services.rejection_audit import record_request_rejection
 from ..middleware.content_size import (
     RUNTIME_INDEPENDENT_PATHS,
     UNMATCHED_ROUTE_STATE_KEY,
@@ -50,6 +50,7 @@ from ..services.deep_research_accounting import (
     DeepResearchContextError,
 )
 from ..services.ip_blocklist import PERMANENT_BLOCK, IpBlockGuard
+from ..services.ui_session_revocations import SESSION_TTL_SECONDS
 from ..utils.client_ip import get_client_ip
 from ..utils.usage_tracking import extract_request_x_title
 
@@ -64,7 +65,9 @@ LOGIN_PATH = "/auth/login"
 ACCESS_DENIED_PATH = "/v1/ui/access-denied"
 MASTER_ONLY_REDIRECT_PATH = f"{ACCESS_DENIED_PATH}?reason=master-only"
 SESSION_COOKIE_NAME = "llmgateway_session"
-SESSION_TTL_SECONDS = 365 * 24 * 60 * 60
+# Sliding expiry: a session with less than half of its TTL left is re-issued
+# (same nonce and generation) on its next successful request.
+SESSION_RENEW_THRESHOLD_SECONDS = SESSION_TTL_SECONDS // 2
 SESSION_HMAC_CONFIGURATION_ERROR = "GATEWAY_API_KEY must be configured for session HMAC signing."
 API_KEY_DISABLED_DETAIL = "api_key_disabled"
 API_KEY_DISABLED_HTML = "API key disabled"
@@ -128,6 +131,7 @@ MASTER_ONLY_PREFIXES = (
     "/v1/openrouter/free-models",
     "/v1/fallback-model-evals",
     "/v1/admin/",
+    "/auth/logout-all",
 )
 
 def _matches_path_prefix(path: str, prefix: str) -> bool:
@@ -218,9 +222,15 @@ def _build_session_signature_payload(
     nonce: str,
     role: str = ROLE_MASTER,
     key_id: int | None = None,
+    *,
+    generation: int,
 ) -> bytes:
+    # The "s2" prefix separates this payload from the pre-generation format so
+    # no legacy signature can verify under any split of the new fields.
     key_id_token = str(key_id) if key_id is not None else ""
-    return f"{issued_at}.{expires_at}.{nonce}.{role}.{key_id_token}".encode("utf-8")
+    return (
+        f"s2.{issued_at}.{expires_at}.{generation}.{nonce}.{role}.{key_id_token}"
+    ).encode()
 
 
 def _build_session_signature(
@@ -229,13 +239,17 @@ def _build_session_signature(
     nonce: str,
     role: str = ROLE_MASTER,
     key_id: int | None = None,
+    *,
+    generation: int,
 ) -> str:
     secret = _get_session_hmac_secret()
     if secret is None:
         raise RuntimeError(SESSION_HMAC_CONFIGURATION_ERROR)
     return hmac.new(
         secret,
-        _build_session_signature_payload(issued_at, expires_at, nonce, role, key_id),
+        _build_session_signature_payload(
+            issued_at, expires_at, nonce, role, key_id, generation=generation
+        ),
         hashlib.sha256,
     ).hexdigest()
 
@@ -247,31 +261,45 @@ def verify_session_hmac(
     nonce: str,
     role: str = ROLE_MASTER,
     key_id: int | None = None,
+    *,
+    generation: int,
 ) -> bool:
     secret = _get_session_hmac_secret()
     if secret is None:
         return False
     expected_signature = hmac.new(
         secret,
-        _build_session_signature_payload(issued_at, expires_at, nonce, role, key_id),
+        _build_session_signature_payload(
+            issued_at, expires_at, nonce, role, key_id, generation=generation
+        ),
         hashlib.sha256,
     ).hexdigest()
     return hmac.compare_digest(signature, expected_signature)
 
 
 def create_authenticated_session(
-    *, role: str = ROLE_MASTER, key_id: int | None = None
+    *,
+    role: str = ROLE_MASTER,
+    key_id: int | None = None,
+    generation: int = 0,
+    nonce: str | None = None,
 ) -> str:
+    """Mint a session cookie value.
+
+    ``nonce`` is passed only when renewing: the renewed cookie keeps the nonce
+    so revoking it on logout also revokes every earlier copy.
+    """
     issued_at = int(time.time())
     expires_at = issued_at + SESSION_TTL_SECONDS
-    nonce = secrets.token_urlsafe(24)
+    if nonce is None:
+        nonce = secrets.token_urlsafe(24)
     key_id_token = str(key_id) if key_id is not None else ""
-    signature = _build_session_signature(issued_at, expires_at, nonce, role, key_id)
-    return f"{issued_at}.{expires_at}.{nonce}.{role}.{key_id_token}.{signature}"
-
-
-def invalidate_authenticated_session(session_id: str | None) -> None:
-    return None
+    signature = _build_session_signature(
+        issued_at, expires_at, nonce, role, key_id, generation=generation
+    )
+    return (
+        f"{issued_at}.{expires_at}.{generation}.{nonce}.{role}.{key_id_token}.{signature}"
+    )
 
 
 def set_authenticated_session_cookie(response: Response, session_id: str) -> None:
@@ -336,68 +364,84 @@ class _ParsedSession(NamedTuple):
     nonce: str
     expires_at: int
     issued_at: int
+    generation: int
+
+
+def _is_ascii_digits(value: str) -> bool:
+    # Canonical decimal only (no leading zeros), so it round-trips through int().
+    # The length cap keeps int() below its 4300-digit limit, which would raise.
+    return (
+        len(value) <= 19
+        and value.isascii()
+        and value.isdigit()
+        and (value == "0" or value[0] != "0")
+    )
 
 
 def _parse_session_claims(session_id: str | None) -> _ParsedSession | None:
-    """Return the validated claims for a session cookie, else ``None``.
+    """Return the signature- and expiry-validated claims of a session cookie.
 
-    Accepts both the legacy 4-part format (master-only, no key id) and the
-    extended 6-part format with role + key_id.
+    Only the 7-part ``issued.expires.generation.nonce.role.key_id.signature``
+    format is accepted. Revocation is checked by the caller, not here.
     """
     if not session_id:
         return None
 
     parts = session_id.split(".")
-    if len(parts) == 4:
-        issued_at_str, expires_at_str, nonce, signature = parts
-        role = ROLE_MASTER
-        key_id: int | None = None
-    elif len(parts) == 6:
-        issued_at_str, expires_at_str, nonce, role, key_id_token, signature = parts
-        if role not in (ROLE_MASTER, ROLE_USER):
-            return None
-        if key_id_token:
-            try:
-                key_id = int(key_id_token)
-            except ValueError:
-                return None
-        else:
-            # ROLE_USER sessions must carry a key_id — a blank key_id_token on
-            # a user-role cookie means either corruption or a forged attempt
-            # to pass access_control checks without binding to a real key.
-            if role == ROLE_USER:
-                return None
-            key_id = None
+    if len(parts) != 7:
+        return None
+    (
+        issued_at_str,
+        expires_at_str,
+        generation_str,
+        nonce,
+        role,
+        key_id_token,
+        signature,
+    ) = parts
+    if role not in (ROLE_MASTER, ROLE_USER):
+        return None
+    # Canonical ASCII digits only: str.isdigit() accepts characters such as
+    # "²" that int() rejects, and int() accepts "+5"/" 5"/"5_0"/"05" forms
+    # that would let several cookie strings share one signature.
+    numeric_fields = (issued_at_str, expires_at_str, generation_str)
+    if not all(_is_ascii_digits(field) for field in numeric_fields):
+        return None
+    if key_id_token and not _is_ascii_digits(key_id_token):
+        return None
+    issued_at = int(issued_at_str)
+    expires_at = int(expires_at_str)
+    generation = int(generation_str)
+    key_id: int | None
+    if key_id_token:
+        key_id = int(key_id_token)
     else:
-        return None
-
-    try:
-        issued_at = int(issued_at_str)
-        expires_at = int(expires_at_str)
-    except ValueError:
-        return None
+        # ROLE_USER sessions must carry a key_id — a blank key_id_token on
+        # a user-role cookie means either corruption or a forged attempt
+        # to pass access_control checks without binding to a real key.
+        if role == ROLE_USER:
+            return None
+        key_id = None
 
     if expires_at <= issued_at or expires_at <= int(time.time()):
         return None
 
-    if not verify_session_hmac(signature, issued_at, expires_at, nonce, role, key_id):
+    if not verify_session_hmac(
+        signature, issued_at, expires_at, nonce, role, key_id, generation=generation
+    ):
         return None
     return _ParsedSession(
-        role=role, key_id=key_id, nonce=nonce, expires_at=expires_at, issued_at=issued_at
+        role=role,
+        key_id=key_id,
+        nonce=nonce,
+        expires_at=expires_at,
+        issued_at=issued_at,
+        generation=generation,
     )
 
 
-def _parse_session(session_id: str | None) -> tuple[str, int | None] | None:
-    """Compatibility wrapper returning ``(role, key_id)`` for callers that
-    don't need the nonce/expiry claims."""
-    parsed = _parse_session_claims(session_id)
-    if parsed is None:
-        return None
-    return parsed.role, parsed.key_id
-
-
 def _has_valid_session(session_id: str | None) -> bool:
-    return _parse_session(session_id) is not None
+    return _parse_session_claims(session_id) is not None
 
 
 async def _lookup_virtual_key(db: ApiKeysDB, token: str) -> ApiKeyRecord | None:
@@ -544,6 +588,12 @@ async def _admit_accounting_if_needed(
         None,
     )
     parent_event_id: str | None = None
+    # Chat starts on the small floor; dispatch resizes the hold per attempt.
+    estimate_usd = (
+        services.usd_budget_ledger.admission_floor_usd
+        if policy.operation == "chat"
+        else services.usd_budget_ledger.default_estimate_usd
+    )
     if child_token is None:
         api_key_id, budget_usd, spent_usd, rpm_limit, tpm_limit = (
             _accounting_identity(request)
@@ -555,7 +605,7 @@ async def _admit_accounting_if_needed(
             spent_usd=spent_usd,
             rpm_limit=rpm_limit,
             tpm_limit=tpm_limit,
-            estimate_usd=services.usd_budget_ledger.default_estimate_usd,
+            estimate_usd=estimate_usd,
             allow_partial=True,
         )
     else:
@@ -564,7 +614,7 @@ async def _admit_accounting_if_needed(
         child_admission = await accounting_service.reserve_deep_research_child(
             child_token,
             request_id=request_id,
-            estimate_usd=services.usd_budget_ledger.default_estimate_usd,
+            estimate_usd=estimate_usd,
             allow_partial=True,
         )
         reservation = child_admission.reservation
@@ -679,10 +729,15 @@ async def _authenticate_session_cookie(
     request: Request,
     services: "AppServices",
 ) -> tuple[bool, str | None]:
-    parsed_session = _parse_session(request.cookies.get(SESSION_COOKIE_NAME))
+    parsed_session = _parse_session_claims(request.cookies.get(SESSION_COOKIE_NAME))
     if parsed_session is None:
         return False, None
-    role, key_id = parsed_session
+    sessions = services.ui_session_revocations
+    if parsed_session.generation != sessions.generation or sessions.is_revoked(
+        parsed_session.nonce
+    ):
+        return False, None
+    role, key_id = parsed_session.role, parsed_session.key_id
     request.state.api_key_role = role
     request.state.api_key_id = key_id
     if role == ROLE_USER and key_id is not None:
@@ -699,6 +754,14 @@ async def _authenticate_session_cookie(
                 )
             return False, None
         request.state.api_key_record = record
+    request.state.llmgateway_session_claims = parsed_session
+    if parsed_session.expires_at - int(time.time()) < SESSION_RENEW_THRESHOLD_SECONDS:
+        request.state.llmgateway_session_renewal = create_authenticated_session(
+            role=role,
+            key_id=key_id,
+            generation=parsed_session.generation,
+            nonce=parsed_session.nonce,
+        )
     return True, "session"
 
 
@@ -791,7 +854,7 @@ def _note_auth_failure(request: Request, guard: IpBlockGuard | None) -> None:
             blocked_seconds,
             guard.max_failures,
         )
-        record_rejection(
+        record_request_rejection(
             request,
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             reason=(
@@ -826,6 +889,8 @@ async def _prepare_api_key_auth(
     request.state.api_key_role = None
     request.state.api_key_id = None
     request.state.api_key_record = None
+    request.state.llmgateway_session_claims = None
+    request.state.llmgateway_session_renewal = None
     request.state.llmgateway_active_request_id = None
     request.state.llmgateway_deep_research_context_token = None
     request.state.llmgateway_rate_limit_admission_key_id = None
@@ -864,7 +929,7 @@ async def _prepare_api_key_auth(
                 and request.method.upper() in _CSRF_MUTATING_METHODS
                 and not _is_valid_csrf_origin(request)
             ):
-                record_rejection(
+                record_request_rejection(
                     request,
                     status_code=status.HTTP_403_FORBIDDEN,
                     reason="Cross-site request blocked by CSRF origin check",
@@ -889,7 +954,7 @@ async def _prepare_api_key_auth(
                         ),
                         None,
                     )
-                record_rejection(
+                record_request_rejection(
                     request,
                     status_code=403,
                     reason="This endpoint is reserved for the master API key",
@@ -916,7 +981,7 @@ async def _prepare_api_key_auth(
             clear_authenticated_session_cookie(response)
             return response, None
 
-        record_rejection(
+        record_request_rejection(
             request,
             status_code=401,
             reason="Missing or invalid Authorization header",
@@ -931,7 +996,7 @@ async def _prepare_api_key_auth(
         )
         logging.warning(f"Error in authentication. {exc.detail} (Status: {exc.status_code})")
         category = _category_from_exc(exc)
-        record_rejection(
+        record_request_rejection(
             request,
             status_code=exc.status_code,
             reason=str(exc.detail),
@@ -953,7 +1018,7 @@ async def _prepare_api_key_auth(
         category = _AUDITED_ADMISSION_REJECTION_CATEGORIES.get(exc.code)
         if category is not None:
             failure = map_accounting_error(exc, use=AccountingHttpUse.ADMISSION)
-            record_rejection(
+            record_request_rejection(
                 request,
                 status_code=failure.status_code,
                 reason=failure.detail,
@@ -1057,6 +1122,40 @@ def _capture_app_services(request: Request) -> "AppServices":
     return cast("AppServices", request.app.state.services)
 
 
+def _sets_session_cookie(headers: list[tuple[bytes, bytes]]) -> bool:
+    # Login, logout and logout-all set or clear the cookie themselves; a
+    # renewal must never override that.
+    prefix = f"{SESSION_COOKIE_NAME}=".encode("latin-1")
+    return any(
+        name.lower() == b"set-cookie" and value.startswith(prefix)
+        for name, value in headers
+    )
+
+
+def _session_renewal_header(session_id: str) -> tuple[bytes, bytes]:
+    # Built through set_authenticated_session_cookie so the renewed cookie
+    # keeps exactly the attributes of a freshly issued one.
+    response = Response()
+    set_authenticated_session_cookie(response, session_id)
+    return next(
+        (name, value)
+        for name, value in response.raw_headers
+        if name == b"set-cookie"
+    )
+
+
+def _send_with_session_renewal(send: Send, session_id: str) -> Send:
+    async def send_wrapper(message: Message) -> None:
+        if message["type"] == "http.response.start":
+            headers = list(message.get("headers", []))
+            if not _sets_session_cookie(headers):
+                headers.append(_session_renewal_header(session_id))
+                message = {**message, "headers": headers}
+        await send(message)
+
+    return send_wrapper
+
+
 class ApiKeyAuthMiddleware:
     """Pure-ASGI auth boundary that preserves downstream BaseException identity."""
 
@@ -1088,6 +1187,10 @@ class ApiKeyAuthMiddleware:
         if response is not None:
             await response(scope, receive, send)
             return
+
+        renewal = getattr(request.state, "llmgateway_session_renewal", None)
+        if renewal is not None:
+            send = _send_with_session_renewal(send, renewal)
 
         try:
             await self.app(scope, receive, send)
@@ -1134,4 +1237,7 @@ async def api_key_auth(request: Request, call_next):
     _release_rate_limit_admission(request, services)
     await _release_unclaimed_accounting_context(request, services)
     _finish_active_request(services.active_requests_registry, active_request_id)
+    renewal = getattr(request.state, "llmgateway_session_renewal", None)
+    if renewal is not None and not _sets_session_cookie(response.raw_headers):
+        set_authenticated_session_cookie(response, renewal)
     return response

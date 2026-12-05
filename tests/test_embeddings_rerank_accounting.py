@@ -296,7 +296,7 @@ def test_cloudru_records_configured_token_price(
 ):
     monkeypatch.setenv("GATEWAY_DB_DIR", str(tmp_path))
     usage_db = TokensUsageDB("cloudru-usage.db")
-    config = Path(__file__).resolve().parents[1] / "providers.json"
+    config = Path(__file__).resolve().parents[1] / "examples" / "config" / "providers.json"
     cloudru = next(item["cloudru"] for item in json.loads(config.read_text()) if "cloudru" in item)
     registry = build_model_cost_rate_registry({"cloudru": cloudru})
     route = _route("cloudru", model)

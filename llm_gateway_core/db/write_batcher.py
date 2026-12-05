@@ -12,7 +12,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from enum import Enum
 from operator import itemgetter
 from pathlib import Path
@@ -392,7 +392,7 @@ class WriteBatcher:
                             self._queue.get(),
                             timeout=remaining,
                         )
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         break
                     if next_item is _STOP:
                         stop_after_batch = True
@@ -697,7 +697,7 @@ class WriteBatcher:
             sql, params = item
             sql_text = str(sql)
             record = {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "timestamp": datetime.now(UTC).isoformat(),
                 "reason": reason,
                 "error_type": _safe_error_type_name(error_type),
                 "sql": _redacted_marker(

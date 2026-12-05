@@ -333,6 +333,53 @@ def calculate_model_cost_usd(
     ) / TOKEN_RATE_SCALE
 
 
+DEFAULT_RESERVATION_COMPLETION_TOKENS = 4096
+_RESERVATION_COMPLETION_FIELDS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
+
+
+def estimate_attempt_reservation_usd(
+    *,
+    prompt_tokens: int,
+    payload: Mapping[str, Any],
+    rates: ModelCostRates | None,
+    ceiling_usd: float,
+    floor_usd: float,
+) -> tuple[float, float]:
+    """Return ``(estimate, minimum)`` USD budget hold for one upstream attempt.
+
+    Rates in ``providers.json`` are USD per 1M tokens, so no currency
+    conversion applies. Unpriced models reserve the ceiling.
+    """
+    completion = DEFAULT_RESERVATION_COMPLETION_TOKENS
+    for field_name in _RESERVATION_COMPLETION_FIELDS:
+        value = payload.get(field_name)
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+            completion = value
+            break
+
+    unpriced = (ceiling_usd, min(floor_usd, ceiling_usd))
+    if not isinstance(rates, ModelCostRates):
+        return unpriced
+    prompt_cost = calculate_model_cost_usd(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=0,
+        rates=rates,
+    )
+    full_cost = calculate_model_cost_usd(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion,
+        rates=rates,
+    )
+    if not all(
+        isinstance(cost, (int, float)) and math.isfinite(cost) and cost >= 0
+        for cost in (prompt_cost, full_cost)
+    ):
+        return unpriced
+    estimate = min(full_cost, ceiling_usd)
+    minimum = min(max(prompt_cost, floor_usd), estimate)
+    return estimate, minimum
+
+
 def apply_rate_based_cost(
     tokens_usage: dict[str, Any],
     cost_rate_registry: Mapping[tuple[str, str], Any] | None,

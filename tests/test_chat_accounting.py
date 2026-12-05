@@ -1,12 +1,12 @@
 import json
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from types import MappingProxyType
 
 import pytest
 
-from llm_gateway_core.api.v1.chat_accounting import ChatStreamDialect
-from llm_gateway_core.api.v1.chat_streaming import _DirectChatStreamObservationBuilder
+from llm_gateway_core.chat.accounting import ChatStreamDialect
+from llm_gateway_core.chat.streaming import _DirectChatStreamObservationBuilder
 from llm_gateway_core.middleware.accounting_admission import AccountingRequestContext
 from llm_gateway_core.services.accounting import (
     AccountingCostError,
@@ -29,7 +29,7 @@ from llm_gateway_core.services.stream_observation import SSEEvent
 from llm_gateway_core.utils.usage_tracking import ModelCostRates
 
 
-NOW = datetime(2026, 7, 14, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 7, 14, 12, 0, tzinfo=UTC)
 
 
 def _component(

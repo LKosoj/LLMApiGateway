@@ -21,6 +21,7 @@ document.addEventListener('DOMContentLoaded', () => {
         'read_timeout', 'connect_timeout', 'connect_error', 'context_overflow',
         'empty_completion', 'format_ignored', 'unparsed_tool_call_dialect',
         'upstream_provider_error', 'leading_ideograph', 'mixed_script_word',
+        'stream_probe_overflow', 'schema_mismatch',
     ]);
     const OPERATION_LABEL_KEYS = {
         chat: 'common:operations.chat',

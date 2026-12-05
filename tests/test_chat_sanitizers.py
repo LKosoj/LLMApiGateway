@@ -3,8 +3,8 @@ import unittest
 
 from fastapi.responses import StreamingResponse
 
-from llm_gateway_core.api.v1.chat_dispatch import _finalize_chat_success_response
-from llm_gateway_core.api.v1.chat_sanitizers import (
+from llm_gateway_core.chat.dispatch import _finalize_chat_success_response
+from llm_gateway_core.chat.sanitizers import (
     _bracketed_json_slices,
     expects_json_object_response,
     extract_sanitized_json_object_content,
@@ -121,7 +121,7 @@ class JsonSchemaThinkStripGuaranteeTests(unittest.TestCase):
 
         async def source():
             for chunk in chunks:
-                yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
+                yield f"data: {json.dumps(chunk)}\n\n".encode()
             yield b"data: [DONE]\n\n"
 
         response = StreamingResponse(source(), media_type="text/event-stream")

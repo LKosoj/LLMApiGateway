@@ -11,7 +11,7 @@ import threading
 import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from enum import StrEnum
 
 from .accounting import (
@@ -97,7 +97,7 @@ def _parse_expiry(value: str) -> datetime:
             minute=int(value[11:13]),
             second=int(value[13:15]),
             microsecond=int(value[15:21]),
-            tzinfo=timezone.utc,
+            tzinfo=UTC,
         )
     except ValueError:
         _invalid_context()

@@ -1,7 +1,7 @@
 import asyncio
 import sqlite3
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
@@ -32,7 +32,7 @@ def record_block(db, ip, when, category="ip_blocked"):
 
 
 def block_ip(db, ip):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     record_block(db, ip, now - timedelta(hours=2))
     record_block(db, ip, now - timedelta(hours=1))
     guard = IpBlockGuard(rejections_db=db)
@@ -41,7 +41,7 @@ def block_ip(db, ip):
 
 
 def test_daily_scan_only_counts_two_actual_blocks_within_last_24_hours(db):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     record_block(db, "198.51.100.1", now - timedelta(hours=24))
     record_block(db, "198.51.100.1", now)
     record_block(db, "198.51.100.2", now - timedelta(hours=24, seconds=1))
@@ -79,13 +79,13 @@ def test_unblock_ignores_old_events_but_new_blocks_can_ban_again(db):
     restarted.scan_permanent_blocks()
     assert restarted.check_blocked(ip) is None
     # Delayed writes of pre-release events must also remain ignored.
-    record_block(db, ip, datetime.now(timezone.utc) - timedelta(minutes=30))
+    record_block(db, ip, datetime.now(UTC) - timedelta(minutes=30))
     restarted.scan_permanent_blocks()
     assert restarted.check_blocked(ip) is None
-    record_block(db, ip, datetime.now(timezone.utc))
+    record_block(db, ip, datetime.now(UTC))
     restarted.scan_permanent_blocks()
     assert restarted.check_blocked(ip) is None
-    record_block(db, ip, datetime.now(timezone.utc))
+    record_block(db, ip, datetime.now(UTC))
     restarted.scan_permanent_blocks()
     assert restarted.check_blocked(ip) == PERMANENT_BLOCK
 
@@ -160,6 +160,6 @@ def test_daily_task_runs_scan_then_sleeps_24_hours():
     with patch("main.scheduler_sleep", new_callable=AsyncMock) as sleep:
         sleep.side_effect = asyncio.CancelledError
         with pytest.raises(asyncio.CancelledError):
-            asyncio.run(main.run_usage_stats_cleanup_loop(Mock(), Mock(), Mock(), accounting_service=Mock(wait_for_history_audit=AsyncMock()), ip_block_guard=guard))
+            asyncio.run(main.run_usage_stats_cleanup_loop(Mock(), Mock(), Mock(), accounting_service=Mock(wait_for_history_audit=AsyncMock(), run_history_audit=AsyncMock(), apply_retention=AsyncMock()), ip_block_guard=guard))
         guard.scan_permanent_blocks.assert_called_once_with()
         sleep.assert_awaited_once_with(24 * 60 * 60)

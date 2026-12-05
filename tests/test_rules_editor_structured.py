@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -589,6 +590,127 @@ class RulesEditorStructuredTests(unittest.TestCase):
         )
         self.assertIn('"tool_call_rescue": true', self.rules_path.read_text(encoding="utf-8"))
 
+    def test_structured_save_persists_validate_response_schema(self):
+        fake_http_client = Mock()
+        fake_http_client.get = AsyncMock(
+            return_value=httpx.Response(
+                200,
+                json={"data": [{"id": "provider-model"}]},
+                request=httpx.Request("GET", "https://devbox.example/models"),
+            )
+        )
+
+        with self._client(fake_http_client) as (client, _):
+            response = client.post(
+                "/v1/config/models-rules/structured",
+                json={
+                    "rules": [
+                        {
+                            "gateway_model_name": "gateway-model",
+                            "fallback_models": [
+                                {
+                                    "provider": "devbox",
+                                    "model": "provider-model",
+                                }
+                            ],
+                            "rotate_models": False,
+                            "validate_response_schema": True,
+                        }
+                    ]
+                },
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["rules"][0]["validate_response_schema"])
+        self.assertTrue(
+            self.published_snapshot.config_loader.fallback_rules[
+                "gateway-model"
+            ]["validate_response_schema"]
+        )
+        self.assertIn('"validate_response_schema": true', self.rules_path.read_text(encoding="utf-8"))
+
+    def test_structured_save_persists_strategy(self):
+        self._write_priced_providers()
+
+        with self._client() as (client, _):
+            response = client.post(
+                "/v1/config/models-rules/structured",
+                json={"rules": [self._cheapest_rule()]},
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["rules"][0]["strategy"], "cheapest")
+        self.assertEqual(
+            self.published_snapshot.config_loader.fallback_rules["gateway-model"]["strategy"],
+            "cheapest",
+        )
+        self.assertIn('"strategy": "cheapest"', self.rules_path.read_text(encoding="utf-8"))
+
+    def test_structured_save_rejects_cheapest_rule_without_price(self):
+        original_rules = self.rules_path.read_text(encoding="utf-8")
+
+        with self._client() as (client, _):
+            response = client.post(
+                "/v1/config/models-rules/structured",
+                json={"rules": [self._cheapest_rule()]},
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn("devbox/provider-model", response.text)
+        self.assertEqual(self.rules_path.read_text(encoding="utf-8"), original_rules)
+
+    def test_providers_save_that_drops_a_cheapest_price_is_rejected(self):
+        self._write_priced_providers()
+        self.rules_path.write_text(
+            json.dumps([{"gateway_model_name": "gateway-model", **self._cheapest_rule()}]),
+            encoding="utf-8",
+        )
+        self._reload_loader()
+        priced_providers = self.providers_path.read_text(encoding="utf-8")
+
+        with self._client() as (client, _):
+            response = client.post(
+                "/v1/config/providers",
+                content=VALID_PROVIDERS_TEXT,
+                headers={
+                    "Authorization": "Bearer test-gateway-key",
+                    "Content-Type": "text/plain",
+                },
+            )
+
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertIn("strategy=cheapest", response.text)
+        self.assertEqual(self.providers_path.read_text(encoding="utf-8"), priced_providers)
+
+    def _write_priced_providers(self):
+        providers = json.loads(VALID_PROVIDERS_TEXT)
+        providers[1]["devbox"]["models"] = {"provider-model": {"input_rate": 1, "output_rate": 2}}
+        self.providers_path.write_text(json.dumps(providers), encoding="utf-8")
+        self._reload_loader()
+
+    def _reload_loader(self):
+        self.config_loader = ConfigLoader(
+            providers_filename=str(self.providers_path),
+            fallback_rules_filename=str(self.rules_path),
+            operation_rules_filename=str(self.operation_rules_path),
+            fusion_rules_filename=str(self.fusion_rules_path),
+            model_rules_filename=str(self.model_rules_path),
+            router_rules_filename=str(self.router_rules_path),
+        )
+        self.config_loader.load_complete()
+
+    @staticmethod
+    def _cheapest_rule():
+        return {
+            "gateway_model_name": "gateway-model",
+            "fallback_models": [{"provider": "devbox", "model": "provider-model"}],
+            "rotate_models": False,
+            "strategy": "cheapest",
+        }
+
     def test_structured_save_persists_compress_tool_results(self):
         fake_http_client = Mock()
         fake_http_client.get = AsyncMock(
@@ -712,6 +834,81 @@ class RulesEditorStructuredTests(unittest.TestCase):
             saved_providers["agentrouter"]["custom_headers"],
             {"User-Agent": "Cline/1.0"},
         )
+
+    def test_structured_save_persists_provider_prompt_cache(self):
+        payload = {
+            "providers": [
+                {"name": "openrouter", "baseUrl": "https://openrouter.example", "apikey": "DIRECT-KEY"},
+                {"name": "devbox", "baseUrl": "https://devbox.example", "apikey": "DIRECT-KEY"},
+                {
+                    "name": "orouter",
+                    "baseUrl": "https://openrouter.ai/api/v1",
+                    "apikey": "DIRECT-KEY",
+                    "prompt_cache": "auto",
+                    "models": {"anthropic/claude-x": {"prompt_cache": "off"}},
+                },
+            ]
+        }
+
+        with self._client() as (client, _):
+            save_response = client.post(
+                "/v1/config/providers/structured",
+                json=payload,
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+            get_response = client.get(
+                "/v1/config/providers/structured",
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+
+        self.assertEqual(save_response.status_code, 200, save_response.text)
+        self.assertIn('"prompt_cache": "auto"', self.providers_path.read_text(encoding="utf-8"))
+        saved_providers = {item["name"]: item for item in get_response.json()["providers"]}
+        self.assertEqual(saved_providers["orouter"]["prompt_cache"], "auto")
+        self.assertNotIn("prompt_cache", saved_providers["devbox"])
+
+    def test_structured_save_rejects_prompt_cache_auto_on_plain_openai_provider(self):
+        payload = {
+            "providers": [
+                {"name": "openrouter", "baseUrl": "https://openrouter.example", "apikey": "DIRECT-KEY"},
+                {
+                    "name": "devbox",
+                    "baseUrl": "https://devbox.example",
+                    "apikey": "DIRECT-KEY",
+                    "prompt_cache": "auto",
+                },
+            ]
+        }
+
+        with self._client() as (client, _):
+            save_response = client.post(
+                "/v1/config/providers/structured",
+                json=payload,
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+
+        self.assertEqual(save_response.status_code, 400)
+        self.assertNotIn("prompt_cache", self.providers_path.read_text(encoding="utf-8"))
+
+    def test_load_complete_rejects_prompt_cache_auto_on_unsupported_openrouter_model(self):
+        self.providers_path.write_text(
+            '[{"orouter": {"baseUrl": "https://openrouter.ai/api/v1", "apikey": "DIRECT-KEY",'
+            ' "models": {"openai/gpt-5": {"prompt_cache": "auto"}}}},'
+            ' {"devbox": {"baseUrl": "https://devbox.example", "apikey": "DIRECT-KEY"}}]',
+            encoding="utf-8",
+        )
+
+        fresh_loader = ConfigLoader(
+            providers_filename=str(self.providers_path),
+            fallback_rules_filename=str(self.rules_path),
+            operation_rules_filename=str(self.operation_rules_path),
+            fusion_rules_filename=str(self.fusion_rules_path),
+            model_rules_filename=str(self.model_rules_path),
+            router_rules_filename=str(self.router_rules_path),
+        )
+        with self.assertRaises(Exception) as raised:
+            fresh_loader.load_complete()
+        self.assertIn("prompt_cache", str(raised.exception.__cause__))
 
     def test_structured_save_rejects_provider_authorization_custom_header(self):
         payload = {

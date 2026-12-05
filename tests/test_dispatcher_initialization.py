@@ -84,6 +84,7 @@ class DispatcherInitializationTests(unittest.TestCase):
                     accounting_service=services.accounting_service,
                     supervisor=services.task_supervisor,
                     ip_block_guard=services.ip_block_guard,
+                    ui_session_revocations=services.ui_session_revocations,
                 )
 
         self.assertTrue(services.task_supervisor.closed)

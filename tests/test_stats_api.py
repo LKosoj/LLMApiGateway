@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -450,8 +450,8 @@ class StatsApiPaginationTests(unittest.TestCase):
         self.assertEqual(len(fake_tokens_usage_db.aggregated_calls), 1)
         period, start_date, end_date, api_key_id = fake_tokens_usage_db.aggregated_calls[0]
         self.assertEqual(period, "day")
-        self.assertIs(start_date.tzinfo, timezone.utc)
-        self.assertIs(end_date.tzinfo, timezone.utc)
+        self.assertIs(start_date.tzinfo, UTC)
+        self.assertIs(end_date.tzinfo, UTC)
         self.assertIsNone(api_key_id)
         self.assertEqual(response.json()[0]["operation"], "embeddings")
         self.assertEqual(response.json()[0]["completion_tokens"], 30)
@@ -638,8 +638,8 @@ class StatsApiPaginationTests(unittest.TestCase):
         self.assertEqual(len(fake_fallback_events_db.upstream_calls), 1)
         period, start_date, end_date, api_key_id = fake_fallback_events_db.upstream_calls[0]
         self.assertEqual(period, "day")
-        self.assertIs(start_date.tzinfo, timezone.utc)
-        self.assertIs(end_date.tzinfo, timezone.utc)
+        self.assertIs(start_date.tzinfo, UTC)
+        self.assertIs(end_date.tzinfo, UTC)
         self.assertIsNone(api_key_id)
 
     def test_upstream_stats_are_master_only(self):
@@ -1062,7 +1062,7 @@ class DashboardNativeCostsAggregationTests(unittest.TestCase):
         db.accept_accounting_event(event)
 
     def test_dashboard_usage_and_summary_omit_native_costs_for_usd_only(self):
-        now = datetime(2026, 7, 13, 12, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 7, 13, 12, 0, tzinfo=UTC)
         with tempfile.TemporaryDirectory() as tmp_dir:
             with patch.dict(os.environ, {"GATEWAY_DB_DIR": tmp_dir}):
                 db = TokensUsageDB(db_filename="native-usd-only.db")
@@ -1087,7 +1087,7 @@ class DashboardNativeCostsAggregationTests(unittest.TestCase):
         self.assertAlmostEqual(summary["cost"], 0.15)
 
     def test_dashboard_usage_and_summary_aggregate_mixed_usd_and_rub(self):
-        now = datetime(2026, 7, 13, 12, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 7, 13, 12, 0, tzinfo=UTC)
         with tempfile.TemporaryDirectory() as tmp_dir:
             with patch.dict(os.environ, {"GATEWAY_DB_DIR": tmp_dir}):
                 db = TokensUsageDB(db_filename="native-mixed.db")
@@ -1128,7 +1128,7 @@ class DashboardNativeCostsAggregationTests(unittest.TestCase):
         self.assertEqual(summary["native_costs"], {"RUB": 75.5})
 
     def test_dashboard_usage_and_summary_aggregate_multiple_currencies_with_filters_and_skip_malformed(self):
-        now = datetime(2026, 7, 13, 12, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 7, 13, 12, 0, tzinfo=UTC)
         with tempfile.TemporaryDirectory() as tmp_dir:
             with patch.dict(os.environ, {"GATEWAY_DB_DIR": tmp_dir}):
                 db = TokensUsageDB(db_filename="native-multi-filter.db")

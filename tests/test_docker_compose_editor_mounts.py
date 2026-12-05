@@ -24,6 +24,7 @@ CONFIG_INITIALIZER = (
     "--target-dir ./config"
 )
 DATABASE_DIRECTORY_INITIALIZER = "sudo install -d -o 10001 -g 10001 -m 0750 data/db"
+EXAMPLE_CONFIG_COPY = "cp -n examples/config/*.json ."
 DOCKER_DEPLOYMENT_DOCS = (
     Path("docker/README.md"),
     Path("docker/docker-deployment.md"),
@@ -90,6 +91,11 @@ class DockerComposeEditorMountsTests(unittest.TestCase):
             self.assertNotIn("Only `providers.json` is mandatory before startup.", text, path)
             self.assertIn("models_fallback_rules.json", text, path)
             self.assertLess(text.index("nano providers.json"), text.index(CONFIG_INITIALIZER))
+
+    def test_docker_docs_copy_example_configs_before_editing(self):
+        for path in DOCKER_DEPLOYMENT_DOCS:
+            text = path.read_text(encoding="utf-8")
+            self.assertLess(text.index(EXAMPLE_CONFIG_COPY), text.index("nano providers.json"), path)
 
     def test_manual_docker_docs_preserve_the_read_only_mount_contract(self):
         deployment = Path("docker/docker-deployment.md").read_text(encoding="utf-8")

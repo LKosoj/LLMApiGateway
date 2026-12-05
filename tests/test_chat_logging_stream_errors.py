@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.testclient import TestClient
 
+from llm_gateway_core.chat import stream_observer
 from llm_gateway_core.middleware import chat_logging
 from llm_gateway_core.middleware.response_observation import (
     ResponseObservationMiddleware,
@@ -69,7 +70,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
             return StreamingResponse(body(), media_type="text/event-stream")
 
         with patch.object(chat_logging, "ChunkProcessor", CapturingChunkProcessor):
-            with patch.object(chat_logging, "record_chat_observability"):
+            with patch.object(stream_observer, "record_chat_observability"):
                 with TestClient(app) as client:
                     with client.stream(
                         "POST",
@@ -101,7 +102,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                 @app.post("/v1/chat/completions")
                 async def response(request: Request):
                     await request.body()
-                    if status_code >= 400:
+                    if status_code >= 400:  # noqa: B023  # closure is used only in this iteration
                         request.state.usage_tracker = {"prompt_tokens": 1}
                     return JSONResponse(
                         {
@@ -113,7 +114,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                                 "cost": 1.0,
                             },
                         },
-                        status_code=status_code,
+                        status_code=status_code,  # noqa: B023  # closure is used only in this iteration
                     )
 
                 with patch.object(
@@ -121,7 +122,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                     "_schedule_active_request_prompt_estimate",
                 ):
                     with patch.object(
-                        chat_logging,
+                        stream_observer,
                         "_record_chat_observability_with_rates",
                     ) as record_mock:
                         with TestClient(app) as client:
@@ -146,9 +147,9 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
             return JSONResponse({"detail": "provider failed"}, status_code=503)
 
         with patch.object(
-            chat_logging,
+            stream_observer,
             "record_chat_observability",
-            wraps=chat_logging.record_chat_observability,
+            wraps=stream_observer.record_chat_observability,
         ) as record_chat_observability_mock:
             with TestClient(app) as client:
                 response = client.post(
@@ -225,7 +226,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
             return StreamingResponse(body(), media_type="text/event-stream")
 
         with patch.object(chat_logging, "ChunkProcessor", InspectableChunkProcessor):
-            with patch.object(chat_logging, "record_chat_observability") as record_chat_observability_mock:
+            with patch.object(stream_observer, "record_chat_observability") as record_chat_observability_mock:
                 with TestClient(app) as client:
                     with client.stream(
                         "POST",
@@ -260,7 +261,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                 config_loader=_CONFIG_LOADER,
                 cost_rate_registry=_COST_RATE_REGISTRY,
             )
-            with patch.object(chat_logging, "record_chat_observability") as record_chat_observability_mock:
+            with patch.object(stream_observer, "record_chat_observability") as record_chat_observability_mock:
                 processor.start()
                 await processor.enqueue_chunk(
                     b'data: {"error":{"message":"provider failed"}}\n\n'
@@ -300,7 +301,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                 config_loader=_CONFIG_LOADER,
                 cost_rate_registry=_COST_RATE_REGISTRY,
             )
-            with patch.object(chat_logging, "record_chat_observability") as record_chat_observability_mock:
+            with patch.object(stream_observer, "record_chat_observability") as record_chat_observability_mock:
                 processor.start()
                 await processor.enqueue_chunk(
                     b'event: content_block_start\ndata: {"type":"content_block_start","index":0,'
@@ -336,7 +337,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                 config_loader=_CONFIG_LOADER,
                 cost_rate_registry=_COST_RATE_REGISTRY,
             )
-            for index in range(chat_logging.STREAM_TOOL_STATE_MAX_ITEMS + 1):
+            for index in range(stream_observer.STREAM_TOOL_STATE_MAX_ITEMS + 1):
                 processor._append_anthropic_tool_input(
                     index,
                     {},
@@ -355,7 +356,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
 
     def test_stream_logging_truncates_large_accumulated_response_and_uses_bounded_queue(self):
         async def scenario():
-            with patch.object(chat_logging, "STREAM_LOG_CAPTURE_MAX_CHARS", 24):
+            with patch.object(stream_observer, "STREAM_LOG_CAPTURE_MAX_CHARS", 24):
                 processor = chat_logging.ChunkProcessor(
                     {},
                     "{}",
@@ -364,9 +365,9 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                     config_loader=_CONFIG_LOADER,
                     cost_rate_registry=_COST_RATE_REGISTRY,
                 )
-                self.assertEqual(processor.queue.maxsize, chat_logging.STREAM_CHUNK_QUEUE_MAXSIZE)
+                self.assertEqual(processor.queue.maxsize, stream_observer.STREAM_CHUNK_QUEUE_MAXSIZE)
 
-                with patch.object(chat_logging, "record_chat_observability") as record_chat_observability_mock:
+                with patch.object(stream_observer, "record_chat_observability") as record_chat_observability_mock:
                     processor.start()
                     await processor.enqueue_chunk(
                         b'data: {"choices":[{"delta":{"content":"abcdefghijklmnopqrstuvwxyz"}}]}\n\n'
@@ -379,10 +380,10 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
         self.assertTrue(processor.done())
         mock.assert_called_once()
         log_output = mock.call_args[0][2]
-        self.assertIn(chat_logging.STREAM_LOG_TRUNCATION_MARKER.strip(), log_output)
+        self.assertIn(stream_observer.STREAM_LOG_TRUNCATION_MARKER.strip(), log_output)
         self.assertLessEqual(
             len(log_output),
-            24 + len(chat_logging.STREAM_LOG_TRUNCATION_MARKER),
+            24 + len(stream_observer.STREAM_LOG_TRUNCATION_MARKER),
         )
 
     def test_process_capacity_applies_backpressure_and_releases_every_lease(self):
@@ -408,7 +409,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
 
             with (
                 patch.object(processor, "_run", delayed_run),
-                patch.object(chat_logging, "record_chat_observability"),
+                patch.object(stream_observer, "record_chat_observability"),
             ):
                 processor.start()
                 await processor.enqueue_chunk(first)
@@ -447,7 +448,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
             payload = (
                 b'data: {"choices":[{"delta":{"content":"fragmented"}}]}\n\n'
             )
-            with patch.object(chat_logging, "record_chat_observability"):
+            with patch.object(stream_observer, "record_chat_observability"):
                 processor.start()
                 for fragment in payload:
                     await processor.enqueue_chunk(bytes((fragment,)))
@@ -475,7 +476,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                 config_loader=_CONFIG_LOADER,
                 cost_rate_registry=_COST_RATE_REGISTRY,
             )
-            with patch.object(chat_logging, "record_chat_observability"):
+            with patch.object(stream_observer, "record_chat_observability"):
                 processor.start()
                 pending_enqueue = asyncio.create_task(
                     processor.enqueue_chunk(b"data: late\n\n")
@@ -524,7 +525,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await cancelled_caller
 
-            with patch.object(chat_logging, "record_chat_observability"):
+            with patch.object(stream_observer, "record_chat_observability"):
                 processor.start()
                 await processor.finish()
                 self.assertTrue(await processor.wait(timeout=0.5))
@@ -559,7 +560,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                     "stream_event_max_bytes",
                     event_limit + 1,
                 ),
-                patch.object(chat_logging, "record_chat_observability") as record_mock,
+                patch.object(stream_observer, "record_chat_observability") as record_mock,
             ):
                 processor.start()
                 await processor.enqueue_chunk(chunk)
@@ -580,7 +581,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
         self.assertEqual(valid_snapshot.active_bytes, 0)
 
         secret = b"SUPER-SECRET-GZIP-PAYLOAD"
-        with self.assertLogs(chat_logging.logger, level="WARNING") as logs:
+        with self.assertLogs(stream_observer.logger, level="WARNING") as logs:
             invalid_snapshot, _, _ = run_async(
                 run_case(b"\x1f\x8b" + secret, event_limit=64)
             )
@@ -591,7 +592,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
         self.assertEqual(invalid_snapshot.active_bytes, 0)
 
         expanded = gzip.compress(b"data: " + (b"x" * 128) + b"\n\n")
-        with self.assertLogs(chat_logging.logger, level="WARNING") as logs:
+        with self.assertLogs(stream_observer.logger, level="WARNING") as logs:
             expanded_snapshot, _, _ = run_async(
                 run_case(expanded, event_limit=32)
             )
@@ -618,7 +619,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                 b'data: {"choices":[{"delta":{"content":"split-gzip"}}]}\n\n'
             )
             chunks = (payload[:1], payload[1:5], payload[5:13], payload[13:])
-            with patch.object(chat_logging, "record_chat_observability"):
+            with patch.object(stream_observer, "record_chat_observability"):
                 processor.start()
                 for chunk in chunks:
                     await processor.enqueue_chunk(chunk)
@@ -647,7 +648,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                 config_loader=_CONFIG_LOADER,
                 cost_rate_registry=_COST_RATE_REGISTRY,
             )
-            with patch.object(chat_logging, "record_chat_observability"):
+            with patch.object(stream_observer, "record_chat_observability"):
                 processor.start()
                 await processor.enqueue_chunk(payload)
                 await processor.finish()
@@ -659,7 +660,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
             b"data: {SECRET\n\n",
         ):
             with self.subTest(payload=payload):
-                with self.assertLogs(chat_logging.logger, level="WARNING") as logs:
+                with self.assertLogs(stream_observer.logger, level="WARNING") as logs:
                     processor, snapshot = run_async(scenario(payload))
 
                 joined_logs = "\n".join(logs.output)
@@ -684,7 +685,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                 config_loader=_CONFIG_LOADER,
                 cost_rate_registry=_COST_RATE_REGISTRY,
             )
-            with patch.object(chat_logging, "record_chat_observability"):
+            with patch.object(stream_observer, "record_chat_observability"):
                 processor.start()
                 await processor.enqueue_chunk(
                     b'data: {"choices":[{"delta":{"content":"OK"}}]}\n\n'
@@ -721,8 +722,8 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
             )
             partial_event = b"data: " + (b"x" * (event_limit - len(b"data: ")))
             with (
-                patch.object(chat_logging, "record_chat_observability"),
-                self.assertLogs(chat_logging.logger, level="WARNING") as logs,
+                patch.object(stream_observer, "record_chat_observability"),
+                self.assertLogs(stream_observer.logger, level="WARNING") as logs,
             ):
                 processor.start()
                 await processor.enqueue_chunk(partial_event)
@@ -754,7 +755,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                 cost_rate_registry=_COST_RATE_REGISTRY,
             )
             partial_event = b"data: " + (b"x" * (event_limit - len(b"data: ")))
-            with patch.object(chat_logging, "record_chat_observability"):
+            with patch.object(stream_observer, "record_chat_observability"):
                 await processor.enqueue_chunk(partial_event)
                 await processor.enqueue_chunk(b"\n\n")
                 prestart_snapshot = capacity.snapshot
@@ -818,7 +819,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                 )
                 for _index in range(2)
             ]
-            with patch.object(chat_logging, "record_chat_observability"):
+            with patch.object(stream_observer, "record_chat_observability"):
                 for processor in processors:
                     processor.start()
                     await processor.enqueue_chunk(b"data: " + (b"x" * 14))
@@ -857,7 +858,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                 b'data: {"choices":[{"delta":{"content":"two"}}]}\n\n'
             )
             self.assertGreater(len(events), 64)
-            with patch.object(chat_logging, "record_chat_observability"):
+            with patch.object(stream_observer, "record_chat_observability"):
                 processor.start()
                 await processor.enqueue_chunk(gzip.compress(events))
                 await processor.finish()
@@ -886,7 +887,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
             )
             await processor.enqueue_chunk(b"\x1f")
             probe_snapshot = capacity.snapshot
-            with patch.object(chat_logging, "record_chat_observability"):
+            with patch.object(stream_observer, "record_chat_observability"):
                 processor.start()
                 await processor.finish()
                 self.assertTrue(await processor.wait(timeout=0.5))
@@ -912,14 +913,14 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
                 cost_rate_registry=_COST_RATE_REGISTRY,
             )
             valid = gzip.compress(b"data: {}\n\n")
-            with patch.object(chat_logging, "record_chat_observability"):
+            with patch.object(stream_observer, "record_chat_observability"):
                 processor.start()
                 await processor.enqueue_chunk(valid + (b"S" * 100_000))
                 await processor.finish()
                 self.assertTrue(await processor.wait(timeout=0.5))
             return processor, capacity.snapshot
 
-        with self.assertLogs(chat_logging.logger, level="WARNING") as logs:
+        with self.assertLogs(stream_observer.logger, level="WARNING") as logs:
             processor, trailing_snapshot = run_async(trailing_scenario())
         self.assertIn("reason=gzip_trailing_data", "\n".join(logs.output))
         self.assertIsNone(processor._gzip_decompressor)
@@ -940,7 +941,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
             await processor.enqueue_chunk(b"\x1f")
             with (
                 patch.object(
-                    chat_logging.zlib,
+                    stream_observer.zlib,
                     "decompressobj",
                     side_effect=MemoryError("secret constructor failure"),
                 ),
@@ -972,7 +973,7 @@ class ChatLoggingStreamErrorsTests(unittest.TestCase):
             )
             with (
                 patch.object(
-                    chat_logging.zlib,
+                    stream_observer.zlib,
                     "decompressobj",
                     return_value=FatalDecoder(),
                 ),

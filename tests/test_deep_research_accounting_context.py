@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, UTC
 
 import pytest
 
@@ -36,7 +36,7 @@ from llm_gateway_core.services.deep_research_accounting import (
 from tests._async_compat import run_async
 
 
-NOW = datetime(2026, 7, 14, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 7, 14, 12, 0, tzinfo=UTC)
 
 
 def _reservation() -> AccountingReservation:
@@ -114,8 +114,8 @@ def test_context_token_round_trip_is_ascii_bounded_and_utc() -> None:
     assert token.isascii()
     assert len(token.encode("ascii")) <= DEEP_RESEARCH_CONTEXT_TOKEN_MAX_BYTES
     assert decoded == handle.delegated_identity
-    assert decoded.expires_at == expires_at.astimezone(timezone.utc)
-    assert decoded.expires_at.tzinfo is timezone.utc
+    assert decoded.expires_at == expires_at.astimezone(UTC)
+    assert decoded.expires_at.tzinfo is UTC
 
 
 def test_context_ids_are_opaque_and_fresh() -> None:

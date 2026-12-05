@@ -1,6 +1,6 @@
 import unittest
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -247,7 +247,7 @@ def _post_chat_with_loader(
         stack.enter_context(patch("main.TokensUsageDB"))
         openrouter_service_cls = stack.enter_context(patch("main.OpenRouterFreeModelsService"))
         fallback_eval_service_cls = stack.enter_context(patch("main.FallbackModelEvalService"))
-        make_llm_request = stack.enter_context(patch("llm_gateway_core.api.v1.chat.make_llm_request"))
+        make_llm_request = stack.enter_context(patch("llm_gateway_core.chat.entrypoints.make_llm_request"))
 
         config_loader_cls.return_value = config_loader
 
@@ -826,7 +826,7 @@ class UpstreamRoutingStateTests(unittest.TestCase):
         self.assertAlmostEqual(remaining, RATE_LIMIT_TRANSIENT_COOLDOWN_SECONDS, delta=0.01)
 
     def test_daily_quota_cooldown_targets_next_utc_midnight_with_sixty_second_floor(self):
-        near_midnight_epoch = datetime(2024, 3, 1, 23, 59, 30, tzinfo=timezone.utc).timestamp()
+        near_midnight_epoch = datetime(2024, 3, 1, 23, 59, 30, tzinfo=UTC).timestamp()
         clock = _Clock()
         clock.value = near_midnight_epoch
         state = UpstreamRoutingState(time_func=clock.time, monotonic_func=clock.monotonic)
@@ -847,7 +847,7 @@ class UpstreamRoutingStateTests(unittest.TestCase):
             row["cooldown_remaining_seconds"], DAILY_QUOTA_MIN_COOLDOWN_SECONDS, delta=0.5
         )
 
-        mid_afternoon_epoch = datetime(2024, 3, 1, 10, 0, 0, tzinfo=timezone.utc).timestamp()
+        mid_afternoon_epoch = datetime(2024, 3, 1, 10, 0, 0, tzinfo=UTC).timestamp()
         afternoon_clock = _Clock()
         afternoon_clock.value = mid_afternoon_epoch
         afternoon_state = UpstreamRoutingState(
@@ -868,7 +868,7 @@ class UpstreamRoutingStateTests(unittest.TestCase):
         )
 
     def test_daily_quota_retry_after_overrides_midnight_calculation(self):
-        mid_afternoon_epoch = datetime(2024, 3, 1, 10, 0, 0, tzinfo=timezone.utc).timestamp()
+        mid_afternoon_epoch = datetime(2024, 3, 1, 10, 0, 0, tzinfo=UTC).timestamp()
         clock = _Clock()
         clock.value = mid_afternoon_epoch
         state = UpstreamRoutingState(time_func=clock.time, monotonic_func=clock.monotonic)

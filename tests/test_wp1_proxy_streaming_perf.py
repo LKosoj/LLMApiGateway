@@ -13,15 +13,15 @@ import httpx
 
 from fastapi import HTTPException
 
-from llm_gateway_core.api.v1 import chat_dispatch
-from llm_gateway_core.api.v1.chat_accounting import ChatStreamDialect
-from llm_gateway_core.api.v1.chat_dialects import _openai_tools_to_anthropic
-from llm_gateway_core.api.v1.chat_model_behavior import (
+from llm_gateway_core.chat import dispatch as chat_dispatch
+from llm_gateway_core.chat.accounting import ChatStreamDialect
+from llm_gateway_core.chat.dialects import _openai_tools_to_anthropic
+from llm_gateway_core.chat.model_behavior import (
     MixedScriptWordScanner,
     _alphabet_script,
     _classify_non_ascii_char,
 )
-from llm_gateway_core.api.v1.chat_streaming import (
+from llm_gateway_core.chat.streaming import (
     _DirectChatStreamObservationBuilder,
     _append_normalized_sse_chunk,
     _new_tool_call_rescue_state,
@@ -484,6 +484,7 @@ class MicroOptimizationsTests(unittest.TestCase):
                             enforce_model_access=False,
                             attempt_model_fallback_rule_hook=AsyncMock(),
                             logging_hook=logging,
+                            dispatch_chat_request_hook=AsyncMock(),
                         )
                     )
                 mock_redact.assert_not_called()
@@ -501,6 +502,7 @@ class MicroOptimizationsTests(unittest.TestCase):
                             enforce_model_access=False,
                             attempt_model_fallback_rule_hook=AsyncMock(),
                             logging_hook=logging,
+                            dispatch_chat_request_hook=AsyncMock(),
                         )
                     )
                 mock_redact.assert_called_once_with(payload)

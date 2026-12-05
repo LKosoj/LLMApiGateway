@@ -335,7 +335,7 @@ def estimate_image_request_processing_weight(
                 (
                     f"data:{upload.content_type or mapping_content_type or DEFAULT_IMAGE_MEDIA_TYPE};"
                     "base64,"
-                ).encode("utf-8")
+                ).encode()
             )
             encoded_sizes.append(
                 _base64_encoded_size(upload.size)

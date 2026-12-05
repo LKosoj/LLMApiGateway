@@ -1,7 +1,7 @@
 import sqlite3
 import os
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 
 import aiosqlite
 
@@ -23,9 +23,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 
 def _utc_isoformat(value: datetime) -> str:
     if value.tzinfo is None or value.utcoffset() is None:
-        value = value.replace(tzinfo=timezone.utc)
+        value = value.replace(tzinfo=UTC)
     else:
-        value = value.astimezone(timezone.utc)
+        value = value.astimezone(UTC)
     return value.isoformat()
 
 
@@ -220,7 +220,7 @@ class FallbackEventsDB:
         upstream_key_fingerprint: str | None = None,
         x_title: str | None = None,
     ) -> None:
-        timestamp = datetime.now(timezone.utc).isoformat()
+        timestamp = datetime.now(UTC).isoformat()
         params = (
             timestamp,
             request_id,
@@ -878,7 +878,7 @@ class FallbackEventsDB:
         Events with NULL ``api_key_id`` are ignored (no virtual key attribution).
         """
         try:
-            cutoff = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+            cutoff = (datetime.now(UTC) - timedelta(hours=24)).isoformat()
             async with aiosqlite.connect(self.db_path) as db:
                 for pragma in RUNTIME_PRAGMAS:
                     await db.execute(pragma)
@@ -915,7 +915,7 @@ class FallbackEventsDB:
             conn = sqlite3.connect(self.db_path, timeout=30.0)
             apply_runtime_pragmas(conn)
             cursor = conn.cursor()
-            cutoff_date = (datetime.now(timezone.utc) - timedelta(days=retention_days)).isoformat()
+            cutoff_date = (datetime.now(UTC) - timedelta(days=retention_days)).isoformat()
             deleted_count = 0
             while True:
                 cursor.execute(

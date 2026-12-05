@@ -1,7 +1,7 @@
 import pytest
 from fastapi import HTTPException
 
-from llm_gateway_core.api.v1.chat_dialects import _responses_request_to_openai_payload
+from llm_gateway_core.chat.dialects import _responses_request_to_openai_payload
 
 
 def test_namespace_tools_are_flattened_and_web_search_becomes_a_function():

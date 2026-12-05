@@ -302,7 +302,7 @@ class _ConfigLoaderCore(_ConfigValidationMixin):
         return self.project_root / filename
 
     def _read_operation_rules_payload(self, operation_rules_path: Path) -> Any:
-        with open(operation_rules_path, 'r', encoding='utf-8') as f:
+        with open(operation_rules_path, encoding='utf-8') as f:
             payload_text = f.read()
 
         if not payload_text.strip():
@@ -319,7 +319,7 @@ class _ConfigLoaderCore(_ConfigValidationMixin):
             raise ConfigError(message)
 
         try:
-            with open(self.providers_path, 'r', encoding='utf-8') as f:
+            with open(self.providers_path, encoding='utf-8') as f:
                 raw_mapping = json5.load(f)
 
             providers_config_temp = self._build_providers_config(raw_mapping)
@@ -346,7 +346,7 @@ class _ConfigLoaderCore(_ConfigValidationMixin):
             return {}
 
         try:
-            with open(self.model_rules_path, 'r', encoding='utf-8') as f:
+            with open(self.model_rules_path, encoding='utf-8') as f:
                 raw_rules = json5.load(f)
 
             model_rules_temp = self._build_model_rules_config(raw_rules)
@@ -380,7 +380,7 @@ class _ConfigLoaderCore(_ConfigValidationMixin):
             )
 
         try:
-            with open(self.fallback_rules_path, 'r', encoding='utf-8') as f:
+            with open(self.fallback_rules_path, encoding='utf-8') as f:
                 raw_rules = json5.load(f)
 
             fallback_rules_temp = self._build_fallback_rules_config(raw_rules)
@@ -408,7 +408,7 @@ class _ConfigLoaderCore(_ConfigValidationMixin):
             return {}
 
         try:
-            with open(self.fusion_rules_path, 'r', encoding='utf-8') as f:
+            with open(self.fusion_rules_path, encoding='utf-8') as f:
                 raw_rules = json5.load(f)
 
             fusion_rules_temp = self._build_fusion_rules_config(raw_rules)
@@ -439,7 +439,7 @@ class _ConfigLoaderCore(_ConfigValidationMixin):
             return {}
 
         try:
-            with open(self.router_rules_path, 'r', encoding='utf-8') as f:
+            with open(self.router_rules_path, encoding='utf-8') as f:
                 payload_text = f.read()
 
             if not payload_text.strip():

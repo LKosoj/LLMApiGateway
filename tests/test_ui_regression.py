@@ -522,6 +522,49 @@ def test_providers_editor_structured_ui_roundtrip(page: Page, server):
     )
 
 
+def test_provider_prompt_cache_select_saves_and_reloads(page: Page, server):
+    session = create_authenticated_session(server, "test-key")
+    page.context.add_cookies([{"name": "llmgateway_session", "value": session, "url": server}])
+
+    page.goto(f"{server}/v1/ui/rules-editor")
+    page.click('[data-entity-target="providers"]')
+    expect(page.locator("#messageArea")).to_have_attribute("data-loaded", "Providers")
+
+    page.click("#addProviderButton")
+    provider_card = page.locator("#providersList .provider-card").last
+    provider_card.locator(".provider-name-input").fill("orouter")
+    provider_card.locator(".provider-base-url-input").fill("https://openrouter.ai/api/v1")
+    provider_card.locator(".provider-api-key-input").fill("DIRECT-KEY")
+    prompt_cache_select = provider_card.locator(".provider-prompt-cache-select")
+    expect(prompt_cache_select).to_have_value("")
+    expect(provider_card.locator(".provider-prompt-cache-field .field-tooltip-popover")).to_contain_text(
+        "anthropic/*"
+    )
+    prompt_cache_select.select_option("auto")
+
+    page.click("#saveButton")
+    expect(page.locator("#messageArea")).to_contain_text("updated successfully")
+
+    page.reload()
+    page.click('[data-entity-target="providers"]')
+    expect(page.locator("#messageArea")).to_have_attribute("data-loaded", "Providers")
+    providers = page.locator("#providersList .provider-card")
+    expect(providers).to_have_count(2)
+    expect(providers.nth(0).locator(".provider-prompt-cache-select")).to_have_value("")
+    expect(providers.nth(1).locator(".provider-prompt-cache-select")).to_have_value("auto")
+    page.evaluate("() => window.gatewayI18n.changeLanguage('ru')")
+    expect(providers.nth(1).locator(".provider-prompt-cache-field .field-label-text")).to_have_text(
+        "Кэш промпта"
+    )
+    page.evaluate("() => window.gatewayI18n.changeLanguage('en')")
+
+    # A plain OpenAI-compatible provider cannot honor auto markers.
+    providers.nth(0).locator(".accordion-toggle").first.click()
+    providers.nth(0).locator(".provider-prompt-cache-select").select_option("auto")
+    page.click("#saveButton")
+    expect(page.locator("#messageArea")).to_contain_text("Error saving Providers")
+
+
 def test_upstream_manual_pause_and_resume_in_browser(page: Page, server):
     session = create_authenticated_session(server, "test-key")
     page.context.add_cookies([{"name": "llmgateway_session", "value": session, "url": server}])

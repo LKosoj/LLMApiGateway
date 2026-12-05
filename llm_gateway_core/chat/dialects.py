@@ -9,9 +9,9 @@ from uuid import uuid4
 import tiktoken
 from fastapi import HTTPException
 
-from ...config.loader import ConfigLoader
-from ...services.model_policy import resolve_model_name
-from ...utils.text_sanitize import sanitize_payload
+from ..config.loader import ConfigLoader
+from ..services.model_policy import resolve_model_name
+from ..utils.text_sanitize import sanitize_payload
 
 ANTHROPIC_DEFAULT_MAX_TOKENS = 32768
 TOKEN_COUNT_ENCODING_FALLBACKS = ("o200k_base", "cl100k_base")
@@ -21,6 +21,7 @@ _ANTHROPIC_STOP_REASON_TO_OPENAI_FINISH = {
     "max_tokens": "length",
     "stop_sequence": "stop",
     "tool_use": "tool_calls",
+    "refusal": "content_filter",
 }
 
 
@@ -126,7 +127,10 @@ def _anthropic_content_blocks_to_openai_parts(blocks: object) -> list[dict]:
 
         block_type = block.get("type")
         if block_type == "text":
-            translated_parts.append({"type": "text", "text": block.get("text", "")})
+            text_part = {"type": "text", "text": block.get("text", "")}
+            if "cache_control" in block:
+                text_part["cache_control"] = copy.deepcopy(block["cache_control"])
+            translated_parts.append(text_part)
             continue
 
         if block_type == "image":
@@ -142,9 +146,43 @@ def _anthropic_content_blocks_to_openai_parts(blocks: object) -> list[dict]:
     return translated_parts
 
 
+def _with_cache_control_on_last_part(content: object, cache_control: object) -> object:
+    """Move a block-level cache marker onto the last OpenAI content part."""
+    parts = [{"type": "text", "text": content}] if isinstance(content, str) else content
+    if not isinstance(parts, list) or not parts or not isinstance(parts[-1], dict):
+        return content
+    if "cache_control" in parts[-1]:
+        return parts
+    return [*parts[:-1], {**parts[-1], "cache_control": copy.deepcopy(cache_control)}]
+
+
+def _anthropic_system_to_openai_content(system_content: object) -> object:
+    """Keep system blocks as text parts only when a client marked one for caching."""
+    if not isinstance(system_content, list) or not any(
+        isinstance(block, dict) and "cache_control" in block for block in system_content
+    ):
+        return _extract_anthropic_text(system_content)
+    parts: list[dict] = []
+    for block in system_content:
+        if not isinstance(block, dict):
+            continue
+        text = block.get("text", "") if block.get("type") == "text" else _extract_anthropic_text([block])
+        if not text and "cache_control" not in block:
+            continue
+        part = {"type": "text", "text": text}
+        if "cache_control" in block:
+            part["cache_control"] = copy.deepcopy(block["cache_control"])
+        parts.append(part)
+    return parts
+
+
 def _collapse_openai_parts_to_content(parts: list[dict]) -> object:
     if not parts:
         return ""
+
+    # A client cache marker needs its content part; collapsing would drop it.
+    if any("cache_control" in part for part in parts):
+        return parts
 
     if all(part.get("type") == "text" for part in parts):
         return "".join(part.get("text", "") for part in parts)
@@ -273,11 +311,14 @@ def _anthropic_message_to_openai_messages(message: dict) -> list[dict]:
             if user_content_parts:
                 translated_messages.append({"role": "user", "content": _collapse_openai_parts_to_content(user_content_parts)})
                 user_content_parts = []
+            tool_content = _anthropic_tool_result_to_openai_content(block.get("content", ""))
+            if "cache_control" in block:
+                tool_content = _with_cache_control_on_last_part(tool_content, block["cache_control"])
             translated_messages.append(
                 {
                     "role": "tool",
                     "tool_call_id": block.get("tool_use_id"),
-                    "content": _anthropic_tool_result_to_openai_content(block.get("content", "")),
+                    "content": tool_content,
                 }
             )
         else:
@@ -308,7 +349,7 @@ def _anthropic_request_to_openai_payload(anthropic_payload: dict) -> tuple[dict,
         openai_messages.append(
             {
                 "role": "system",
-                "content": _extract_anthropic_text(system_content),
+                "content": _anthropic_system_to_openai_content(system_content),
             }
         )
 
@@ -375,6 +416,13 @@ def _openai_content_to_plain_text(content: object) -> str:
     return ""
 
 
+def _copy_cache_control(source: dict, target: dict) -> dict:
+    """Carry a client cache marker from an OpenAI part/tool to its Anthropic block."""
+    if "cache_control" in source:
+        target["cache_control"] = copy.deepcopy(source["cache_control"])
+    return target
+
+
 def _openai_user_content_to_anthropic_blocks(content: object) -> list[dict]:
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
@@ -389,7 +437,7 @@ def _openai_user_content_to_anthropic_blocks(content: object) -> list[dict]:
             raise HTTPException(status_code=400, detail="OpenAI content blocks must be objects")
         part_type = part.get("type")
         if part_type == "text":
-            blocks.append({"type": "text", "text": part.get("text", "")})
+            blocks.append(_copy_cache_control(part, {"type": "text", "text": part.get("text", "")}))
         elif part_type == "image_url":
             image_url_field = part.get("image_url")
             url = image_url_field.get("url") if isinstance(image_url_field, dict) else image_url_field
@@ -399,17 +447,17 @@ def _openai_user_content_to_anthropic_blocks(content: object) -> list[dict]:
                 try:
                     header, b64data = url.split(",", 1)
                 except ValueError:
-                    raise HTTPException(status_code=400, detail="Malformed data URL for image")
+                    raise HTTPException(status_code=400, detail="Malformed data URL for image") from None
                 media_type = header[len("data:"):].split(";", 1)[0] or "image/png"
-                blocks.append({
+                blocks.append(_copy_cache_control(part, {
                     "type": "image",
                     "source": {"type": "base64", "media_type": media_type, "data": b64data},
-                })
+                }))
             else:
-                blocks.append({
+                blocks.append(_copy_cache_control(part, {
                     "type": "image",
                     "source": {"type": "url", "url": url},
-                })
+                }))
         else:
             raise HTTPException(status_code=400, detail=f"Unsupported OpenAI user content block type: {part_type}")
 
@@ -427,7 +475,7 @@ def _openai_tool_content_to_anthropic(content: object) -> object:
         normalized: list[dict] = []
         for block in content:
             if isinstance(block, dict) and block.get("type") == "text":
-                normalized.append({"type": "text", "text": block.get("text", "")})
+                normalized.append(_copy_cache_control(block, {"type": "text", "text": block.get("text", "")}))
             else:
                 normalized.append({"type": "text", "text": json.dumps(block, ensure_ascii=False)})
         return normalized
@@ -491,7 +539,7 @@ def _openai_tools_to_anthropic(tools: object, tool_name_map: dict[str, str] | No
         description = function_payload.get("description")
         if isinstance(description, str) and description:
             entry["description"] = description
-        translated.append(entry)
+        translated.append(_copy_cache_control(tool, entry))
     return translated
 
 
@@ -535,6 +583,10 @@ def _openai_request_to_anthropic_payload(
         tool_name_map = {}
 
     system_texts: list[str] = []
+    # Parallel block form of the system prompt, used only when a client marked
+    # a system part for caching (a joined string cannot carry the marker).
+    system_blocks: list[dict] = []
+    system_has_cache_marker = False
     anthropic_messages: list[dict] = []
     pending_user_blocks: list[dict] = []
 
@@ -556,6 +608,16 @@ def _openai_request_to_anthropic_payload(
             text = _openai_content_to_plain_text(content)
             if text:
                 system_texts.append(text)
+            if isinstance(content, str) and content:
+                system_blocks.append({"type": "text", "text": content})
+            elif isinstance(content, list):
+                for part in content:
+                    if not isinstance(part, dict) or part.get("type") != "text":
+                        continue
+                    part_text = part.get("text")
+                    if isinstance(part_text, str) and part_text:
+                        system_blocks.append(_copy_cache_control(part, {"type": "text", "text": part_text}))
+                        system_has_cache_marker = system_has_cache_marker or "cache_control" in part
             continue
 
         if role == "user":
@@ -601,11 +663,11 @@ def _openai_request_to_anthropic_payload(
             continue
 
         if role == "tool":
-            pending_user_blocks.append({
+            pending_user_blocks.append(_copy_cache_control(message, {
                 "type": "tool_result",
                 "tool_use_id": message.get("tool_call_id"),
                 "content": _openai_tool_content_to_anthropic(content),
-            })
+            }))
             continue
 
         raise HTTPException(status_code=400, detail=f"Unsupported OpenAI message role: {role}")
@@ -616,7 +678,9 @@ def _openai_request_to_anthropic_payload(
         "model": openai_payload.get("model"),
         "messages": anthropic_messages,
     }
-    if system_texts:
+    if system_has_cache_marker:
+        anthropic_payload["system"] = system_blocks
+    elif system_texts:
         anthropic_payload["system"] = "\n\n".join(system_texts)
 
     max_tokens_value = openai_payload.get("max_tokens")
@@ -840,6 +904,8 @@ def _map_finish_reason_to_anthropic(finish_reason: str | None) -> str | None:
         "stop": "end_turn",
         "length": "max_tokens",
         "tool_calls": "tool_use",
+        "content_filter": "refusal",
+        "function_call": "tool_use",
     }
     return mapping.get(finish_reason, finish_reason)
 
@@ -909,7 +975,7 @@ def _openai_response_to_anthropic(response_data: dict, requested_model: str) -> 
         content_blocks.append({"type": "text", "text": ""})
 
     stop_reason = _map_finish_reason_to_anthropic(first_choice.get("finish_reason"))
-    if tool_use_blocks and stop_reason is None:
+    if tool_use_blocks and stop_reason in (None, "end_turn", "tool_use"):
         stop_reason = "tool_use"
 
     return {
@@ -1121,7 +1187,7 @@ def _responses_tools_to_openai(tools: object, web_search_bindings: list | None =
                 _append_responses_function_tool(translated_tools, converted, seen_names, tool.get("name"))
             continue
         if tool_type in _HOSTED_RESPONSES_TOOL_TYPES:
-            from .responses_web_search import (
+            from ..api.v1.responses_web_search import (
                 external_web_access_allowed,
                 responses_web_search_binding,
                 responses_web_search_function_tool,

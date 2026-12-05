@@ -6,7 +6,7 @@ import tempfile
 import time
 import unittest
 from contextlib import ExitStack, contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, AsyncMock, Mock, patch
@@ -362,7 +362,7 @@ class _DeepResearchAccountingPassthrough:
                 reserved_usd=1.0,
             ),
             gateway_model="llmgateway/web-deep-research",
-            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
         )
         self.child_routes: list[str] = []
         self.rollup_cost_usd: float | None = None
@@ -3490,6 +3490,63 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(payload["data"][0]["url"], "https://example.com/fallback")
         primary_adapter.assert_awaited()
         secondary_adapter.assert_awaited()
+
+    def _post_web_search_with_paid_adapters(self, adapters: dict):
+        with ExitStack() as stack:
+            install_web_accounting_passthrough(stack)
+            fake_http_client = Mock()
+            fake_http_client.post = AsyncMock(side_effect=self._fake_post)
+            fake_http_client.get = AsyncMock(return_value=_FakeDownstreamResponse({"data": []}))
+            fake_http_client.aclose = AsyncMock()
+            stack.enter_context(patch("main.ConfigLoader", return_value=self.config_loader))
+            stack.enter_context(
+                patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient", return_value=fake_http_client)
+            )
+            stack.enter_context(patch("main.TokensUsageDB"))
+            stack.enter_context(patch("main.ApiKeysDB", return_value=_FakeApiKeysDB()))
+            stack.enter_context(patch("main.start_usage_stats_cleanup_task", return_value=_FakeCleanupTask()))
+            stack.enter_context(patch.object(main.settings, "gateway_api_key", "test-gateway-key"))
+            stack.enter_context(patch.object(main.settings, "fallback_provider", "openai"))
+            stack.enter_context(patch.object(main.settings, "verify_models_on_startup", "off"))
+            stack.enter_context(patch.object(main.settings, "web_free_search_enabled", False))
+            stack.enter_context(patch.object(main.settings, "proxy_url", None))
+            stack.enter_context(patch.object(main.settings, "tavily_api_key", "dummy"))
+            stack.enter_context(patch.object(main.settings, "jina_api_key", None))
+            stack.enter_context(patch.object(main.settings, "zai_api_key", "dummy"))
+            stack.enter_context(
+                patch.dict("llm_gateway_core.api.v1.web_adapters._SEARCH_ADAPTERS", adapters, clear=False)
+            )
+
+            with TestClient(main.app) as client:
+                return client.post(
+                    "/v1/web/search",
+                    json={"model": "llmgateway/web-search", "query": "topic", "max_results": 3},
+                    headers={"Authorization": "Bearer test-gateway-key"},
+                )
+
+    def test_web_search_returns_503_when_all_paid_adapters_fail(self):
+        tavily = AsyncMock(side_effect=RuntimeError("tavily down"))
+        zai = AsyncMock(side_effect=ValueError("zai down"))
+
+        response = self._post_web_search_with_paid_adapters({"tavily": tavily, "zai": zai})
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json()["detail"],
+            "All web search engines failed: tavily: RuntimeError, zai: ValueError",
+        )
+        self.assertNotIn("down", response.text)
+
+    def test_web_search_paid_adapters_empty_returns_200_empty(self):
+        tavily = AsyncMock(return_value=[])
+        zai = AsyncMock(return_value=[])
+
+        response = self._post_web_search_with_paid_adapters({"tavily": tavily, "zai": zai})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"], [])
+        tavily.assert_awaited()
+        zai.assert_awaited()
 
     def test_zai_web_search_uses_mcp_streamable_http(self):
         calls = []

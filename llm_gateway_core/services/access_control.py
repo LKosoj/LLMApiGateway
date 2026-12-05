@@ -8,10 +8,11 @@ from dataclasses import dataclass, field
 
 from fastapi import HTTPException, Request
 
-from ..db.rejections_db import record_rejection
+from .rejection_audit import record_request_rejection
 from .accounting import AccountingValidationError
 
 DEFAULT_USD_BUDGET_RESERVATION_ESTIMATE = 5.0
+DEFAULT_USD_BUDGET_ADMISSION_FLOOR = 0.01
 _USD_EPSILON = 1e-9
 
 
@@ -79,8 +80,14 @@ class UsdBudgetLedger:
         self,
         *,
         default_estimate_usd: float = DEFAULT_USD_BUDGET_RESERVATION_ESTIMATE,
+        admission_floor_usd: float = DEFAULT_USD_BUDGET_ADMISSION_FLOOR,
     ) -> None:
         self.default_estimate_usd = max(0.0, float(default_estimate_usd))
+        # The floor never exceeds the per-attempt ceiling.
+        self.admission_floor_usd = min(
+            max(0.0, float(admission_floor_usd)),
+            self.default_estimate_usd,
+        )
         self._lock = threading.Lock()
         self._entries: dict[int, _UsdBudgetLedgerEntry] = {}
 
@@ -223,6 +230,43 @@ class UsdBudgetLedger:
             is not None
         )
 
+    def resize_request(
+        self,
+        request_id: str,
+        key_id: int,
+        estimate: float,
+        *,
+        minimum: float,
+    ) -> float | None:
+        """Re-target a live request reservation; None = budget cannot cover *minimum*."""
+        estimate_value = _normalize_request_usd(estimate)
+        minimum_value = _normalize_request_usd(minimum)
+        if minimum_value > estimate_value:
+            raise AccountingValidationError from None
+        with self._lock:
+            entry = self._entries.get(key_id)
+            if entry is None or request_id not in entry.request_reservations:
+                raise AccountingValidationError from None
+            if entry.request_allow_partial.get(request_id) is False:
+                minimum_value = estimate_value
+
+            effective = estimate_value
+            if entry.budget_enforced():
+                others = _request_reserved_total(entry, exclude_request_id=request_id)
+                available = float(entry.budget_usd) - _sum_request_usd(entry.spent_usd, others)
+                if available <= _USD_EPSILON or available + _USD_EPSILON < minimum_value:
+                    return None
+                effective = min(estimate_value, available)
+
+            next_reserved = _request_reserved_total(
+                entry,
+                exclude_request_id=request_id,
+                additional=(effective,),
+            )
+            entry.request_reservations[request_id] = effective
+            entry.reserved_usd = next_reserved
+            return effective
+
     def commit_reserved(self, key_id: int, actual: float, *, reserved: float | None) -> None:
         actual_value = max(0.0, float(actual or 0.0))
         with self._lock:
@@ -319,7 +363,7 @@ def enforce_virtual_key_access(request: Request, requested_model: str | None) ->
         return
 
     def _reject(status_code: int, reason: str, category: str) -> None:
-        record_rejection(request, status_code=status_code, reason=reason, category=category)
+        record_request_rejection(request, status_code=status_code, reason=reason, category=category)
         raise HTTPException(status_code=status_code, detail=reason)
 
     if record.disabled:

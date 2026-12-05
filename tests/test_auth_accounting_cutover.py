@@ -549,6 +549,78 @@ def test_signed_deep_research_child_uses_sanitized_identity_and_child_reserve() 
     services.accounting_service.reserve_deep_research_child.assert_awaited_once()
 
 
+def _chat_route_app(**overrides) -> tuple[FastAPI, object]:
+    app = FastAPI()
+    services = bind_app_services(app, **overrides)
+    app.add_middleware(ApiKeyAuthMiddleware)
+    app.add_middleware(RequestLoggingASGIMiddleware)
+
+    @app.post("/v1/chat/completions")
+    async def chat(request: Request) -> dict[str, bool]:
+        context = take_accounting_request_context(request.scope)
+        assert context is not None
+        await services.accounting_service.release(context.reservation)
+        return {"ok": True}
+
+    return app, services
+
+
+@patch("llm_gateway_core.middleware.auth.settings.gateway_api_key", "master-key")
+def test_chat_route_admission_reserves_floor() -> None:
+    record = _virtual_record()
+    api_keys_db = create_autospec(ApiKeysDB, instance=True, spec_set=True)
+    api_keys_db.get_by_key.return_value = record
+    app, services = _chat_route_app(api_keys_db=api_keys_db)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers={"Authorization": "Bearer virtual-key"},
+        )
+
+    assert response.status_code == 200
+    kwargs = services.accounting_service.reserve.await_args.kwargs
+    assert kwargs["estimate_usd"] == services.usd_budget_ledger.admission_floor_usd == 0.01
+    assert kwargs["allow_partial"] is True
+
+
+@patch("llm_gateway_core.middleware.auth.settings.gateway_api_key", "master-key")
+def test_deep_research_chat_child_reserves_floor() -> None:
+    app, services = _chat_route_app()
+    services.accounting_service.resolve_deep_research_context.return_value = (
+        DeepResearchResolvedContext(
+            context_id="a" * 32,
+            parent_event_id="deep-parent-request",
+            auth_identity=DeepResearchAuthIdentity(api_key_id=17, allowed_models=()),
+        )
+    )
+
+    async def reserve_child(_token, *, request_id, estimate_usd, allow_partial=False):
+        return DeepResearchChildAdmission(
+            reservation=AccountingReservation(
+                reservation_id="deep-child-reservation",
+                request_id=request_id,
+                api_key_id=17,
+                reserved_usd=estimate_usd,
+            ),
+            parent_event_id="deep-parent-request",
+            ordinal=0,
+        )
+
+    services.accounting_service.reserve_deep_research_child.side_effect = reserve_child
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers={"Authorization": "Bearer dr1.signed-context"},
+        )
+
+    assert response.status_code == 200
+    kwargs = services.accounting_service.reserve_deep_research_child.await_args.kwargs
+    assert kwargs["estimate_usd"] == services.usd_budget_ledger.admission_floor_usd
+    assert kwargs["allow_partial"] is True
+
+
 @pytest.mark.parametrize(
     ("path", "resolve_error"),
     (

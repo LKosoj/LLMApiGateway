@@ -842,7 +842,7 @@ class ResponseObservationMiddleware:
             if (observer is not None and observer.actual_started) or passthrough_started:
                 cause = exc.__cause__
                 if cause is not None:
-                    raise cause
+                    raise cause  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
                 raise
             await _send_safe_failure(scope, send, exc.kind)
         except BaseException as exc:

@@ -8,8 +8,8 @@ import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from llm_gateway_core.api.v1 import chat as chat_api
-from llm_gateway_core.api.v1.responses_upstream import (
+from llm_gateway_core.chat import entrypoints as chat_entrypoints
+from llm_gateway_core.chat.responses_upstream import (
     chat_request_to_responses,
     responses_response_to_chat,
     responses_stream_to_chat,
@@ -20,6 +20,7 @@ from llm_gateway_core.services.active_requests import ActiveRequestsRegistry
 from llm_gateway_core.services.chat_accounting import build_direct_chat_terminal_observation
 from llm_gateway_core.services.request_handler import make_llm_request
 from llm_gateway_core.services.stream_observation import StreamObservationCapacity
+from llm_gateway_core.services.upstream_latency_stats import UpstreamLatencyStats
 from llm_gateway_core.services.upstream_routing_state import UpstreamRoutingState
 from llm_gateway_core.utils.usage_tracking import ModelCostRates
 from tests._async_compat import run_async
@@ -286,8 +287,8 @@ def test_stream_failed_and_truncated_never_emit_done_and_close_source():
                     return self
 
                 async def __anext__(self):
-                    if chunks:
-                        return chunks.pop(0)
+                    if chunks:  # noqa: B023  # closure is used only in this iteration
+                        return chunks.pop(0)  # noqa: B023  # closure is used only in this iteration
                     raise StopAsyncIteration
 
                 async def aclose(self):
@@ -358,6 +359,7 @@ def test_conversion_failure_advances_to_chat_candidate(stream, provider_order, i
             active_requests_registry=ActiveRequestsRegistry(),
             fallback_events_db=events,
             upstream_routing_state=routing_state,
+            upstream_latency_stats=UpstreamLatencyStats(),
             stream_observation_capacity=StreamObservationCapacity(max_items=8, max_bytes=65536),
             stream_event_max_bytes=4096,
         )
@@ -377,11 +379,11 @@ def test_conversion_failure_advances_to_chat_candidate(stream, provider_order, i
             response = completion
         make_request = AsyncMock(return_value=(response, None))
         with (
-            patch("llm_gateway_core.api.v1.chat.make_llm_request", new=make_request),
+            patch("llm_gateway_core.chat.entrypoints.make_llm_request", new=make_request),
             patch.object(routing_state, "record_failure", wraps=routing_state.record_failure) as record_failure,
             patch.object(routing_state, "record_attempt_start", wraps=routing_state.record_attempt_start) as record_start,
         ):
-            result = await chat_api._dispatch_chat_request(request, payload, enforce_model_access=False)
+            result = await chat_entrypoints._dispatch_chat_request(request, payload, enforce_model_access=False)
             if stream:
                 assert b"ok" in await _body(result)
             else:
@@ -432,8 +434,8 @@ def test_fallback_selects_responses_url_payload_and_converts_response():
             routing=None,
             upstream_key_pools=None,
         )
-        with patch("llm_gateway_core.api.v1.chat.make_llm_request", new=make_request):
-            result, error, _ = await chat_api._attempt_model_fallback_rule(
+        with patch("llm_gateway_core.chat.entrypoints.make_llm_request", new=make_request):
+            result, error, _ = await chat_entrypoints._attempt_model_fallback_rule(
                 request,
                 object(),
                 {"p": provider},
@@ -492,8 +494,8 @@ def test_responses_fallback_preserves_provider_order(use_provider_order):
             "providers_order": ["first", "second"],
             "use_provider_order_as_fallback": use_provider_order,
         }
-        with patch("llm_gateway_core.api.v1.chat.make_llm_request", new=make_request):
-            result, error, _ = await chat_api._attempt_model_fallback_rule(
+        with patch("llm_gateway_core.chat.entrypoints.make_llm_request", new=make_request):
+            result, error, _ = await chat_entrypoints._attempt_model_fallback_rule(
                 request,
                 object(),
                 providers,
@@ -642,8 +644,8 @@ def test_models_without_responses_keep_chat_completions(api_type):
         provider = ProviderDetails(baseUrl="https://provider.example/v1", apikey="key", models={"upstream": metadata})
         response = {"choices": [{"message": {"role": "assistant", "content": "OK"}, "finish_reason": "stop"}]}
         make_request = AsyncMock(return_value=(response, None))
-        with patch("llm_gateway_core.api.v1.chat.make_llm_request", new=make_request):
-            result, error, _ = await chat_api._attempt_model_fallback_rule(
+        with patch("llm_gateway_core.chat.entrypoints.make_llm_request", new=make_request):
+            result, error, _ = await chat_entrypoints._attempt_model_fallback_rule(
                 _request(),
                 object(),
                 {"p": provider},

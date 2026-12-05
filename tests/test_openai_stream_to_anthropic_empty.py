@@ -4,7 +4,7 @@ import unittest
 from fastapi import Request
 from fastapi.responses import StreamingResponse
 
-from llm_gateway_core.api.v1.chat import _openai_stream_to_anthropic
+from llm_gateway_core.chat.streaming import _openai_stream_to_anthropic
 from tests._async_compat import run_async
 
 

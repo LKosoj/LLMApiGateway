@@ -17,8 +17,8 @@ Several provider "dialects" leak inline text tool-call markup into
   message that merely contains a brace is not evidence of a tool call.
 
 This module is pure (no request/DB/FastAPI state), modeled after
-``chat_sanitizers.py`` / ``chat_model_behavior.py``. Callers (``chat_dispatch.py``,
-``chat_streaming.py``) decide what to do with the result: this module only
+``chat/sanitizers.py`` / ``chat/model_behavior.py``. Callers (``chat/dispatch.py``,
+``chat/streaming.py``) decide what to do with the result: this module only
 detects and extracts.
 """
 from __future__ import annotations
@@ -75,7 +75,7 @@ DIALECT_MARKERS: tuple[str, ...] = (
 # Subset of DIALECT_MARKERS whose complete appearance in accumulated text is
 # an unambiguous signal of a tag-delimited dialect (as opposed to the bare
 # JSON dialect, which is only ever resolved from a short, self-contained
-# message — see the module docstring / chat_streaming.py's hold-window).
+# message — see the module docstring / chat/streaming.py's hold-window).
 DIALECT_TAG_MARKERS: tuple[str, ...] = (
     KIMI_SECTION_BEGIN,
     FUNCTION_TAG_MARKER,

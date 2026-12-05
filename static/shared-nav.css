@@ -519,6 +519,17 @@
     padding: 0 10px;
 }
 
+/* "Sign out everywhere" (master only): full row under the identity line.
+   Repeats [hidden] because .gateway-identity-logout sets display. */
+.gateway-sidebar-footer .gateway-identity-logout-all {
+    flex: 1 1 100%;
+    order: 3;
+}
+
+.gateway-identity-logout-all[hidden] {
+    display: none;
+}
+
 .gateway-identity-logout-icon {
     width: 14px;
     height: 14px;
@@ -739,6 +750,10 @@
         width: 36px;
         height: 36px;
         padding: 0;
+    }
+
+    .gateway-sidebar[data-collapsed] .gateway-identity-logout-all {
+        display: none;
     }
 }
 

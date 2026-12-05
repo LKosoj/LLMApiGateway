@@ -55,6 +55,8 @@ from .accounting import (
     BillingComponent,
 )
 from .chat_accounting import ChatTerminalObservation, ObservedChatResponse
+from ..chat.dialects import _anthropic_response_to_openai, _openai_request_to_anthropic_payload
+from .prompt_cache_markers import remove_cache_markers
 from .operation_accounting import build_token_model_component
 from ..utils.usage_tracking import (
     ModelCostRates,
@@ -733,13 +735,8 @@ class FusionEnsembleService:
         base_url = provider_config.baseUrl.rstrip("/")
 
         if is_anthropic:
-            # Lazy import to avoid an import cycle with the chat API module.
-            from ..api.v1.chat import (
-                _anthropic_response_to_openai,
-                _openai_request_to_anthropic_payload,
-            )
-
-            anthropic_payload = _openai_request_to_anthropic_payload(payload)
+            # Fusion members have no prompt_cache handling; send the pre-F3 shape.
+            anthropic_payload = _openai_request_to_anthropic_payload(remove_cache_markers(payload))
             anthropic_payload["model"] = model
             anthropic_payload.setdefault(
                 "max_tokens", member.get("max_completion_tokens") or _DEFAULT_ANTHROPIC_MAX_TOKENS

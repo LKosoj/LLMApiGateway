@@ -850,3 +850,213 @@ def test_rich_repeated_builds_have_disjoint_mutable_graphs(tmp_path: Path) -> No
     assert first.operation_rules["embeddings"]["gateway/embed"]["routes"][0]["model"] == "embed-model"
     assert first.fusion_rules["gateway/fusion"]["panel"][0]["model"] == "panel"
     assert first.router_rules["gateway/router"]["targets"][0]["model"] == "gateway/pool"
+
+
+def test_validate_response_schema_reaches_runtime_rules_for_fallback_and_pool(tmp_path: Path) -> None:
+    from llm_gateway_core.services.capability_autofill import _build_model_fallback_configs
+
+    payloads = {
+        **VALID_PAYLOADS,
+        ConfigFile.FALLBACK_RULES: [
+            {
+                "gateway_model_name": "gateway/chat",
+                "fallback_models": [{"provider": "primary", "model": "upstream-chat"}],
+                "validate_response_schema": "true",
+            }
+        ],
+        ConfigFile.MODEL_RULES: {
+            "upstream_model_pools": {
+                "gateway/pool": {
+                    "fallback_models": [{"provider": "primary", "model": "pool-model"}],
+                    "validate_response_schema": True,
+                }
+            }
+        },
+    }
+    for config_file, payload in payloads.items():
+        (tmp_path / FILENAMES[config_file]).write_text(json.dumps(payload), encoding="utf-8")
+
+    loader = _loader_from_disk(tmp_path).load_complete()
+
+    assert loader.fallback_rules["gateway/chat"]["validate_response_schema"] is True
+    assert loader.fallback_rules["gateway/pool"]["validate_response_schema"] is True
+    # The autofill save path rebuilds rules field by field: it must keep the flag.
+    rebuilt = _build_model_fallback_configs(loader._fallback_rules_base)  # noqa: SLF001
+    assert rebuilt[0].validate_response_schema is True
+
+
+PRICED_PROVIDERS = [
+    {
+        "primary": {
+            "baseUrl": "https://primary.example/v1",
+            "apikey": "DIRECT-KEY",
+            "models": {
+                "upstream-chat": {"input_rate": 1, "output_rate": 2},
+                "pool-model": {"input_rate": 1, "output_rate": 2, "runtime_cost_free": True},
+            },
+        }
+    }
+]
+
+
+def _cheapest_rule(**extra: object) -> dict:
+    return {
+        "gateway_model_name": "gateway/chat",
+        "fallback_models": [{"provider": "primary", "model": "upstream-chat"}],
+        "strategy": "cheapest",
+        **extra,
+    }
+
+
+def test_strategy_reaches_runtime_rules_for_fallback_and_pool(tmp_path: Path) -> None:
+    from llm_gateway_core.services.capability_autofill import _build_model_fallback_configs
+
+    bundle = (
+        _bundle(tmp_path)
+        .with_candidate(ConfigFile.PROVIDERS, json.dumps(PRICED_PROVIDERS).encode())
+        .with_candidate(ConfigFile.FALLBACK_RULES, json.dumps([_cheapest_rule()]).encode())
+        .with_candidate(
+            ConfigFile.MODEL_RULES,
+            json.dumps({
+                "upstream_model_pools": {
+                    "gateway/pool": {
+                        "fallback_models": [{"provider": "primary", "model": "pool-model"}],
+                        "strategy": "fastest",
+                    }
+                }
+            }).encode(),
+        )
+    )
+
+    loader = ConfigLoader.from_source_bundle(bundle).load_complete()
+
+    assert loader.fallback_rules["gateway/chat"]["strategy"] == "cheapest"
+    assert loader.fallback_rules["gateway/pool"]["strategy"] == "fastest"
+    # The autofill save path rebuilds rules field by field: it must keep the strategy.
+    assert _build_model_fallback_configs(loader._fallback_rules_base)[0].strategy == "cheapest"  # noqa: SLF001
+
+
+def test_strategy_defaults_to_ordered(tmp_path: Path) -> None:
+    loader = ConfigLoader.from_source_bundle(_bundle(tmp_path)).load_complete()
+
+    assert loader.fallback_rules["gateway/chat"]["strategy"] == "ordered"
+
+
+@pytest.mark.parametrize(
+    ("config_file", "candidate"),
+    [
+        (ConfigFile.FALLBACK_RULES, [_cheapest_rule(rotate_models=True)]),
+        (
+            ConfigFile.MODEL_RULES,
+            {
+                "upstream_model_pools": {
+                    "gateway/pool": {
+                        "fallback_models": [{"provider": "primary", "model": "pool-model"}],
+                        "strategy": "fastest",
+                        "rotate_models": True,
+                    }
+                }
+            },
+        ),
+    ],
+    ids=["fallback", "pool"],
+)
+def test_strategy_and_rotate_models_are_mutually_exclusive(
+    tmp_path: Path, config_file: ConfigFile, candidate: object
+) -> None:
+    bundle = (
+        _bundle(tmp_path)
+        .with_candidate(ConfigFile.PROVIDERS, json.dumps(PRICED_PROVIDERS).encode())
+        .with_candidate(config_file, json.dumps(candidate).encode())
+    )
+
+    with pytest.raises(ConfigError) as error:
+        ConfigLoader.from_source_bundle(bundle).load_complete()
+
+    assert "mutually exclusive" in str(error.value.__cause__)
+
+
+def test_unknown_strategy_is_rejected(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path).with_candidate(
+        ConfigFile.FALLBACK_RULES, json.dumps([_cheapest_rule(strategy="random")]).encode()
+    )
+
+    with pytest.raises(ConfigError):
+        ConfigLoader.from_source_bundle(bundle).load_complete()
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        [_cheapest_rule(fallback_models=[
+            {"provider": "primary", "model": "upstream-chat"},
+            {"provider": "primary", "model": "unpriced"},
+        ])],
+        [_cheapest_rule(context_overflow_fallback={"provider": "primary", "model": "unpriced"})],
+    ],
+    ids=["fallback_models", "context_overflow_fallback"],
+)
+def test_cheapest_requires_a_price_for_every_target(tmp_path: Path, candidate: object) -> None:
+    bundle = (
+        _bundle(tmp_path)
+        .with_candidate(ConfigFile.PROVIDERS, json.dumps(PRICED_PROVIDERS).encode())
+        .with_candidate(ConfigFile.FALLBACK_RULES, json.dumps(candidate).encode())
+    )
+
+    with pytest.raises(ConfigError) as error:
+        ConfigLoader.from_source_bundle(bundle).load_complete()
+
+    cause = error.value.__cause__
+    assert isinstance(cause, RuleValidationError)
+    assert "strategy=cheapest" in str(cause)
+    assert "primary/unpriced" in str(cause)
+
+
+def test_cheapest_pool_requires_a_price(tmp_path: Path) -> None:
+    bundle = _bundle(tmp_path).with_candidate(
+        ConfigFile.MODEL_RULES,
+        json.dumps({
+            "upstream_model_pools": {
+                "gateway/pool": {
+                    "fallback_models": [{"provider": "primary", "model": "pool-model"}],
+                    "strategy": "cheapest",
+                }
+            }
+        }).encode(),
+    )
+
+    with pytest.raises(ConfigError) as error:
+        ConfigLoader.from_source_bundle(bundle).load_complete()
+
+    assert "primary/pool-model" in str(error.value.__cause__)
+
+
+def test_providers_candidate_that_drops_a_cheapest_price_is_rejected(tmp_path: Path) -> None:
+    """A providers.json save revalidates the rules: removing a price must fail."""
+    base = (
+        _bundle(tmp_path)
+        .with_candidate(ConfigFile.PROVIDERS, json.dumps(PRICED_PROVIDERS).encode())
+        .with_candidate(ConfigFile.FALLBACK_RULES, json.dumps([_cheapest_rule()]).encode())
+    )
+    ConfigLoader.from_source_bundle(base).load_complete()
+
+    without_prices = base.with_candidate(ConfigFile.PROVIDERS, json.dumps(VALID_PAYLOADS[ConfigFile.PROVIDERS]).encode())
+
+    with pytest.raises(ConfigError) as error:
+        ConfigLoader.from_source_bundle(without_prices).load_complete()
+
+    assert "primary/upstream-chat" in str(error.value.__cause__)
+
+
+def test_runtime_cost_free_must_be_boolean(tmp_path: Path) -> None:
+    provider = {
+        "baseUrl": "https://primary.example",
+        "apikey": "DIRECT-KEY",
+        "models": {"upstream-chat": {"input_rate": 1, "output_rate": 2, "runtime_cost_free": "yes"}},
+    }
+    bundle = _bundle(tmp_path).with_candidate(ConfigFile.PROVIDERS, json.dumps([{"primary": provider}]).encode())
+
+    with pytest.raises(ConfigError) as error:
+        ConfigLoader.from_source_bundle(bundle).load_complete()
+
+    assert "runtime_cost_free" in str(error.value.__cause__)

@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from tests._async_compat import run_async
 
-from llm_gateway_core.api.v1.chat import _attempt_model_fallback_rule
+from llm_gateway_core.chat.entrypoints import _attempt_model_fallback_rule
 from llm_gateway_core.config.loader import ProviderDetails
 from llm_gateway_core.services.opencode_zen import OPENCODE_USER_AGENT
 from llm_gateway_core.services.provider_models import ProviderModelsService
@@ -33,7 +33,7 @@ from llm_gateway_core.utils.usage_tracking import (
 @pytest.fixture
 def provider():
     entries = json.loads(
-        (Path(__file__).resolve().parents[1] / "providers.json").read_text()
+        (Path(__file__).resolve().parents[1] / "examples" / "config" / "providers.json").read_text()
     )
     matches = [entry["opencode-zen"] for entry in entries if "opencode-zen" in entry]
     assert len(matches) == 1
@@ -98,7 +98,7 @@ def test_chat_sends_public_key_and_opencode_user_agent(provider, stream):
         "messages": [{"role": "user", "content": "hi"}],
         "stream": stream,
     }
-    with patch("llm_gateway_core.api.v1.chat.make_llm_request", new=make_request):
+    with patch("llm_gateway_core.chat.entrypoints.make_llm_request", new=make_request):
         response, error, _ = run_async(
             _attempt_model_fallback_rule(
                 SimpleNamespace(state=SimpleNamespace(), headers={}),
@@ -170,7 +170,7 @@ def test_free_model_usage_record_preserves_upstream_cost_priority(
         gateway_model="big-pickle", provider="opencode-zen", model="big-pickle",
         usage=observation.usage, cost_source=CostSource.COMPONENT_SUM,
         components=observation.components,
-        occurred_at=datetime(2026, 10, 15, tzinfo=timezone.utc),
+        occurred_at=datetime(2026, 10, 15, tzinfo=UTC),
     )
     monkeypatch.setenv("GATEWAY_DB_DIR", str(tmp_path))
     db = TokensUsageDB(db_filename="zen-usage.db")

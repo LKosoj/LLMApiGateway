@@ -8,6 +8,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 MAIN_PATH = PROJECT_ROOT / "main.py"
 LOADER_PATH = PROJECT_ROOT / "llm_gateway_core/config/loader.py"
 CHAT_LOGGING_PATH = PROJECT_ROOT / "llm_gateway_core/middleware/chat_logging.py"
+STREAM_OBSERVER_PATH = PROJECT_ROOT / "llm_gateway_core/chat/stream_observer.py"
 RUNTIME_CONFIG_PATH = PROJECT_ROOT / "llm_gateway_core/services/runtime_config.py"
 RUNTIME_TEST_SUPPORT_PATH = PROJECT_ROOT / "tests/runtime_test_support.py"
 
@@ -142,23 +143,24 @@ def test_loader_and_chat_logging_have_no_legacy_mutation_bridges() -> None:
     loader = _class(_parse(LOADER_PATH), "ConfigLoader")
     assert _method_names(loader).isdisjoint(LEGACY_RELOAD_METHODS)
 
-    chat_tree = _parse(CHAT_LOGGING_PATH)
-    definitions = {
-        node.name
-        for node in chat_tree.body
-        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
-    }
-    assert definitions.isdisjoint(LEGACY_CHAT_DEFINITIONS)
-    top_level_assignments = {
-        target.id
-        for node in chat_tree.body
-        if isinstance(node, (ast.Assign, ast.AnnAssign))
-        for target in (
-            node.targets if isinstance(node, ast.Assign) else [node.target]
-        )
-        if isinstance(target, ast.Name)
-    }
-    assert "state" not in top_level_assignments
+    for chat_path in (CHAT_LOGGING_PATH, STREAM_OBSERVER_PATH):
+        chat_tree = _parse(chat_path)
+        definitions = {
+            node.name
+            for node in chat_tree.body
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        assert definitions.isdisjoint(LEGACY_CHAT_DEFINITIONS), chat_path
+        top_level_assignments = {
+            target.id
+            for node in chat_tree.body
+            if isinstance(node, (ast.Assign, ast.AnnAssign))
+            for target in (
+                node.targets if isinstance(node, ast.Assign) else [node.target]
+            )
+            if isinstance(target, ast.Name)
+        }
+        assert "state" not in top_level_assignments, chat_path
 
 
 def _manager_receiver(call: ast.Call) -> bool:

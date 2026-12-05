@@ -68,7 +68,7 @@ async def get_translator_debug_page(request: Request) -> HTMLResponse:
         raise
     except Exception as exc:
         logger.error("Error reading translator debug HTML: %s", exc, exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load translator debug page.")
+        raise HTTPException(status_code=500, detail="Could not load translator debug page.") from exc
 
 
 @translator_debug_router.post(
@@ -100,7 +100,7 @@ async def run_translator_debug(
         raise HTTPException(
             status_code=400,
             detail=f"Translation failed: {exc}",
-        )
+        ) from exc
 
     response = TranslatorDebugResponse(
         steps=[TranslatorDebugStep(**s) for s in raw_steps]

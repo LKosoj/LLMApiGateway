@@ -21,7 +21,7 @@ from fastapi.responses import StreamingResponse
 
 from ...services.accounting import BillingComponent
 from ...services.chat_accounting import ChatTerminalObservation
-from .chat_accounting import ChatTerminalHandoff, get_chat_terminal_handoff
+from ...chat.accounting import ChatTerminalHandoff, get_chat_terminal_handoff
 
 _HOSTED_WEB_SEARCH_DESCRIPTION = (
     "Search the web for up-to-date information. "
@@ -216,8 +216,8 @@ def responses_chat_to_sse(response_data: dict, requested_model: str) -> Streamin
     event names the streaming translator emits, including ``response.completed``
     and ``data: [DONE]``.
     """
-    from .chat_dialects import _openai_response_to_responses
-    from .chat_streaming import _format_responses_sse_event
+    from ...chat.dialects import _openai_response_to_responses
+    from ...chat.streaming import _format_responses_sse_event
 
     completed = _openai_response_to_responses(response_data, requested_model)
     response_id = completed.get("id")

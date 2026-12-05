@@ -1,3 +1,7 @@
+import hashlib
+import hmac
+import sqlite3
+import time
 import unittest
 import tempfile
 from pathlib import Path
@@ -10,16 +14,20 @@ from fastapi.staticfiles import StaticFiles
 from llm_gateway_core.api.auth_ui import auth_router
 from llm_gateway_core.db.api_keys_db import ApiKeyRecord, ApiKeysDB
 from llm_gateway_core.db.rejections_db import RejectionsDB
+from llm_gateway_core.middleware import auth as auth_module
 from llm_gateway_core.middleware.auth import (
     ApiKeyAuthMiddleware,
     MASTER_ONLY_REDIRECT_PATH,
     ROLE_USER,
     SESSION_COOKIE_NAME,
+    api_key_auth,
     create_authenticated_session,
 )
 from llm_gateway_core.middleware.request_logging import RequestLoggingASGIMiddleware
 from llm_gateway_core.services.active_requests import get_active_requests_registry
 from llm_gateway_core.services.ip_blocklist import IpBlockGuard
+from llm_gateway_core.db.ui_sessions_db import UiSessionsDB
+from llm_gateway_core.services.ui_session_revocations import UiSessionRevocations
 from tests.runtime_test_support import bind_app_services
 
 
@@ -731,6 +739,282 @@ class AuthMiddlewareTests(unittest.TestCase):
             headers={"Authorization": "Bearer test-gateway-key"},
         )
         self.assertEqual(response.status_code, 200)
+
+
+SAME_ORIGIN = {"Sec-Fetch-Site": "same-origin"}
+HTML_ACCEPT = {"Accept": "text/html"}
+
+
+def _session_set_cookies(response) -> list[str]:
+    return [
+        value
+        for value in response.headers.get_list("set-cookie")
+        if value.startswith(f"{SESSION_COOKIE_NAME}=")
+    ]
+
+
+def _cookie_value(set_cookie_header: str) -> str:
+    return set_cookie_header.split(";", 1)[0].split("=", 1)[1].strip('"')
+
+
+class UiSessionRevocationTests(unittest.TestCase):
+    def setUp(self):
+        self.patchers = [
+            patch("llm_gateway_core.middleware.auth.settings.gateway_api_key", "test-gateway-key"),
+            patch("llm_gateway_core.api.auth_ui.settings.gateway_api_key", "test-gateway-key"),
+            patch("llm_gateway_core.middleware.auth.settings.session_cookie_secure", False),
+        ]
+        for patcher in self.patchers:
+            patcher.start()
+        self.sessions = UiSessionRevocations.load(UiSessionsDB(), now=int(time.time()))
+
+    def tearDown(self):
+        for patcher in reversed(self.patchers):
+            patcher.stop()
+
+    def _client(self, **overrides: object) -> TestClient:
+        return TestClient(build_test_app(ui_session_revocations=self.sessions, **overrides))
+
+    def _login(self, client: TestClient) -> str:
+        response = client.post("/auth/login", json={"api_key": "test-gateway-key"})
+        self.assertEqual(response.status_code, 200)
+        return client.cookies[SESSION_COOKIE_NAME]
+
+    def _old_session(self, **kwargs: object) -> str:
+        sixteen_days_ago = time.time() - 16 * 24 * 60 * 60
+        with patch("llm_gateway_core.middleware.auth.time.time", return_value=sixteen_days_ago):
+            return create_authenticated_session(**kwargs)
+
+    def test_logout_revokes_the_presented_session_cookie(self):
+        with self._client() as client:
+            cookie = self._login(client)
+            logout = client.post("/auth/logout", headers=SAME_ORIGIN)
+            self.assertEqual(logout.status_code, 200)
+
+            client.cookies.set(SESSION_COOKIE_NAME, cookie)
+            api_response = client.get("/v1/ui/usage-stats")
+            html_response = client.get(
+                "/v1/ui/usage-stats", headers=HTML_ACCEPT, follow_redirects=False
+            )
+
+        self.assertEqual(api_response.status_code, 401)
+        self.assertEqual(html_response.status_code, 303)
+        self.assertTrue(html_response.headers["location"].startswith("/auth/login"))
+
+    def test_logout_requires_csrf_origin(self):
+        with self._client() as client:
+            cookie = self._login(client)
+            logout = client.post("/auth/logout")
+            client.cookies.set(SESSION_COOKIE_NAME, cookie)
+            after = client.get("/v1/ui/usage-stats")
+
+        self.assertEqual(logout.status_code, 403)
+        self.assertEqual(after.status_code, 200)
+
+    def test_logout_db_failure_returns_500_and_keeps_cookie(self):
+        with self._client() as client:
+            cookie = self._login(client)
+            with patch.object(
+                self.sessions._db,
+                "insert_revocation",
+                side_effect=sqlite3.OperationalError("database is locked"),
+            ):
+                with TestClient(
+                    build_test_app(ui_session_revocations=self.sessions),
+                    raise_server_exceptions=False,
+                ) as failing_client:
+                    failing_client.cookies.set(SESSION_COOKIE_NAME, cookie)
+                    logout = failing_client.post("/auth/logout", headers=SAME_ORIGIN)
+            after = client.get("/v1/ui/usage-stats")
+
+        self.assertEqual(logout.status_code, 500)
+        self.assertEqual(_session_set_cookies(logout), [])
+        self.assertEqual(after.status_code, 200)
+
+    def test_logout_all_invalidates_every_session_including_current(self):
+        record = make_enabled_user_record()
+        with self._client(api_keys_db=api_keys_db_with_record(record)) as client:
+            master_cookie = create_authenticated_session(generation=self.sessions.generation)
+            user_cookie = create_authenticated_session(
+                role=ROLE_USER, key_id=record.id, generation=self.sessions.generation
+            )
+            client.cookies.set(SESSION_COOKIE_NAME, user_cookie)
+            self.assertEqual(client.get("/v1/ui/usage-stats").status_code, 200)
+
+            client.cookies.set(SESSION_COOKIE_NAME, master_cookie)
+            logout_all = client.post("/auth/logout-all", headers=SAME_ORIGIN)
+            self.assertEqual(logout_all.status_code, 200)
+            self.assertIn("redirect_to", logout_all.json())
+            self.assertEqual(len(_session_set_cookies(logout_all)), 1)
+
+            client.cookies.set(SESSION_COOKIE_NAME, master_cookie)
+            master_after = client.get("/v1/ui/usage-stats")
+            client.cookies.set(SESSION_COOKIE_NAME, user_cookie)
+            user_after = client.get("/v1/ui/usage-stats")
+
+            client.cookies.clear()
+            self._login(client)
+            fresh = client.get("/v1/ui/usage-stats")
+
+        self.assertEqual(master_after.status_code, 401)
+        self.assertEqual(user_after.status_code, 401)
+        self.assertEqual(fresh.status_code, 200)
+        self.assertEqual(self.sessions.generation, 1)
+
+    def test_logout_all_is_master_only(self):
+        record = make_enabled_user_record()
+        rejections_db = MagicMock(spec=RejectionsDB)
+        with self._client(
+            api_keys_db=api_keys_db_with_record(record), rejections_db=rejections_db
+        ) as client:
+            client.cookies.set(
+                SESSION_COOKIE_NAME,
+                create_authenticated_session(role=ROLE_USER, key_id=record.id),
+            )
+            response = client.post("/auth/logout-all", headers=SAME_ORIGIN)
+
+        self.assertEqual(response.status_code, 403)
+        categories = [
+            call.kwargs["category"] for call in rejections_db.insert_rejection.call_args_list
+        ]
+        self.assertIn("master_only", categories)
+        self.assertEqual(self.sessions.generation, 0)
+
+    def test_logout_all_requires_csrf_origin(self):
+        rejections_db = MagicMock(spec=RejectionsDB)
+        with self._client(rejections_db=rejections_db) as client:
+            client.cookies.set(SESSION_COOKIE_NAME, create_authenticated_session())
+            response = client.post("/auth/logout-all")
+
+        self.assertEqual(response.status_code, 403)
+        categories = [
+            call.kwargs["category"] for call in rejections_db.insert_rejection.call_args_list
+        ]
+        self.assertIn("csrf_invalid", categories)
+        self.assertEqual(self.sessions.generation, 0)
+
+    def test_legacy_six_part_cookie_is_rejected(self):
+        issued_at = int(time.time())
+        expires_at = issued_at + auth_module.SESSION_TTL_SECONDS
+        nonce = "legacy-nonce"
+        payload = f"{issued_at}.{expires_at}.{nonce}.master.".encode()
+        signature = hmac.new(
+            auth_module._get_session_hmac_secret(), payload, hashlib.sha256
+        ).hexdigest()
+        legacy_cookie = f"{issued_at}.{expires_at}.{nonce}.master..{signature}"
+
+        with self._client() as client:
+            client.cookies.set(SESSION_COOKIE_NAME, legacy_cookie)
+            api_response = client.get("/v1/ui/usage-stats")
+            client.cookies.set(SESSION_COOKIE_NAME, legacy_cookie)
+            html_response = client.get(
+                "/v1/ui/usage-stats", headers=HTML_ACCEPT, follow_redirects=False
+            )
+
+        self.assertEqual(api_response.status_code, 401)
+        self.assertEqual(html_response.status_code, 303)
+        self.assertEqual(len(_session_set_cookies(html_response)), 1)
+
+    def test_non_canonical_numeric_cookie_fields_are_rejected_with_401(self):
+        valid = create_authenticated_session().split(".")
+        malformed = [
+            "1.2.\u00b2.n.master..s",
+            ".".join([valid[0], valid[1], "\u00b2", *valid[3:]]),
+            ".".join(["+" + valid[0], *valid[1:]]),
+            ".".join([valid[0], valid[1], "00", *valid[3:]]),
+            ".".join([*valid[:5], "\u00b2", valid[6]]),
+        ]
+        with self._client() as client:
+            statuses = []
+            for cookie in malformed:
+                client.cookies.clear()
+                response = client.get(
+                    "/v1/ui/usage-stats",
+                    # Raw latin-1 bytes: "²" arrives as \xb2, as from a browser.
+                    headers={"Cookie": f"{SESSION_COOKIE_NAME}={cookie}".encode("latin-1")},
+                )
+                statuses.append(response.status_code)
+
+        self.assertEqual(statuses, [401] * len(malformed))
+
+    def test_oversized_numeric_cookie_fields_are_rejected_not_500(self):
+        # int() refuses strings over 4300 digits; such a cookie must be a plain 401/303.
+        huge = "9" * 5000
+        cookie = f"{huge}.{huge}.0.n.master..sig"
+        with self._client() as client:
+            client.cookies.set(SESSION_COOKIE_NAME, cookie)
+            api_response = client.get("/v1/ui/usage-stats")
+            client.cookies.set(SESSION_COOKIE_NAME, cookie)
+            html_response = client.get(
+                "/v1/ui/usage-stats", headers=HTML_ACCEPT, follow_redirects=False
+            )
+
+        self.assertEqual(api_response.status_code, 401)
+        self.assertEqual(html_response.status_code, 303)
+
+    def test_session_is_renewed_when_less_than_half_ttl_remains(self):
+        old_cookie = self._old_session()
+        with self._client() as client:
+            client.cookies.set(SESSION_COOKIE_NAME, old_cookie)
+            response = client.get("/v1/ui/usage-stats")
+
+        self.assertEqual(response.status_code, 200)
+        renewals = _session_set_cookies(response)
+        self.assertEqual(len(renewals), 1)
+        self.assertIn("Max-Age=2592000", renewals[0])
+        old_parts = old_cookie.split(".")
+        new_parts = _cookie_value(renewals[0]).split(".")
+        self.assertEqual(len(new_parts), 7)
+        self.assertEqual(new_parts[2:6], old_parts[2:6])
+        self.assertGreater(int(new_parts[1]), int(old_parts[1]))
+        self.assertTrue(auth_module._has_valid_session(_cookie_value(renewals[0])))
+
+    def test_fresh_session_is_not_renewed(self):
+        with self._client() as client:
+            client.cookies.set(SESSION_COOKIE_NAME, create_authenticated_session())
+            response = client.get("/v1/ui/usage-stats")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get_list("set-cookie"), [])
+
+    def test_renewal_does_not_override_logout_cookie_clearing(self):
+        with self._client() as client:
+            client.cookies.set(SESSION_COOKIE_NAME, self._old_session())
+            response = client.post("/auth/logout", headers=SAME_ORIGIN)
+
+        self.assertEqual(response.status_code, 200)
+        cookies = _session_set_cookies(response)
+        self.assertEqual(len(cookies), 1)
+        self.assertIn("Max-Age=0", cookies[0])
+
+    def test_revoked_nonce_cannot_be_renewed(self):
+        old_cookie = self._old_session()
+        with self._client() as client:
+            client.cookies.set(SESSION_COOKIE_NAME, old_cookie)
+            self.assertEqual(
+                client.post("/auth/logout", headers=SAME_ORIGIN).status_code, 200
+            )
+            client.cookies.set(SESSION_COOKIE_NAME, old_cookie)
+            response = client.get("/v1/ui/usage-stats")
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(_session_set_cookies(response), [])
+
+    def test_functional_adapter_also_renews_sessions(self):
+        app = FastAPI()
+        bind_app_services(app, ui_session_revocations=self.sessions)
+        app.middleware("http")(api_key_auth)
+
+        @app.get("/v1/ui/usage-stats")
+        async def usage_stats():
+            return {"status": "ok"}
+
+        with TestClient(app) as client:
+            client.cookies.set(SESSION_COOKIE_NAME, self._old_session())
+            response = client.get("/v1/ui/usage-stats")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(_session_set_cookies(response)), 1)
 
 
 if __name__ == "__main__":

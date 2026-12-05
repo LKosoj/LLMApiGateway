@@ -5,7 +5,7 @@ import os
 import re
 import stat
 from dataclasses import FrozenInstanceError
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 import pytest
@@ -25,7 +25,7 @@ from llm_gateway_core.config.config_store import (
 )
 
 
-_FIXED_NOW = datetime(2026, 7, 13, 10, 11, 12, 345678, tzinfo=timezone.utc)
+_FIXED_NOW = datetime(2026, 7, 13, 10, 11, 12, 345678, tzinfo=UTC)
 _FIXED_SUFFIX = "2026-07-13T10:11:12.345678Z"
 _SECRET_BYTES = b'\xef\xbb\xbf{\r\n  "url": "https://example.test/a//b",\r\n  // keep this\r\n  "value": 1\r\n}\r\n'
 

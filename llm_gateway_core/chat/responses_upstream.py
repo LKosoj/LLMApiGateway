@@ -8,8 +8,8 @@ from uuid import uuid4
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
-from ...services.request_handler import replace_streaming_response_body
-from ...services.stream_observation import SSEFramer, parse_sse_json
+from ..services.request_handler import replace_streaming_response_body
+from ..services.stream_observation import SSEFramer, parse_sse_json
 
 
 def chat_request_to_responses(payload: dict) -> dict:

@@ -7,7 +7,7 @@ def test_usage_stats_js_no_double_load():
     js_path = "static/usage-stats.js"
     assert os.path.exists(js_path)
     
-    with open(js_path, "r") as f:
+    with open(js_path) as f:
         content = f.read()
     
     import re
@@ -24,7 +24,7 @@ def test_usage_stats_js_formats_resolved_provider_model():
     js_path = "static/usage-stats.js"
     assert os.path.exists(js_path)
 
-    with open(js_path, "r") as f:
+    with open(js_path) as f:
         content = f.read()
 
     assert "formatResolvedTarget" in content
@@ -48,7 +48,7 @@ def test_usage_stats_js_hides_provider_column_in_latest_records():
     js_path = "static/usage-stats.js"
     assert os.path.exists(js_path)
 
-    with open(js_path, "r") as f:
+    with open(js_path) as f:
         content = f.read()
 
     assert "'timestamp', 'duration_ms', 'gateway_model', 'operation', 'model'" in content

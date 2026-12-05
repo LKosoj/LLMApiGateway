@@ -197,6 +197,17 @@ class PdfConversionApiTests(unittest.TestCase):
                 finally:
                     client.portal.call(lease.release)
 
+    @staticmethod
+    def _seed_master_job(client, job_id="job-1"):
+        services = client.app.state.services
+        client.portal.call(
+            services.pdf_jobs_db.create,
+            "converter",
+            job_id,
+            "master",
+            "gateway/pdf-converter",
+        )
+
     def test_pdf_convert_proxies_multipart_request_without_legacy_usage_write(self):
         downstream_payload = {
             "status": "completed",
@@ -344,6 +355,7 @@ class PdfConversionApiTests(unittest.TestCase):
 
         with self._client(_FakeDownstreamResponse(downstream_payload)) as (client, _dispatcher, fake_http_client):
             tokens_usage_db = client.app.state.services.tokens_usage_db
+            self._seed_master_job(client)
             response = client.get(
                 "/v1/pdf/jobs/job-1",
                 params={"model": "gateway/pdf-converter"},
@@ -393,6 +405,7 @@ class PdfConversionApiTests(unittest.TestCase):
 
         with self._client(_FakeDownstreamResponse(downstream_payload)) as (client, _dispatcher, fake_http_client):
             tokens_usage_db = client.app.state.services.tokens_usage_db
+            self._seed_master_job(client)
             first_response = client.get(
                 "/v1/pdf/jobs/job-1",
                 params={"model": "gateway/pdf-converter"},
@@ -424,6 +437,7 @@ class PdfConversionApiTests(unittest.TestCase):
 
         with self._client(_FakeDownstreamResponse(downstream_payload)) as (client, _dispatcher, _fake_http_client):
             tokens_usage_db = client.app.state.services.tokens_usage_db
+            self._seed_master_job(client, "job-2")
             response = client.get(
                 "/v1/pdf/jobs/job-2",
                 params={"model": "gateway/pdf-converter"},
@@ -444,6 +458,7 @@ class PdfConversionApiTests(unittest.TestCase):
             },
         )
         with self._client(downstream) as (client, _dispatcher, fake_http_client):
+            self._seed_master_job(client)
             response = client.get(
                 "/v1/pdf/jobs/job-1/download/result.docx",
                 params={"model": "gateway/pdf-converter"},
@@ -477,6 +492,7 @@ class PdfConversionApiTests(unittest.TestCase):
             },
         )
         with self._client(downstream) as (client, _dispatcher, _fake_http_client):
+            self._seed_master_job(client)
             response = client.get(
                 "/v1/pdf/jobs/job-1/download/result.docx",
                 params={"model": "gateway/pdf-converter"},
@@ -500,6 +516,7 @@ class PdfConversionApiTests(unittest.TestCase):
             headers={"content-length": "22"},
         )
         with self._client(downstream) as (client, _dispatcher, fake_http_client):
+            self._seed_master_job(client)
             response = client.get(
                 "/v1/pdf/jobs/job-1/result",
                 params={"model": "gateway/pdf-converter"},
@@ -512,6 +529,55 @@ class PdfConversionApiTests(unittest.TestCase):
         self.assertTrue(downstream.closed)
         fake_http_client.send.assert_awaited_once()
         self.assertEqual(fake_http_client.send.await_args.kwargs, {"stream": True})
+
+    def test_pdf_create_job_persists_owner_and_status_poll_succeeds(self):
+        downstream_payload = {"id": "job-1", "status": "queued"}
+
+        with self._client(_FakeDownstreamResponse(downstream_payload)) as (client, _dispatcher, fake_http_client):
+            created = client.post(
+                "/v1/pdf/jobs",
+                files=[
+                    ("file", ("source.pdf", PDF_BYTES, "application/pdf")),
+                    ("model", (None, "gateway/pdf-converter")),
+                ],
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+            polled = client.get(
+                "/v1/pdf/jobs/job-1",
+                params={"model": "gateway/pdf-converter"},
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+            stored = client.portal.call(
+                client.app.state.services.pdf_jobs_db.get,
+                "converter",
+                "job-1",
+                "master",
+            )
+
+        self.assertEqual(created.status_code, 200)
+        self.assertEqual(polled.status_code, 200)
+        fake_http_client.get.assert_awaited_once()
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored["gateway_model"], "gateway/pdf-converter")
+
+    def test_pdf_job_created_before_owner_tracking_returns_404(self):
+        with self._client(_FakeDownstreamResponse({"unused": True})) as (client, _dispatcher, fake_http_client):
+            responses = [
+                client.get(
+                    path,
+                    params={"model": "gateway/pdf-converter"},
+                    headers={"Authorization": "Bearer test-gateway-key"},
+                )
+                for path in (
+                    "/v1/pdf/jobs/old-job",
+                    "/v1/pdf/jobs/old-job/result",
+                    "/v1/pdf/jobs/old-job/download/result.docx",
+                )
+            ]
+
+        self.assertEqual([response.status_code for response in responses], [404, 404, 404])
+        fake_http_client.get.assert_not_awaited()
+        fake_http_client.send.assert_not_awaited()
 
     def test_pdf_job_and_artifact_reject_unsafe_paths(self):
         with self._client(_FakeDownstreamResponse({"unused": True})) as (client, _dispatcher, fake_http_client):

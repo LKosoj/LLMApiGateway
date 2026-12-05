@@ -13,7 +13,7 @@ import dataclasses
 import logging
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
 from fastapi import HTTPException, Request
@@ -453,12 +453,14 @@ class RouterModelService:
         gateway_model_name: str,
         router_config: dict[str, Any],
         request_body: dict[str, Any],
+        dispatch: Callable[..., Awaitable[Any]],
     ) -> Any:
         observed = await self.run_observed(
             request=request,
             gateway_model_name=gateway_model_name,
             router_config=router_config,
             request_body=request_body,
+            dispatch=dispatch,
         )
         return observed.response
 
@@ -487,6 +489,7 @@ class RouterModelService:
         gateway_model_name: str,
         router_config: dict[str, Any],
         request_body: dict[str, Any],
+        dispatch: Callable[..., Awaitable[Any]],
         accounting_handoff: Any = None,
     ) -> Any:
         """Select a target, then return its stream; the decision cost joins the stream accounting."""
@@ -505,6 +508,7 @@ class RouterModelService:
                 request_body=request_body,
                 selected_candidate=selected_candidate,
                 accounting_handoff=handoff,
+                dispatch=dispatch,
             )
         except BaseException:
             if accounting_handoff is not None and selector_components:
@@ -522,8 +526,9 @@ class RouterModelService:
         gateway_model_name: str,
         router_config: dict[str, Any],
         request_body: dict[str, Any],
+        dispatch: Callable[..., Awaitable[Any]],
     ) -> ObservedChatResponse:
-        from ..api.v1.chat_accounting import ChatTerminalHandoff, get_chat_terminal_handoff
+        from ..chat.accounting import ChatTerminalHandoff, get_chat_terminal_handoff
 
         if request_body.get("stream", False):
             raise HTTPException(status_code=400, detail="Use run_stream for streaming Router requests.")
@@ -548,6 +553,7 @@ class RouterModelService:
                 request_body=request_body,
                 selected_candidate=selected_candidate,
                 accounting_handoff=handoff,
+                dispatch=dispatch,
             )
 
             if not isinstance(response, dict):
@@ -714,10 +720,9 @@ class RouterModelService:
         request: Request,
         request_body: dict[str, Any],
         selected_candidate: dict[str, Any],
+        dispatch: Callable[..., Awaitable[Any]],
         accounting_handoff: Any = None,
     ) -> Any:
-        from ..api.v1.chat import _dispatch_chat_request
-
         target_body = copy.deepcopy(request_body)
         target_body.pop("router", None)
         target_body["model"] = selected_candidate["gateway_model"]
@@ -733,7 +738,7 @@ class RouterModelService:
             else:
                 request.state.llmgateway_forced_fallback_start_index = None
                 request.state.llmgateway_forced_fallback_owner_model = None
-            return await _dispatch_chat_request(request, target_body, accounting_handoff=accounting_handoff)
+            return await dispatch(request, target_body, accounting_handoff=accounting_handoff)
         finally:
             setattr(request.state, DELEGATE_DISPATCH_STATE_ATTR, previous_delegate)
             request.state.llmgateway_forced_fallback_start_index = previous_start_index

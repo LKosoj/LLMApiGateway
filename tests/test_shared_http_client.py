@@ -112,7 +112,7 @@ class SharedHttpClientTests(unittest.TestCase):
                         fake_tokens_usage_db,
                         fake_fallback_events_db,
                         fake_rejections_db,
-                        accounting_service=Mock(wait_for_history_audit=AsyncMock()),
+                        accounting_service=Mock(wait_for_history_audit=AsyncMock(), run_history_audit=AsyncMock(), apply_retention=AsyncMock()),
                         retention_days=90,
                         interval_seconds=3600,
                     )
@@ -721,7 +721,11 @@ def test_retention_waits_for_history_audit_without_blocking_other_tasks():
             waiting.set()
             await history_done.wait()
 
-        service = Mock(wait_for_history_audit=AsyncMock(side_effect=wait_for_history))
+        service = Mock(
+            wait_for_history_audit=AsyncMock(side_effect=wait_for_history),
+            run_history_audit=AsyncMock(),
+            apply_retention=AsyncMock(),
+        )
         task = asyncio.create_task(main.run_usage_stats_cleanup_loop(
             tokens, fallback, rejections, accounting_service=service, interval_seconds=3600,
         ))

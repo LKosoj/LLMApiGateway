@@ -3,7 +3,7 @@
 1. ``custom_body_params`` (a per-rule config field) must not be able to
    silently disable the forced ``stream_options.include_usage`` invariant
    for streaming, non-anthropic provider calls
-   (llm_gateway_core/api/v1/chat_dispatch.py).
+   (llm_gateway_core/chat/dispatch.py).
 2. The ``single_process_bootstrap`` module docstring must accurately
    describe what is (and is not) guaranteed to run before process state is
    created (llm_gateway_core/services/single_process_bootstrap.py).
@@ -14,7 +14,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from llm_gateway_core.api.v1 import chat as chat_api
+from llm_gateway_core.chat import entrypoints as chat_entrypoints
 from llm_gateway_core.services.upstream_routing_state import UpstreamRoutingState
 from tests._async_compat import run_async
 from tests.test_chat_accounting_integration import _direct_request, _provider_config
@@ -50,13 +50,13 @@ async def _attempt_with_rule(
     make_llm_request_mock = AsyncMock(return_value=(upstream_response, None))
     with (
         patch.object(
-            chat_api,
+            chat_entrypoints,
             "resolve_provider_auth_material",
             new=AsyncMock(return_value=auth_material),
         ),
-        patch.object(chat_api, "make_llm_request", new=make_llm_request_mock),
+        patch.object(chat_entrypoints, "make_llm_request", new=make_llm_request_mock),
     ):
-        result, error, _attempt_number = await chat_api._attempt_model_fallback_rule(
+        result, error, _attempt_number = await chat_entrypoints._attempt_model_fallback_rule(
             request,
             object(),
             {"provider-a": _provider_config(provider_type=provider_type)},

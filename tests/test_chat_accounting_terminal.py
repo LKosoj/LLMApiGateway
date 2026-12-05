@@ -6,8 +6,8 @@ from collections.abc import Callable
 import pytest
 from fastapi import FastAPI, Request
 
-import llm_gateway_core.api.v1.chat_accounting as chat_accounting
-from llm_gateway_core.api.v1.chat_accounting import (
+import llm_gateway_core.chat.accounting as chat_accounting
+from llm_gateway_core.chat.accounting import (
     ChatStreamDialect,
     bind_chat_request,
     build_chat_response_observation,

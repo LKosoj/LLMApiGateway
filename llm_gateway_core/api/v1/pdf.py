@@ -4,7 +4,7 @@ import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import TYPE_CHECKING, cast
 from urllib.parse import quote
 
@@ -16,6 +16,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from ...config.settings import settings
 from ...config.loader import ConfigLoader
+from ...db.pdf_jobs_db import PdfJobsDB
 from ...services.accounting import AccountingError, AccountingValidationError
 from ...services.access_control import enforce_virtual_key_access
 from ...services.operation_accounting import (
@@ -340,10 +341,10 @@ async def _proxy_get_stream_to_downstream(
 
         async def _stream_body():
             try:
-                async for chunk in response.aiter_bytes():
+                async for chunk in response.aiter_bytes():  # noqa: B023  # generator is returned, the loop ends here
                     yield chunk
             finally:
-                await response.aclose()
+                await response.aclose()  # noqa: B023  # generator is returned, the loop ends here
 
         has_content_encoding = any(
             key.lower() == "content-encoding" for key in response.headers
@@ -450,11 +451,35 @@ def _terminal_pdf_job_id(payload: object, *, expected_job_id: str | None) -> str
     return normalized_expected
 
 
-def _pdf_job_event_id(owner: OperationTerminalOwner, job_id: str) -> str:
-    api_key_id = owner.context.reservation.api_key_id
-    identity = api_key_id if api_key_id is not None else "master"
+def _pdf_owner(request: Request) -> str:
+    key_id = getattr(request.state, "api_key_id", None)
+    return "master" if key_id is None else f"key:{key_id}"
+
+
+def _pdf_jobs_store(request: Request) -> PdfJobsDB:
+    return cast("AppServices", request.app.state.services).pdf_jobs_db
+
+
+async def _require_pdf_job(request: Request, provider: str, job_id: str) -> dict:
+    # Unknown jobs and jobs of other clients are indistinguishable and never reach upstream.
+    job = await _pdf_jobs_store(request).get(provider, job_id, _pdf_owner(request))
+    if job is None:
+        raise HTTPException(status_code=404, detail="PDF job not found.")
+    return job
+
+
+def _pdf_owner_identity(job_owner: str) -> int | str:
+    if job_owner == "master":
+        return "master"
+    prefix, _, raw_id = job_owner.partition(":")
+    if prefix != "key" or not raw_id.isdigit():
+        raise AccountingValidationError
+    return int(raw_id)
+
+
+def _pdf_job_event_id(job_owner: str, job_id: str) -> str:
     canonical_identity = json.dumps(
-        [identity, _strict_pdf_job_id(job_id)],
+        [_pdf_owner_identity(job_owner), _strict_pdf_job_id(job_id)],
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode("utf-8")
@@ -485,19 +510,19 @@ def _parse_pdf_terminal_observation(
         operation_cost_calculator_registry=(
             owner.operation_cost_calculator_registry
         ),
-        occurred_at=datetime.now(timezone.utc),
+        occurred_at=datetime.now(UTC),
         duration_ms=duration_ms,
     )
 
 
 def _pdf_job_provenance(
-    owner: OperationTerminalOwner,
     route,
     *,
+    job_owner: str,
     job_id: str,
 ) -> OperationEventProvenance:
     return OperationEventProvenance(
-        event_id=_pdf_job_event_id(owner, job_id),
+        event_id=_pdf_job_event_id(job_owner, job_id),
         method=PDF_JOB_CANONICAL_METHOD,
         route_template=PDF_JOB_CANONICAL_ROUTE,
         provider=route.provider,
@@ -513,6 +538,7 @@ async def _finalize_pdf_job_response(
     route,
     gateway_model: str,
     expected_job_id: str | None,
+    job_owner: str,
     duration_ms: int,
 ) -> Response:
     if not _pdf_job_succeeded(payload):
@@ -537,7 +563,7 @@ async def _finalize_pdf_job_response(
         owner,
         response,
         observation,
-        provenance=_pdf_job_provenance(owner, route, job_id=job_id),
+        provenance=_pdf_job_provenance(route, job_owner=job_owner, job_id=job_id),
     )
 
 
@@ -636,6 +662,29 @@ async def create_pdf_job(request: Request):
                 content=response_payload,
                 status_code=downstream_status_code,
             )
+            job_owner = _pdf_owner(request)
+            if 200 <= downstream_status_code < 300 and isinstance(response_payload, Mapping):
+                upstream_job_id = response_payload.get("id")
+                if (
+                    isinstance(upstream_job_id, str)
+                    and upstream_job_id
+                    and upstream_job_id == upstream_job_id.strip()
+                ):
+                    stored = await _pdf_jobs_store(request).create(
+                        route.provider,
+                        upstream_job_id,
+                        job_owner,
+                        requested_model,
+                    )
+                    if stored["owner"] != job_owner:
+                        logger.error(
+                            "PDF provider '%s' reused job ID owned by another client.",
+                            route.provider,
+                        )
+                        raise HTTPException(
+                            status_code=502,
+                            detail="PDF provider returned a job ID that is already in use.",
+                        )
             return await _finalize_pdf_job_response(
                 owner,
                 response,
@@ -643,6 +692,7 @@ async def create_pdf_job(request: Request):
                 route=route,
                 gateway_model=requested_model,
                 expected_job_id=None,
+                job_owner=job_owner,
                 duration_ms=request_duration_ms(request_started_at),
             )
 
@@ -659,6 +709,7 @@ async def get_pdf_job(job_id: str, model: str, request: Request):
             request,
             model,
         )
+        job = await _require_pdf_job(request, route.provider, job_id)
         response_body, status_code, content_type, response_headers = await _proxy_get_raw_to_downstream(
             _join_downstream_path(base_url, "jobs", job_id),
             headers,
@@ -676,6 +727,7 @@ async def get_pdf_job(job_id: str, model: str, request: Request):
                 route=route,
                 gateway_model=model,
                 expected_job_id=job_id,
+                job_owner=job["owner"],
                 duration_ms=request_duration_ms(request_started_at),
             )
 
@@ -694,7 +746,8 @@ async def get_pdf_job(job_id: str, model: str, request: Request):
 @router.get("/pdf/jobs/{job_id}/result")
 async def get_pdf_job_result(job_id: str, model: str, request: Request):
     _validate_pdf_job_id(job_id)
-    _route, base_url, headers, effective_client, retry_count, retry_delay = await _resolve_pdf_route(request, model)
+    route, base_url, headers, effective_client, retry_count, retry_delay = await _resolve_pdf_route(request, model)
+    await _require_pdf_job(request, route.provider, job_id)
     return await _proxy_get_stream_to_downstream(
         _join_downstream_path(base_url, "jobs", job_id, "result"),
         headers,
@@ -708,7 +761,8 @@ async def get_pdf_job_result(job_id: str, model: str, request: Request):
 async def download_pdf_job_artifact(job_id: str, artifact: str, model: str, request: Request):
     _validate_pdf_job_id(job_id)
     _validate_pdf_artifact_path(artifact)
-    _route, base_url, headers, effective_client, retry_count, retry_delay = await _resolve_pdf_route(request, model)
+    route, base_url, headers, effective_client, retry_count, retry_delay = await _resolve_pdf_route(request, model)
+    await _require_pdf_job(request, route.provider, job_id)
     return await _proxy_get_stream_to_downstream(
         _join_downstream_path(base_url, "jobs", job_id, "download", artifact),
         headers,

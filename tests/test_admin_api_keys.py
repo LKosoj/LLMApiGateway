@@ -8,7 +8,7 @@ import json
 import os
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from unittest.mock import AsyncMock, call, create_autospec, patch
 
@@ -68,7 +68,7 @@ def _make_accounting_service(
         deleted = await asyncio.to_thread(
             db.delete_to_accounting_tombstone,
             key_id,
-            deleted_at=datetime.now(timezone.utc),
+            deleted_at=datetime.now(UTC),
         )
         if deleted:
             rate_limiter.reset(key_id)

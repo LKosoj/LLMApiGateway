@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 import main
 from llm_gateway_core.api.v1 import chat as chat_api
+from llm_gateway_core.chat import dialects as chat_dialects
 from tests.chat_accounting_test_support import install_main_chat_accounting_double
 
 
@@ -59,8 +60,8 @@ def _build_streaming_openai_tool_response() -> StreamingResponse:
 def _build_streaming_openai_utf8_response() -> StreamingResponse:
     content_chunk = (
         'data: {"id":"chunk-utf8-1","created":1735689600,"choices":[{"delta":{"role":"assistant","content":"пр"}}]}\n\n'
-    ).encode("utf-8")
-    split_index = content_chunk.index("п".encode("utf-8")) + 1
+    ).encode()
+    split_index = content_chunk.index("п".encode()) + 1
 
     async def body():
         yield content_chunk[:split_index]
@@ -134,7 +135,7 @@ class OpenAIResponsesTests(unittest.TestCase):
         self.assertIsInstance(chat_api.anthropic_router, APIRouter)
 
     def test_build_openai_usage_to_responses_usage_handles_null_details(self):
-        usage = chat_api._build_openai_usage_to_responses_usage(
+        usage = chat_dialects._build_openai_usage_to_responses_usage(
             {
                 "prompt_tokens": 10,
                 "completion_tokens": 5,
@@ -155,7 +156,7 @@ class OpenAIResponsesTests(unittest.TestCase):
             },
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -315,7 +316,7 @@ class OpenAIResponsesTests(unittest.TestCase):
         _tokens_usage_db.return_value.insert_usage.assert_not_called()
         self.accounting_service.release.assert_awaited_once()
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -401,7 +402,7 @@ class OpenAIResponsesTests(unittest.TestCase):
         self.assertEqual(body["output"][0]["name"], "get_weather")
         self.assertEqual(body["output"][0]["arguments"], '{"city":"Paris"}')
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -468,7 +469,7 @@ class OpenAIResponsesTests(unittest.TestCase):
         self.assertIn('"output_tokens":4', response_text)
         self.assertIn("data: [DONE]", response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -516,7 +517,7 @@ class OpenAIResponsesTests(unittest.TestCase):
         self.assertNotIn("SECRET_UPSTREAM_STREAM_ERROR", response_text)
         self.assertIn("data: [DONE]", response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -559,7 +560,7 @@ class OpenAIResponsesTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn('"delta":"пр"', response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -606,7 +607,7 @@ class OpenAIResponsesTests(unittest.TestCase):
         self.assertIn('"delta":"Hel"', response_text)
         self.assertIn('"delta":"lo"', response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")
@@ -663,7 +664,7 @@ class OpenAIResponsesTests(unittest.TestCase):
         self.assertEqual(streamed_text, '{"ok":true}')
         self.assertIn('"type":"response.completed"', response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")

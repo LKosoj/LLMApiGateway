@@ -5,7 +5,7 @@ import gzip
 import unittest
 import zlib
 from contextlib import ExitStack
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from email.utils import format_datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -13,15 +13,17 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 
 import main
-from llm_gateway_core.api.v1.chat import (
+from llm_gateway_core.chat.streaming import (
     _anthropic_stream_to_openai,
-    _compute_retry_sleep_seconds,
-    _extract_retry_after,
     _openai_stream_to_anthropic,
     _openai_stream_to_responses,
     _sanitize_anthropic_stream_think_tags,
     _sanitize_openai_json_object_stream,
     _sanitize_openai_stream_think_tags,
+)
+from llm_gateway_core.chat.dispatch import (
+    _compute_retry_sleep_seconds,
+    _extract_retry_after,
 )
 from llm_gateway_core.services.request_handler import (
     LocalStreamObservationError,
@@ -53,7 +55,7 @@ class ParseRetryAfterHeaderTests(unittest.TestCase):
         self.assertIsNone(parse_retry_after_header("-1"))
 
     def test_parses_http_date(self):
-        target = datetime.now(tz=timezone.utc) + timedelta(seconds=30)
+        target = datetime.now(tz=UTC) + timedelta(seconds=30)
         header = format_datetime(target, usegmt=True)
 
         parsed = parse_retry_after_header(header)
@@ -63,7 +65,7 @@ class ParseRetryAfterHeaderTests(unittest.TestCase):
         self.assertLess(parsed, 40)
 
     def test_returns_zero_for_past_http_date(self):
-        past_date = datetime.now(tz=timezone.utc) - timedelta(seconds=60)
+        past_date = datetime.now(tz=UTC) - timedelta(seconds=60)
         header = format_datetime(past_date, usegmt=True)
 
         self.assertEqual(parse_retry_after_header(header), 0.0)
@@ -1215,8 +1217,8 @@ class MakeStreamingRequestTests(unittest.TestCase):
         self.assertNotIn(secret, error_detail)
 
     def test_stream_framer_handles_split_utf8_crlf_multiline_and_eof_done(self):
-        content = "Привет 👋".encode("utf-8")
-        split_at = content.index("👋".encode("utf-8")) + 1
+        content = "Привет 👋".encode()
+        split_at = content.index("👋".encode()) + 1
         chunks = [
             b": keepalive\r\n",
             b"data: {\"choices\":\r\n",
@@ -1642,8 +1644,8 @@ class RetryLoopHonorsRetryAfterTests(unittest.TestCase):
         coordinator_patcher.start()
         self.addCleanup(coordinator_patcher.stop)
 
-    @patch("llm_gateway_core.api.v1.chat.asyncio")
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.asyncio")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -1715,9 +1717,120 @@ class RetryLoopHonorsRetryAfterTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(make_llm_request_mock.await_count, 2)
         # asyncio.sleep must have been awaited with the upstream-hinted value, not retry_delay.
-        sleep_mock.assert_awaited_once()
-        slept_seconds = sleep_mock.await_args.args[0]
-        self.assertEqual(slept_seconds, 8.0)
+        # The dispatcher polls for client disconnects, so the wait is sliced.
+        slept = [call.args[0] for call in sleep_mock.await_args_list]
+        self.assertTrue(all(0 < s <= 0.5 for s in slept))
+        self.assertAlmostEqual(sum(slept), 8.0)
+
+    def _two_model_chain_post(self, config_loader_cls, async_client_ctor, *, retry_count: int):
+        from fastapi.testclient import TestClient
+
+        fake_config_loader = Mock()
+        fake_config_loader.configured_paths = {}
+        fake_config_loader.operation_rules = {}
+        fake_config_loader.providers_config = {
+            "provider-a": SimpleNamespace(baseUrl="https://provider-a.example", apikey="KEY"),
+        }
+        fake_config_loader.fallback_rules = {
+            "gateway-model": {
+                "fallback_models": [
+                    {
+                        "provider": "provider-a",
+                        "model": "m-a",
+                        "retry_count": retry_count,
+                        "retry_delay": 1,
+                        "use_provider_order_as_fallback": False,
+                    },
+                    {
+                        "provider": "provider-a",
+                        "model": "m-b",
+                        "retry_count": 0,
+                        "use_provider_order_as_fallback": False,
+                    },
+                ],
+                "rotate_models": False,
+            }
+        }
+        fake_config_loader.load_providers.return_value = fake_config_loader.providers_config
+        fake_config_loader.load_fallback_rules.return_value = fake_config_loader.fallback_rules
+        fake_config_loader.load_operation_rules.return_value = {}
+        fake_config_loader.load_complete.return_value = fake_config_loader
+        config_loader_cls.return_value = fake_config_loader
+
+        fake_http_client = Mock()
+        fake_http_client.aclose = AsyncMock()
+        async_client_ctor.return_value = fake_http_client
+
+        with patch.object(main.settings, "gateway_api_key", "test-gateway-key"):
+            with TestClient(main.app) as client:
+                return client.post(
+                    "/v1/chat/completions",
+                    json={"model": "gateway-model", "messages": [{"role": "user", "content": "hi"}]},
+                    headers={"Authorization": "Bearer test-gateway-key"},
+                )
+
+    @patch("llm_gateway_core.chat.entrypoints.asyncio")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
+    @patch("main.TokensUsageDB")
+    @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
+    @patch("main.ConfigLoader")
+    def test_client_disconnect_during_retry_wait_returns_499_and_skips_next_model(
+        self,
+        config_loader_cls,
+        async_client_ctor,
+        _tokens_usage_db,
+        make_llm_request_mock,
+        asyncio_mock,
+    ):
+        from starlette.requests import Request as StarletteRequest
+
+        asyncio_mock.sleep = AsyncMock()
+        make_llm_request_mock.side_effect = [
+            (None, RequestErrorDetail("upstream down", status_code=503)),
+        ]
+
+        with patch.object(StarletteRequest, "is_disconnected", AsyncMock(return_value=True)):
+            response = self._two_model_chain_post(config_loader_cls, async_client_ctor, retry_count=1)
+
+        self.assertEqual(response.status_code, 499)
+        self.assertEqual(make_llm_request_mock.await_count, 1)
+        self.assertNotIn("m-b", str(make_llm_request_mock.await_args_list))
+
+    @patch("llm_gateway_core.chat.entrypoints.asyncio")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
+    @patch("main.TokensUsageDB")
+    @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
+    @patch("main.ConfigLoader")
+    def test_retry_after_above_threshold_moves_to_next_model_without_sleep(
+        self,
+        config_loader_cls,
+        async_client_ctor,
+        _tokens_usage_db,
+        make_llm_request_mock,
+        asyncio_mock,
+    ):
+        sleep_mock = AsyncMock()
+        asyncio_mock.sleep = sleep_mock
+        make_llm_request_mock.side_effect = [
+            (None, RequestErrorDetail("too many", retry_after=30.0, status_code=429)),
+            (
+                {
+                    "id": "from-m-b",
+                    "choices": [
+                        {"finish_reason": "stop", "message": {"role": "assistant", "content": "ok"}}
+                    ],
+                },
+                None,
+            ),
+        ]
+
+        response = self._two_model_chain_post(config_loader_cls, async_client_ctor, retry_count=2)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(make_llm_request_mock.await_count, 2)
+        models = [call.args[3]["model"] for call in make_llm_request_mock.await_args_list]
+        self.assertEqual(models, ["m-a", "m-b"])
+        sleep_mock.assert_not_awaited()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from email.utils import format_datetime
 from unittest.mock import AsyncMock, patch
 
@@ -138,17 +138,17 @@ def test_music_rejects_invalid_speech_parameters_before_creation(overrides):
 @pytest.mark.parametrize("source", ["retry_after", "retry_after_date", "quota_header", "body"])
 def test_music_quota_cooldown_uses_reset_source(source):
     async def run():
-        epoch = [datetime.now(timezone.utc).replace(microsecond=0).timestamp()]
+        epoch = [datetime.now(UTC).replace(microsecond=0).timestamp()]
         monotonic = [100.0]
         state = _routing_state(epoch, monotonic)
-        reset_at = datetime.fromtimestamp(epoch[0] + 7200, tz=timezone.utc).isoformat()
+        reset_at = datetime.fromtimestamp(epoch[0] + 7200, tz=UTC).isoformat()
         headers = {"content-type": "application/json"}
         body = {"error": "monthly quota exhausted"}
         if source == "retry_after":
             headers["retry-after"] = "7200"
         elif source == "retry_after_date":
             headers["retry-after"] = format_datetime(
-                datetime.fromtimestamp(epoch[0] + 7200, tz=timezone.utc), usegmt=True,
+                datetime.fromtimestamp(epoch[0] + 7200, tz=UTC), usegmt=True,
             )
         elif source == "quota_header":
             headers["x-quota-reset"] = reset_at
@@ -172,12 +172,12 @@ def test_music_quota_cooldown_uses_reset_source(source):
 
 def test_music_quota_cooldown_uses_latest_reset_and_http_date_retry_after():
     async def run():
-        epoch = [datetime.now(timezone.utc).replace(microsecond=0).timestamp()]
+        epoch = [datetime.now(UTC).replace(microsecond=0).timestamp()]
         monotonic = [100.0]
         state = _routing_state(epoch, monotonic)
-        reset_at = datetime.fromtimestamp(epoch[0] + 7200, tz=timezone.utc).isoformat()
+        reset_at = datetime.fromtimestamp(epoch[0] + 7200, tz=UTC).isoformat()
         retry_after = format_datetime(
-            datetime.fromtimestamp(epoch[0] + 3600, tz=timezone.utc), usegmt=True,
+            datetime.fromtimestamp(epoch[0] + 3600, tz=UTC), usegmt=True,
         )
 
         def respond(request):
@@ -186,7 +186,7 @@ def test_music_quota_cooldown_uses_latest_reset_and_http_date_retry_after():
                 json={"error": {"reset_at": reset_at}},
                 headers={
                     "retry-after": retry_after,
-                    "x-quota-reset": datetime.fromtimestamp(epoch[0] + 10800, tz=timezone.utc).isoformat(),
+                    "x-quota-reset": datetime.fromtimestamp(epoch[0] + 10800, tz=UTC).isoformat(),
                 },
             )
 
@@ -344,7 +344,7 @@ def test_music_monthly_quota_reset_preserves_more_than_one_day():
     async def run():
         epoch = [1_700_000_000.0]
         state = _routing_state(epoch, [100.0])
-        reset_at = datetime.fromtimestamp(epoch[0] + 30 * 86400, tz=timezone.utc).isoformat()
+        reset_at = datetime.fromtimestamp(epoch[0] + 30 * 86400, tz=UTC).isoformat()
 
         def respond(request):
             return httpx.Response(

@@ -1,6 +1,6 @@
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import Request
@@ -35,6 +35,10 @@ _PATH_OPERATION_SUFFIXES = (
 )
 
 
+# A provider-side job (video) stays listed only while its client keeps polling.
+JOB_IDLE_TTL_SECONDS = 600
+
+
 def _parse_utc_iso_datetime(value: str | None) -> datetime | None:
     if value is None:
         return None
@@ -49,8 +53,8 @@ def _parse_utc_iso_datetime(value: str | None) -> datetime | None:
     except ValueError as exc:
         raise ValueError("since must be a valid ISO 8601 datetime string") from exc
     if dt.tzinfo is None or dt.utcoffset() is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def operation_from_path(path: str) -> str | None:
@@ -79,7 +83,7 @@ class ActiveRequestsRegistry:
         operation: str | None = None,
         x_title: str | None = None,
     ) -> None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         with self._lock:
             self._records[request_id] = {
                 "request_id": request_id,
@@ -138,6 +142,50 @@ class ActiveRequestsRegistry:
                 if value is not None:
                     record[key] = value
 
+    def track_job(
+        self,
+        record_id: str,
+        *,
+        started_at: datetime,
+        api_key_id: int | None,
+        gateway_model: str,
+        operation: str,
+        provider: str,
+        model: str,
+        x_title: str | None = None,
+    ) -> None:
+        """Show a provider-side job as running; every poll extends its idle TTL."""
+        now = time.monotonic()
+        with self._lock:
+            record = self._records.get(record_id)
+            if record is None:
+                age = max(0.0, (datetime.now(UTC) - started_at).total_seconds())
+                record = {
+                    "request_id": record_id,
+                    "timestamp": started_at.isoformat(),
+                    "duration_ms": 0,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "reasoning_tokens": 0,
+                    "cached_tokens": 0,
+                    "cost": 0.0,
+                    "gateway_model": gateway_model,
+                    "operation": operation,
+                    "model": model,
+                    "provider": provider,
+                    "is_estimated": False,
+                    "usage_source": None,
+                    "cost_saved": 0.0,
+                    "api_key_id": api_key_id,
+                    "upstream_key_fingerprint": None,
+                    "x_title": x_title,
+                    "status": "running",
+                    "_started_monotonic": now - age,
+                }
+                self._records[record_id] = record
+            record["_expires_monotonic"] = now + JOB_IDLE_TTL_SECONDS
+
     def finish(self, request_id: str | None) -> None:
         if not request_id:
             return
@@ -162,6 +210,13 @@ class ActiveRequestsRegistry:
 
         now = time.monotonic()
         with self._lock:
+            expired = [
+                active_id
+                for active_id, record in self._records.items()
+                if record.get("_expires_monotonic", now) < now
+            ]
+            for active_id in expired:
+                del self._records[active_id]
             records = []
             for active_id, record in self._records.items():
                 if api_key_id is not None and record.get("api_key_id") != api_key_id:

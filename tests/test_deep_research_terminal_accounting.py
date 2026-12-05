@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from unittest.mock import AsyncMock, create_autospec, patch
 from uuid import UUID
 
@@ -104,7 +104,7 @@ def _owner_setup():
     handle, token = codec.issue_parent(
         reservation=parent_reservation,
         gateway_model=PARENT_MODEL,
-        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
     service = create_autospec(AccountingService, instance=True, spec_set=True)
     service.begin_deep_research_parent.return_value = (handle, token)
@@ -158,7 +158,7 @@ def _request_setup() -> tuple[
     handle, token = DeepResearchContextTokenCodec.create_process_local().issue_parent(
         reservation=parent_reservation,
         gateway_model=PARENT_MODEL,
-        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
     )
     seal = DeepResearchChildSeal(
         receipts=(_accepted_receipt("child-event"),),
@@ -253,7 +253,7 @@ def test_begin_returns_signed_opaque_token_without_raw_api_key() -> None:
     assert issued == token
     assert issued.startswith("dr1.")
     assert RAW_API_KEY not in issued
-    assert codec.decode(issued, now=datetime.now(timezone.utc)) == handle.delegated_identity
+    assert codec.decode(issued, now=datetime.now(UTC)) == handle.delegated_identity
     assert owner.token == issued
     service.begin_deep_research_parent.assert_called_once_with(
         handle.reservation,

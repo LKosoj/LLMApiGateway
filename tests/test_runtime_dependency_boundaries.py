@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 import subprocess
+import sys
 import textwrap
 from pathlib import Path
 
@@ -12,7 +13,9 @@ import tests.runtime_dependency_boundary as boundary
 from tests.runtime_boundary_subprocess import assert_fresh_import_order
 from tests.runtime_dependency_boundary import (
     BoundaryViolation,
+    analyze_db_http_imports_source,
     analyze_runtime_dependency_source,
+    find_db_http_import_violations,
     find_runtime_dependency_boundary_violations,
 )
 
@@ -115,6 +118,14 @@ def test_current_foundational_targets_have_zero_violations() -> None:
             "llm_gateway_core.db.rejections_db",
             "llm_gateway_core.services.runtime_config",
         ),
+        (
+            "llm_gateway_core.services.runtime_config",
+            "llm_gateway_core.services.rejection_audit",
+        ),
+        (
+            "llm_gateway_core.services.rejection_audit",
+            "llm_gateway_core.services.runtime_config",
+        ),
     ],
 )
 def test_foundational_import_orders_are_fresh_and_hermetic(
@@ -149,3 +160,75 @@ def test_import_probe_is_isolated_and_rejects_stderr(
     assert "-I" in command
     assert calls[0][1]["env"] == {}
     assert calls[0][1]["timeout"] == 7
+
+
+def _http_import_violations(source: str) -> tuple[BoundaryViolation, ...]:
+    return analyze_db_http_imports_source(textwrap.dedent(source).lstrip("\n"), filename="mutation.py")
+
+
+@pytest.mark.parametrize(
+    "source, field",
+    [
+        pytest.param("from fastapi import Request", "fastapi", id="from-fastapi"),
+        pytest.param("import fastapi.responses", "fastapi.responses", id="import-fastapi-submodule"),
+        pytest.param("import starlette.requests", "starlette.requests", id="import-starlette"),
+        pytest.param("from starlette.datastructures import URL", "starlette.datastructures", id="from-starlette"),
+        pytest.param(
+            "from ..utils.client_ip import get_client_ip", "utils.client_ip", id="client-ip-helper"
+        ),
+        pytest.param("from ..utils import client_ip", "utils.client_ip", id="client-ip-module"),
+        pytest.param(
+            "from ..utils.usage_tracking import extract_request_x_title",
+            "utils.usage_tracking.extract_request_x_title",
+            id="request-extractor",
+        ),
+        pytest.param(
+            "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from fastapi import Request",
+            "fastapi",
+            id="type-checking-block",
+        ),
+        pytest.param("def f():\n    import starlette\n", "starlette", id="function-local"),
+    ],
+)
+def test_db_http_import_analyzer_reports_http_layer_imports(source: str, field: str) -> None:
+    violations = _http_import_violations(source)
+    assert [violation.field for violation in violations] == [field]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("from ..utils.usage_tracking import FALLBACK_USAGE_SOURCE", id="usage-constant"),
+        pytest.param("import aiosqlite", id="aiosqlite"),
+        pytest.param("from .write_batcher import WriteBatcher", id="sibling"),
+        pytest.param("import fastapi_extra", id="similar-prefix"),
+    ],
+)
+def test_db_http_import_analyzer_allows_non_http_imports(source: str) -> None:
+    assert _http_import_violations(source) == ()
+
+
+def test_db_package_has_no_direct_http_imports() -> None:
+    assert find_db_http_import_violations(REPO_ROOT) == ()
+
+
+def test_rejections_db_does_not_load_http_framework_transitively() -> None:
+    script = (
+        "import sys\n"
+        # Reuse the parent's import path so third-party deps (aiosqlite) resolve
+        # even when they come from PYTHONPATH, which ``-I`` ignores.
+        f"sys.path[:0] = {[str(REPO_ROOT), *sys.path]!r}\n"
+        "import llm_gateway_core.db.rejections_db\n"
+        "loaded = sorted(name for name in sys.modules if name.split('.', 1)[0] in ('fastapi', 'starlette'))\n"
+        "assert not loaded, loaded\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", script],
+        cwd=REPO_ROOT,
+        env={},
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

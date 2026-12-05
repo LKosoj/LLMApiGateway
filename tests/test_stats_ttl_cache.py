@@ -6,7 +6,7 @@ re-querying the database, while different periods do not interfere.
 import unittest
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, contextmanager
-from datetime import timezone
+from datetime import UTC
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -128,8 +128,8 @@ class StatsTtlCacheTests(unittest.TestCase):
         self.assertEqual(r2.json(), r3.json())
         self.assertEqual(len(db.aggregated_calls), 1)
         _, start_date, end_date, _ = db.aggregated_calls[0]
-        self.assertIs(start_date.tzinfo, timezone.utc)
-        self.assertIs(end_date.tzinfo, timezone.utc)
+        self.assertIs(start_date.tzinfo, UTC)
+        self.assertIs(end_date.tzinfo, UTC)
 
     def test_usage_stats_different_periods_cached_independently(self):
         db = _CountingTokensUsageDB()
@@ -166,8 +166,8 @@ class StatsTtlCacheTests(unittest.TestCase):
         self.assertEqual(r1.json(), r2.json())
         self.assertEqual(len(fallback_db.aggregated_calls), 1)
         _, start_date, end_date = fallback_db.aggregated_calls[0]
-        self.assertIs(start_date.tzinfo, timezone.utc)
-        self.assertIs(end_date.tzinfo, timezone.utc)
+        self.assertIs(start_date.tzinfo, UTC)
+        self.assertIs(end_date.tzinfo, UTC)
 
     def test_analytics_dashboard_repeated_calls_within_ttl_hit_cache_and_isolate_filters(self):
         from tests.test_stats_api import (

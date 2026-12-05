@@ -220,6 +220,11 @@
       "hint": "Format: JSON5 object. Unknown alias targets and invalid pools fail closed on save."
     }
   },
+  "strategy": {
+    "ordered": "ordered — config order",
+    "fastest": "fastest — lowest latency",
+    "cheapest": "cheapest — lowest price"
+  },
   "fields": {
     "provider": "Provider",
     "model": "Model",
@@ -259,12 +264,14 @@
     "usageCostCurrency": "Usage Cost Currency",
     "usageCostExchange": "Currency Units per USD",
     "proxyOptional": "Proxy (optional)",
+    "promptCache": "Prompt Cache",
     "modelsMetadata": "Models Metadata (JSON)",
     "availableModels": "Available Models (optional)",
     "routingPolicy": "Routing Policy (JSON)",
     "upstreamKeyPools": "Upstream Key Pools (JSON)",
     "costPerRequest": "Cost per successful request (USD)",
     "maxAttempts": "Max Total Attempts (chain budget)",
+    "strategy": "Model Selection Strategy",
     "searchModel": "Search Model",
     "readModel": "Read Model",
     "rerankModel": "Rerank Model",
@@ -298,6 +305,7 @@
     "stripThink": "Strip think tags from replies",
     "compressTools": "Compress tool result outputs (RTK)",
     "toolCallRescue": "Rescue inline tool-call text into structured calls",
+    "validateResponseSchema": "Validate the answer against the request JSON schema",
     "switchOnLeadingIdeograph": "Switch away on an ideograph or a mixed-alphabet word",
     "contextOverflow": "Context Overflow Fallback",
     "contextOverflowEnable": "Enable dedicated fallback for context overflow errors",
@@ -305,6 +313,8 @@
     "fusionFull": "Return full panel answers and analysis by default"
   },
   "hints": {
+    "strategy": "ordered: config order; fastest: lowest measured latency first; cheapest: lowest expected request price first (needs input_rate/output_rate for every model).",
+    "strategyRotateConflict": "A strategy other than ordered is incompatible with model rotation.",
     "contextOverflow": "Used only when the provider reports that the current model ran out of context window.",
     "cost": "Saved accounting policy: empty selects 0.1 USD. Endpoint billing remains unchanged until the durable accounting cutover.",
     "upstreamLimits": "Per-model upstream quota ledger",
@@ -358,7 +368,8 @@
     "tpm": "Prompt and completion tokens per minute allowed per upstream key. Leave empty to disable this cap.",
     "tpd": "Prompt and completion tokens per day allowed per upstream key. Leave empty to disable this cap.",
     "maxConcurrency": "Maximum simultaneous upstream requests for one provider key, shared by all chat models. Leave empty to disable this cap.",
-    "switchOnLeadingIdeograph": "Chat only. An ideograph in the first chunk skips this provider. A mixed-alphabet word does the same when it is already in the first chunk. If a later stream chunk completes that word, the stream fails with an error."
+    "switchOnLeadingIdeograph": "Chat only. An ideograph in the first chunk skips this provider. A mixed-alphabet word does the same when it is already in the first chunk. If a later stream chunk completes that word, the stream fails with an error.",
+    "promptCache": "Chat only. auto adds cache_control markers (last tool, last system block, last user or tool message) when the client sent none and the prompt is about 1024+ tokens. Works for anthropic providers and for OpenRouter (openrouter.ai) models anthropic/* and google/gemini*; on OpenRouter other models are left as is. Override per model with \"prompt_cache\" in Models Metadata."
   },
   "placeholders": {
     "chooseGatewayModel": "Select a gateway model",
@@ -375,6 +386,7 @@
     "retryCount": "Retry count",
     "unlimited": "No limit",
     "chooseApiType": "Choose API type",
+    "promptCacheDefault": "Not set (off)",
     "contextWindow": "e.g. 128000",
     "routerRoutingPolicy": "How the selector should compare candidates",
     "routerTargetDescription": "What this target is best at",

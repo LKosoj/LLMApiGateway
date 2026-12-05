@@ -14,9 +14,16 @@ from starlette.requests import ClientDisconnect
 from starlette.responses import Response, StreamingResponse
 
 from llm_gateway_core.api.v1 import chat as chat_api
-from llm_gateway_core.api.v1.chat_accounting import (
+from llm_gateway_core.chat import entrypoints as chat_entrypoints
+from llm_gateway_core.services import request_handler as request_handler_module
+from llm_gateway_core.chat import dispatch as chat_dispatch_module
+from llm_gateway_core.chat.accounting import (
+    CHAT_RESERVATION_RESIZER_STATE_KEY,
     ChatTerminalHandoff,
+    ChatTerminalOwner,
+    get_chat_reservation_owner,
     publish_chat_terminal_observation,
+    take_chat_terminal_owner,
 )
 from llm_gateway_core.middleware.accounting_admission import (
     ACCOUNTING_REQUEST_CONTEXT_STATE_KEY,
@@ -25,12 +32,15 @@ from llm_gateway_core.middleware.accounting_admission import (
 from llm_gateway_core.middleware.chat_logging import (
     prepare_chat_response_observation,
 )
+from llm_gateway_core.chat import stream_observer
 from llm_gateway_core.middleware import chat_logging
 from llm_gateway_core.middleware.response_observation import (
     ResponseObservationMiddleware,
     response_observation_published,
 )
 from llm_gateway_core.services.accounting import (
+    AccountingError,
+    AccountingErrorCode,
     AccountingReceipt,
     AccountingReservation,
     AccountingUsage,
@@ -45,9 +55,18 @@ from llm_gateway_core.services.chat_accounting import ChatTerminalObservation
 from llm_gateway_core.services.chat_accounting import ObservedChatResponse
 from llm_gateway_core.services.fusion_keepalive import FusionKeepaliveJsonResponse
 from llm_gateway_core.services.stream_observation import SSEFramer
-from llm_gateway_core.services.request_handler import _OwnedStreamingResponse, _StreamResourceOwner
+from llm_gateway_core.services.request_handler import (
+    RequestErrorDetail,
+    _OwnedStreamingResponse,
+    _StreamResourceOwner,
+)
 from llm_gateway_core.services.upstream_routing_state import UpstreamRoutingState
-from llm_gateway_core.utils.usage_tracking import ModelCostRates, build_model_cost_rate_registry, estimate_prompt_tokens
+from llm_gateway_core.utils.usage_tracking import (
+    ModelCostRates,
+    _resolve_encoding,
+    build_model_cost_rate_registry,
+    estimate_prompt_tokens,
+)
 from tests._async_compat import run_async
 from tests.runtime_test_support import make_app_services, make_runtime_snapshot
 
@@ -303,17 +322,17 @@ async def _attempt_direct(
     )
     with (
         patch.object(
-            chat_api,
+            chat_entrypoints,
             "resolve_provider_auth_material",
             new=AsyncMock(return_value=auth_material),
         ),
         patch.object(
-            chat_api,
+            chat_entrypoints,
             "make_llm_request",
             new=AsyncMock(return_value=(response_data, None)),
         ),
     ):
-        result, error, _attempt_number = await chat_api._attempt_model_fallback_rule(
+        result, error, _attempt_number = await chat_entrypoints._attempt_model_fallback_rule(
             request,
             object(),
             {"provider-a": _provider_config(provider_type=provider_type)},
@@ -331,6 +350,7 @@ async def _attempt_direct(
             cost_rate_registry={
                 ("provider-a", "model-a"): ModelCostRates(1.0, 2.0),
             },
+            stream_event_max_bytes=1024 * 1024,
         )
     assert error is None
     assert result is not None
@@ -348,7 +368,7 @@ def test_direct_json_publishes_strict_observation_before_client_conversion() -> 
         # The former edge-case fixture used `"choices": []` to stand in for a
         # "successful" non-stream response. On the non-stream path that shape
         # is now itself a degenerate response (see
-        # chat_dispatch.py::detect_degenerate_non_stream_response) and fails
+        # chat/dispatch.py::detect_degenerate_non_stream_response) and fails
         # over instead of reaching accounting, so this test's own invariant —
         # strict observation is published before the response is converted
         # for the client — needs a real choices-shaped payload to exercise.
@@ -566,7 +586,7 @@ def test_fusion_dispatch_uses_observed_result_for_outer_handoff() -> None:
             patch.object(snapshot.fusion_service, "run_observed", new=run_observed),
             patch.object(snapshot.fusion_service, "run", new=run_legacy),
         ):
-            result = await chat_api._dispatch_chat_request(
+            result = await chat_entrypoints._dispatch_chat_request(
                 request,
                 {
                     "model": "gateway-model",
@@ -634,14 +654,14 @@ def test_direct_dispatch_threads_exact_handoff_and_runtime_rates() -> None:
             return public_response, None, 2
 
         with (
-            patch.object(chat_api, "_attempt_model_fallback_rule", new=attempt),
+            patch.object(chat_entrypoints, "_attempt_model_fallback_rule", new=attempt),
             patch.object(
                 chat_api.settings,
                 "stream_event_max_bytes",
                 services.stream_event_max_bytes + 1,
             ),
         ):
-            result = await chat_api._dispatch_chat_request(
+            result = await chat_entrypoints._dispatch_chat_request(
                 request,
                 {
                     "model": "gateway-model",
@@ -674,15 +694,15 @@ def test_local_stream_failure_returns_503_without_next_fallback() -> None:
         async def attempt(*_args, **_kwargs):
             nonlocal attempts
             attempts += 1
-            raise chat_api.LocalStreamObservationError(
+            raise request_handler_module.LocalStreamObservationError(
                 "decode_capacity_exhausted"
             )
 
         with (
-            patch.object(chat_api, "_attempt_model_fallback_rule", new=attempt),
+            patch.object(chat_entrypoints, "_attempt_model_fallback_rule", new=attempt),
             pytest.raises(HTTPException) as raised,
         ):
-            await chat_api._dispatch_chat_request(
+            await chat_entrypoints._dispatch_chat_request(
                 request,
                 {
                     "model": "gateway-model",
@@ -732,8 +752,8 @@ def test_stream_without_first_token_falls_back_to_next_model() -> None:
             request.state.llmgateway_provider_model = "model-b"
             return second_response, None, 2
 
-        with patch.object(chat_api, "_attempt_model_fallback_rule", new=attempt):
-            result = await chat_api._dispatch_chat_request(
+        with patch.object(chat_entrypoints, "_attempt_model_fallback_rule", new=attempt):
+            result = await chat_entrypoints._dispatch_chat_request(
                 request,
                 {
                     "model": "gateway-model",
@@ -769,7 +789,7 @@ def test_router_dispatch_uses_observed_result_for_outer_handoff() -> None:
             ),
             patch.object(snapshot.router_model_service, "run", new=run_legacy),
         ):
-            result = await chat_api._dispatch_chat_request(
+            result = await chat_entrypoints._dispatch_chat_request(
                 request,
                 {
                     "model": "gateway-model",
@@ -860,10 +880,10 @@ def test_provider_currency_is_converted_in_chat_and_original_is_reported(stream:
 
         service.commit.side_effect = commit
         with (
-            patch.object(chat_api, "resolve_provider_auth_material", new=AsyncMock(
+            patch.object(chat_entrypoints, "resolve_provider_auth_material", new=AsyncMock(
                 return_value=SimpleNamespace(headers={"Authorization": "Bearer test"}, upstream_key_fingerprint=None)
             )),
-            patch.object(chat_api, "make_llm_request", new=AsyncMock(return_value=(response, None))),
+            patch.object(chat_entrypoints, "make_llm_request", new=AsyncMock(return_value=(response, None))),
         ):
             sent = await _run_app(app, request_payload={
                 "model": "gateway-model", "messages": [{"role": "user", "content": "hi"}], "stream": stream,
@@ -918,10 +938,10 @@ def test_paid_empty_completion_and_accepted_fallback_are_billed_and_returned_tog
 
         service.commit.side_effect = commit
         with (
-            patch.object(chat_api, "resolve_provider_auth_material", new=AsyncMock(
+            patch.object(chat_entrypoints, "resolve_provider_auth_material", new=AsyncMock(
                 return_value=SimpleNamespace(headers={"Authorization": "Bearer test"}, upstream_key_fingerprint=None)
             )),
-            patch.object(chat_api, "make_llm_request", new=AsyncMock(side_effect=[(first, None), (second, None)])),
+            patch.object(chat_entrypoints, "make_llm_request", new=AsyncMock(side_effect=[(first, None), (second, None)])),
         ):
             sent = await _run_app(app)
         assert sent[0]["status"] == 200
@@ -986,7 +1006,7 @@ def test_client_json_dialects_commit_typed_handoff_without_legacy_write(
             accounting_handoff.publish(_observation())
             return _openai_json_response()
 
-        with patch.object(chat_api, "_dispatch_chat_request", new=dispatch):
+        with patch.object(chat_entrypoints, "_dispatch_chat_request", new=dispatch):
             sent = await _run_app(
                 app,
                 path=path,
@@ -1056,7 +1076,7 @@ def test_client_sse_dialects_commit_typed_handoff_without_legacy_write(
             accounting_handoff.publish(_observation())
             return _openai_stream_response()
 
-        with patch.object(chat_api, "_dispatch_chat_request", new=dispatch):
+        with patch.object(chat_entrypoints, "_dispatch_chat_request", new=dispatch):
             sent = await _run_app(
                 app,
                 path=path,
@@ -1072,6 +1092,102 @@ def test_client_sse_dialects_commit_typed_handoff_without_legacy_write(
         accounting_service.commit.assert_awaited_once()
         accounting_service.release.assert_not_awaited()
         app.state.services.tokens_usage_db.insert_usage.assert_not_called()
+
+    run_async(scenario())
+
+
+def test_truncated_anthropic_upstream_stream_commits_estimated_partial() -> None:
+    """An Anthropic upstream that drops mid-stream is an error for the client
+    and a partial (estimated) charge, not a full charge and not a release."""
+
+    async def scenario() -> None:
+        app, accounting_service, _events = _app()
+        _install_chat_routes(app)
+        committed: list = []
+
+        async def commit(_reservation, event):
+            committed.append(event)
+            return _receipt(event)
+
+        accounting_service.commit.side_effect = commit
+
+        async def upstream_body() -> AsyncIterator[bytes]:
+            yield (
+                b'event: message_start\ndata: {"type":"message_start","message":'
+                b'{"model":"model-a","usage":{"input_tokens":2,"output_tokens":0}}}\n\n'
+                b'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,'
+                b'"delta":{"type":"text_delta","text":"partial answer chunk"}}\n\n'
+            )
+
+        auth_material = SimpleNamespace(
+            headers={"Authorization": "Bearer upstream-secret"},
+            upstream_key_fingerprint=None,
+        )
+
+        async def dispatch(
+            request: Request,
+            payload: dict,
+            *,
+            enforce_model_access: bool = True,
+            accounting_handoff: ChatTerminalHandoff | None = None,
+        ):
+            with (
+                patch.object(
+                    chat_entrypoints,
+                    "resolve_provider_auth_material",
+                    new=AsyncMock(return_value=auth_material),
+                ),
+                patch.object(
+                    chat_entrypoints,
+                    "make_llm_request",
+                    new=AsyncMock(return_value=(_owned_test_stream(upstream_body()), None)),
+                ),
+            ):
+                result, error, _attempt_number = await chat_entrypoints._attempt_model_fallback_rule(
+                    request,
+                    object(),
+                    {"provider-a": _provider_config(provider_type="anthropic")},
+                    "gateway-model",
+                    payload,
+                    {"provider": "provider-a", "model": "model-a"},
+                    True,
+                    proxy_http_clients={},
+                    upstream_routing_state=UpstreamRoutingState(),
+                    chat_accounting_handoff=accounting_handoff,
+                    cost_rate_registry={
+                        ("provider-a", "model-a"): ModelCostRates(1.0, 2.0),
+                    },
+                    stream_event_max_bytes=1024 * 1024,
+                )
+            assert error is None
+            return result
+
+        with patch.object(chat_entrypoints, "_dispatch_chat_request", new=dispatch):
+            sent = await _run_app(
+                app,
+                request_payload={
+                    "model": "gateway-model",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "stream": True,
+                },
+            )
+
+        body = b"".join(
+            message.get("body", b"")
+            for message in sent
+            if message["type"] == "http.response.body"
+        )
+        assert b"partial answer chunk" in body
+        assert b'"code":"upstream_stream_truncated"' in body
+        assert b"[DONE]" not in body
+        accounting_service.commit.assert_awaited_once()
+        accounting_service.release.assert_not_awaited()
+        usage = committed[0].usage
+        # The OpenAI client dialect carries no usage before the terminal chunk,
+        # so the prompt side is the local estimate, as on a client disconnect.
+        assert usage.is_estimated is True
+        assert usage.prompt_tokens > 0
+        assert usage.completion_tokens > 0
 
     run_async(scenario())
 
@@ -1094,7 +1210,7 @@ def test_chat_observability_is_logging_only() -> None:
     }
 
     with patch.object(chat_logging.settings, "log_chat_messages", False):
-        chat_logging.record_chat_observability(
+        stream_observer.record_chat_observability(
             {},
             '{"model":"gateway-model"}',
             "ok",
@@ -1486,7 +1602,7 @@ def test_early_chat_4xx_without_body_read_preserves_response_and_releases() -> N
                 media_type="application/json",
             )
 
-        with patch.object(chat_logging, "record_chat_observability"):
+        with patch.object(stream_observer, "record_chat_observability"):
             sent = await _run_app(app)
 
         response_start = next(
@@ -1798,5 +1914,283 @@ def test_response_observation_send_failure_commits_already_available_usage(
         # already holds a complete observation, so both cases must commit it.
         accounting_service.commit.assert_awaited_once()
         accounting_service.release.assert_not_awaited()
+
+    run_async(scenario())
+
+
+class _RecordingResizeService:
+    """Accounting double that records resize calls in order with upstream calls."""
+
+    def __init__(self, events: list, *, exhausted: bool = False) -> None:
+        self.events = events
+        self.exhausted = exhausted
+
+    def resize_reservation(self, reservation, *, estimate_usd, minimum_usd):
+        self.events.append(("resize", estimate_usd, minimum_usd))
+        if self.exhausted:
+            raise AccountingError(AccountingErrorCode.BUDGET_EXHAUSTED)
+        return estimate_usd
+
+
+_RESIZE_BODY = {
+    "model": "gateway-model",
+    "messages": [{"role": "user", "content": "hi"}],
+}
+_EXPENSIVE = ModelCostRates(100.0, 200.0)
+_CHEAP = ModelCostRates(1.0, 2.0)
+
+
+def _resize_dispatch_request(
+    events: list,
+    *,
+    exhausted: bool = False,
+    api_key_id: int | None = 7,
+    fallback_models: list[dict] | None = None,
+    fusion: bool = False,
+) -> tuple[Request, object]:
+    request, snapshot = _dispatch_request(fusion=fusion)
+    snapshot = replace(
+        snapshot,
+        cost_rate_registry={
+            ("provider-a", "model-a"): _EXPENSIVE,
+            ("provider-b", "model-b"): _CHEAP,
+        },
+    )
+    request.scope["state"]["runtime_snapshot"] = snapshot
+    loader = snapshot.config_loader
+    loader.providers_config = {
+        "provider-a": _provider_config(),
+        "provider-b": _provider_config(),
+        "provider-c": _provider_config(),
+    }
+    loader.fallback_rules = {
+        "gateway-model": {
+            "fallback_models": fallback_models
+            or [{"provider": "provider-a", "model": "model-a"}],
+            "rotate_models": False,
+        }
+    }
+    context = _context()
+    context = replace(
+        context,
+        reservation=replace(context.reservation, api_key_id=api_key_id),
+    )
+    owner = ChatTerminalOwner(
+        accounting_service=_RecordingResizeService(events, exhausted=exhausted),
+        context=context,
+        cost_rate_registry=snapshot.cost_rate_registry,
+        request=request,
+    )
+    request.scope["state"][CHAT_RESERVATION_RESIZER_STATE_KEY] = owner
+    return request, snapshot
+
+
+async def _dispatch_with_upstream(request: Request, events: list, responses: list):
+    auth_material = SimpleNamespace(
+        headers={"Authorization": "Bearer upstream-secret"},
+        upstream_key_fingerprint=None,
+    )
+
+    async def make_llm_request(_client, url, _headers, payload, *_args, **_kwargs):
+        events.append(("upstream", payload.get("model")))
+        return responses.pop(0)
+
+    with (
+        patch.object(
+            chat_entrypoints,
+            "resolve_provider_auth_material",
+            new=AsyncMock(return_value=auth_material),
+        ),
+        patch.object(chat_entrypoints, "make_llm_request", new=make_llm_request),
+    ):
+        return await chat_entrypoints._dispatch_chat_request(
+            request,
+            dict(_RESIZE_BODY),
+            enforce_model_access=False,
+        )
+
+
+def _expected_estimate(rates: ModelCostRates) -> float:
+    prompt_tokens = estimate_prompt_tokens(_RESIZE_BODY, None)
+    return (prompt_tokens * rates.input_rate + 4096 * rates.output_rate) / 1_000_000
+
+
+def test_attempt_resizes_reservation_before_upstream_call() -> None:
+    async def scenario() -> None:
+        events: list = []
+        request, _snapshot = _resize_dispatch_request(events)
+        result = await _dispatch_with_upstream(
+            request, events, [(_openai_json_response(), None)]
+        )
+
+        assert result["id"] == "chatcmpl-integration"
+        assert [event[0] for event in events] == ["resize", "upstream"]
+        assert events[0][1] == pytest.approx(_expected_estimate(_EXPENSIVE))
+        assert events[0][2] == pytest.approx(0.01)
+
+    run_async(scenario())
+
+
+def test_fallback_chain_resizes_per_attempt_up_and_down() -> None:
+    async def scenario() -> None:
+        events: list = []
+        request, _snapshot = _resize_dispatch_request(
+            events,
+            fallback_models=[
+                {"provider": "provider-a", "model": "model-a"},
+                {"provider": "provider-b", "model": "model-b"},
+            ],
+        )
+        await _dispatch_with_upstream(
+            request,
+            events,
+            [
+                (None, RequestErrorDetail("boom", status_code=500)),
+                (_openai_json_response(), None),
+            ],
+        )
+
+        resizes = [event for event in events if event[0] == "resize"]
+        assert [event[0] for event in events] == ["resize", "upstream", "resize", "upstream"]
+        assert resizes[0][1] == pytest.approx(_expected_estimate(_EXPENSIVE))
+        assert resizes[1][1] == pytest.approx(_expected_estimate(_CHEAP))
+        assert resizes[1][1] < resizes[0][1]
+
+    run_async(scenario())
+
+
+def test_budget_exhausted_on_resize_returns_429_without_upstream_call() -> None:
+    async def scenario() -> None:
+        events: list = []
+        request, _snapshot = _resize_dispatch_request(
+            events,
+            exhausted=True,
+            fallback_models=[
+                {"provider": "provider-a", "model": "model-a"},
+                {"provider": "provider-b", "model": "model-b"},
+            ],
+        )
+        services = request.app.state.services
+        with pytest.raises(HTTPException) as raised:
+            await _dispatch_with_upstream(request, events, [])
+
+        assert raised.value.status_code == 429
+        assert raised.value.detail["code"] == "budget_exhausted"
+        # One resize, no upstream call, next candidate not tried.
+        assert [event[0] for event in events] == ["resize"]
+        services.rejections_db.insert_rejection.assert_called_once()
+        assert (
+            services.rejections_db.insert_rejection.call_args.kwargs["category"]
+            == "budget_exhausted"
+        )
+
+    run_async(scenario())
+
+
+def test_unpriced_model_resizes_to_ceiling() -> None:
+    async def scenario() -> None:
+        events: list = []
+        request, _snapshot = _resize_dispatch_request(
+            events,
+            fallback_models=[{"provider": "provider-c", "model": "model-c"}],
+        )
+        await _dispatch_with_upstream(request, events, [(_openai_json_response(), None)])
+
+        ledger = request.app.state.services.usd_budget_ledger
+        assert events[0] == ("resize", ledger.default_estimate_usd, ledger.admission_floor_usd)
+
+    run_async(scenario())
+
+
+def test_master_reservation_skips_resize_and_token_estimate() -> None:
+    async def scenario() -> None:
+        events: list = []
+        request, _snapshot = _resize_dispatch_request(events, api_key_id=None)
+        with patch.object(
+            chat_dispatch_module,
+            "estimate_prompt_tokens",
+            side_effect=AssertionError("must not tokenize"),
+        ):
+            await _dispatch_with_upstream(
+                request, events, [(_openai_json_response(), None)]
+            )
+
+        assert [event[0] for event in events] == ["upstream"]
+
+    run_async(scenario())
+
+
+def test_fusion_resizes_to_ceiling_before_run() -> None:
+    async def scenario() -> None:
+        events: list = []
+        request, snapshot = _resize_dispatch_request(events, fusion=True)
+        observed = ObservedChatResponse(
+            response={"id": "fusion-result", "choices": [], "usage": {}},
+            observation=_observation(),
+        )
+
+        async def run_observed(**_kwargs):
+            events.append(("fusion",))
+            return observed
+
+        with patch.object(snapshot.fusion_service, "run_observed", new=run_observed):
+            result = await chat_entrypoints._dispatch_chat_request(
+                request,
+                dict(_RESIZE_BODY),
+                enforce_model_access=False,
+                accounting_handoff=ChatTerminalHandoff(),
+            )
+        assert isinstance(result, FusionKeepaliveJsonResponse)
+        ledger = request.app.state.services.usd_budget_ledger
+        assert events == [
+            ("resize", ledger.default_estimate_usd, ledger.admission_floor_usd)
+        ]
+
+    run_async(scenario())
+
+
+def test_take_chat_terminal_owner_publishes_reservation_owner() -> None:
+    request, _snapshot = _dispatch_request()
+    request.scope["state"][ACCOUNTING_REQUEST_CONTEXT_STATE_KEY] = _context()
+
+    owner = take_chat_terminal_owner(request)
+
+    assert request.scope["state"][CHAT_RESERVATION_RESIZER_STATE_KEY] is owner
+    assert get_chat_reservation_owner(request) is owner
+    assert owner.api_key_id == 7
+
+
+def test_chat_reservation_owner_rejects_foreign_state_value() -> None:
+    request, _snapshot = _dispatch_request()
+    assert get_chat_reservation_owner(request) is None
+    request.scope["state"][CHAT_RESERVATION_RESIZER_STATE_KEY] = object()
+    with pytest.raises(AccountingValidationError):
+        get_chat_reservation_owner(request)
+
+
+def test_attempt_resize_tokenizes_with_attempt_model_without_warning(caplog) -> None:
+    # The resolver is memoized per model, so a warning emitted by an earlier test
+    # would hide a regression here.
+    _resolve_encoding.cache_clear()
+
+    async def scenario() -> None:
+        events: list = []
+        request, _snapshot = _resize_dispatch_request(
+            events,
+            fallback_models=[{"provider": "provider-a", "model": "gpt-4o"}],
+        )
+        with caplog.at_level("WARNING", logger="llm_gateway_core.utils.usage_tracking"):
+            await _dispatch_with_upstream(
+                request, events, [(_openai_json_response(), None)]
+            )
+
+        assert [event[0] for event in events] == ["resize", "upstream"]
+        assert request.state.llmgateway_budget_prompt_tokens[1] == "gpt-4o"
+        assert not [
+            record
+            for record in caplog.records
+            if record.name == "llm_gateway_core.utils.usage_tracking"
+            and record.levelname == "WARNING"
+        ]
 
     run_async(scenario())

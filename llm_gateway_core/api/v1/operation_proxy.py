@@ -163,10 +163,10 @@ async def proxy_json_to_downstream(
 
                 async def _stream_body():
                     try:
-                        async for chunk in response.aiter_bytes():
+                        async for chunk in response.aiter_bytes():  # noqa: B023  # generator is returned, the loop ends here
                             yield chunk
                     finally:
-                        await stream_context.__aexit__(None, None, None)
+                        await stream_context.__aexit__(None, None, None)  # noqa: B023  # generator is returned, the loop ends here
 
                 return StreamingResponse(
                     _stream_body(),

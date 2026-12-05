@@ -417,13 +417,6 @@
     "gateway_model_name": "llmgateway/high",
     "fallback_models": [
       {
-        "provider": "freemodel_ant",
-        "model": "claude-opus-5-5",
-        "use_provider_order_as_fallback": false,
-        "custom_body_params": {},
-        "custom_headers": {}
-      },
-      {
         "provider": "agentrouter",
         "model": "gpt-6.2-sol",
         "use_provider_order_as_fallback": false,
@@ -452,14 +445,20 @@
         "provider": "alibaba",
         "model": "qwen4-max",
         "use_provider_order_as_fallback": false,
+        "retry_delay": 1,
+        "retry_count": 3,
         "custom_body_params": {},
-        "custom_headers": {},
+        "custom_headers": {
+          "User-Agent": "OpenClaw-Gateway/1.0",
+          "Referer": "https://openclaw.ai"
+        },
         "supports_vision": true,
         "supports_tools": true,
         "context_window": 1000000,
         "capabilities_autofilled": [
           "context_window",
-          "supports_tools"
+          "supports_tools",
+          "supports_vision"
         ]
       },
       {
@@ -473,28 +472,8 @@
         "context_window": 1000000
       },
       {
-        "provider": "z.ai",
-        "model": "glm-5.4",
-        "use_provider_order_as_fallback": false,
-        "retry_delay": 1,
-        "retry_count": 3,
-        "custom_body_params": {},
-        "custom_headers": {
-          "User-Agent": "OpenClaw-Gateway/1.0",
-          "Referer": "https://openclaw.ai"
-        },
-        "supports_vision": true,
-        "supports_tools": true,
-        "context_window": 1048576,
-        "capabilities_autofilled": [
-          "context_window",
-          "supports_tools",
-          "supports_vision"
-        ]
-      },
-      {
-        "provider": "anymodel",
-        "model": "cx/gpt-6.2-sol",
+        "provider": "openai_codex",
+        "model": "gpt-6.2-sol",
         "use_provider_order_as_fallback": false,
         "custom_body_params": {},
         "custom_headers": {},
@@ -505,6 +484,35 @@
           "context_window",
           "supports_tools",
           "supports_vision"
+        ]
+      },
+      {
+        "provider": "z.ai",
+        "model": "glm-5.4",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {},
+        "custom_headers": {},
+        "supports_vision": true,
+        "supports_tools": true,
+        "context_window": 1048576,
+        "capabilities_autofilled": [
+          "context_window",
+          "supports_tools",
+          "supports_vision"
+        ]
+      },
+      {
+        "provider": "minimax",
+        "model": "MiniMax-M4",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {},
+        "custom_headers": {},
+        "supports_vision": true,
+        "supports_tools": true,
+        "context_window": 1000000,
+        "capabilities_autofilled": [
+          "context_window",
+          "supports_tools"
         ]
       },
       {

@@ -21,6 +21,8 @@
     let identityNameElement = null;
     let identityLogoutButton = null;
     let identityLogoutLabel = null;
+    let identityLogoutAllButton = null;
+    let identityLogoutAllLabel = null;
 
     let sidebarFooter = null;
     let sidebarHeader = null;
@@ -347,7 +349,25 @@
         identityLogoutLabel.className = 'gateway-identity-logout-label';
         identityLogoutButton.append(identityLogoutIcon, identityLogoutLabel);
 
-        identityContainer.append(identityRoleElement, identityNameElement, identityLogoutButton);
+        identityLogoutAllButton = document.createElement('button');
+        identityLogoutAllButton.type = 'button';
+        identityLogoutAllButton.className = 'gateway-identity-logout gateway-identity-logout-all';
+        identityLogoutAllButton.setAttribute('data-gateway-identity-logout-all', '');
+        identityLogoutAllButton.hidden = true;
+        identityLogoutAllButton.addEventListener('click', () => {
+            if (!global.confirm(i18n.t('common:identity.logoutAllConfirm'))) return;
+            void auth.logoutAll();
+        });
+        identityLogoutAllLabel = document.createElement('span');
+        identityLogoutAllLabel.className = 'gateway-identity-logout-label';
+        identityLogoutAllButton.append(identityLogoutAllLabel);
+
+        identityContainer.append(
+            identityRoleElement,
+            identityNameElement,
+            identityLogoutButton,
+            identityLogoutAllButton,
+        );
         sidebarFooter.appendChild(identityContainer);
         return identityContainer;
     }
@@ -372,6 +392,10 @@
         const logoutLabel = i18n.t('common:identity.logout');
         identityLogoutLabel.textContent = logoutLabel;
         identityLogoutButton.setAttribute('aria-label', logoutLabel);
+        const logoutAllLabel = i18n.t('common:identity.logoutAll');
+        identityLogoutAllLabel.textContent = logoutAllLabel;
+        identityLogoutAllButton.setAttribute('aria-label', logoutAllLabel);
+        identityLogoutAllButton.hidden = currentIdentity.role !== 'master';
     }
 
     async function bootstrap() {

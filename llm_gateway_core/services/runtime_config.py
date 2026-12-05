@@ -18,6 +18,7 @@ from ..db.fallback_events_db import FallbackEventsDB
 from ..db.model_rotation_db import ModelRotationDB
 from ..db.rejections_db import RejectionsDB
 from ..db.tokens_usage_db import TokensUsageDB
+from ..db.pdf_jobs_db import PdfJobsDB
 from ..db.video_jobs_db import VideoJobsDB
 from ..db.write_batcher import WriteBatcher
 from ..utils.usage_tracking import ModelCostRates
@@ -44,6 +45,8 @@ from .request_handler import OperationDispatcher
 from .router_model import RouterModelService
 from .stream_observation import StreamObservationCapacity
 from .task_supervisor import TaskSupervisor
+from .ui_session_revocations import UiSessionRevocations
+from .upstream_latency_stats import UpstreamLatencyStats
 from .upstream_routing_state import UpstreamRoutingState
 from .upstream_subscription_quota import UpstreamSubscriptionQuotaService
 from .upload_admission import UploadAdmission
@@ -126,6 +129,7 @@ class AppServices:
     rate_limiter: RateLimiter
     ip_block_guard: IpBlockGuard | None
     upstream_routing_state: UpstreamRoutingState
+    upstream_latency_stats: UpstreamLatencyStats
     upstream_subscription_quota_service: UpstreamSubscriptionQuotaService
     openrouter_free_models_service: OpenRouterFreeModelsService
     fallback_model_eval_service: FallbackModelEvalService
@@ -140,6 +144,8 @@ class AppServices:
     json_response_max_bytes: int
     task_supervisor: TaskSupervisor
     video_jobs_db: VideoJobsDB
+    pdf_jobs_db: PdfJobsDB
+    ui_session_revocations: UiSessionRevocations
 
     def __post_init__(self) -> None:
         if (

@@ -24,6 +24,7 @@ from llm_gateway_core.db.model_rotation_db import ModelRotationDB
 from llm_gateway_core.db.rejections_db import RejectionsDB
 from llm_gateway_core.db.tokens_usage_db import TokensUsageDB
 from llm_gateway_core.db.write_batcher import WriteBatcher
+from llm_gateway_core.db.pdf_jobs_db import PdfJobsDB
 from llm_gateway_core.db.video_jobs_db import VideoJobsDB
 from llm_gateway_core.services.access_control import UsdBudgetLedger
 from llm_gateway_core.services.accounting import AccountingReservation
@@ -56,6 +57,9 @@ from llm_gateway_core.services.stream_observation import (
     StreamObservationCapacity,
 )
 from llm_gateway_core.services.task_supervisor import TaskSupervisor
+from llm_gateway_core.db.ui_sessions_db import UiSessionsDB
+from llm_gateway_core.services.ui_session_revocations import UiSessionRevocations
+from llm_gateway_core.services.upstream_latency_stats import UpstreamLatencyStats
 from llm_gateway_core.services.upstream_routing_state import UpstreamRoutingState
 from llm_gateway_core.services.upstream_subscription_quota import (
     UpstreamSubscriptionQuotaService,
@@ -148,6 +152,12 @@ def make_app_services(**overrides: object) -> AppServices:
         rejections_db = _strict_instance_double(RejectionsDB)
         rejections_db.insert_rejection.return_value = None
         values["rejections_db"] = rejections_db
+    if "ui_session_revocations" not in values:
+        values["ui_session_revocations"] = UiSessionRevocations(
+            _strict_instance_double(UiSessionsDB),
+            generation=0,
+            revoked={},
+        )
 
     default_factories = {
         "runtime_manager": RuntimeGenerationManager,
@@ -158,6 +168,7 @@ def make_app_services(**overrides: object) -> AppServices:
         "fallback_events_db": lambda: _strict_instance_double(FallbackEventsDB),
         "model_rotation_db": lambda: _strict_instance_double(ModelRotationDB),
         "video_jobs_db": lambda: _strict_instance_double(VideoJobsDB),
+        "pdf_jobs_db": lambda: _strict_instance_double(PdfJobsDB),
         "write_batcher": lambda: _strict_instance_double(WriteBatcher),
         "accounting_service": _accounting_service_double,
         "usd_budget_ledger": UsdBudgetLedger,
@@ -165,6 +176,7 @@ def make_app_services(**overrides: object) -> AppServices:
         "rate_limiter": RateLimiter,
         "ip_block_guard": lambda: None,
         "upstream_routing_state": UpstreamRoutingState,
+        "upstream_latency_stats": UpstreamLatencyStats,
         "upstream_subscription_quota_service": lambda: UpstreamSubscriptionQuotaService(
             http_client=http_client  # type: ignore[arg-type]
         ),

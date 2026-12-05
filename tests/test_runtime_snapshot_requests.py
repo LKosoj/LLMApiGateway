@@ -687,7 +687,7 @@ class RuntimeSnapshotMiddlewareTests(unittest.TestCase):
                 messages: list[dict[str, Any]] = []
 
                 async def send(message) -> None:
-                    messages.append(message)
+                    messages.append(message)  # noqa: B023  # closure is used only in this iteration
 
                 await RuntimeSnapshotMiddleware(downstream)(
                     scope, _unused_receive, send

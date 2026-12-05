@@ -1,4 +1,7 @@
-"""Narrow buffered and SSE terminal owner for chat accounting."""
+"""Narrow buffered and SSE terminal owner for chat accounting.
+
+Transport-free observation types live separately in ``services/chat_accounting.py``.
+"""
 
 from __future__ import annotations
 
@@ -6,17 +9,17 @@ import dataclasses
 import json
 import time
 from collections.abc import Awaitable, Callable, Mapping, MutableMapping
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from enum import StrEnum
 
 from fastapi import Request
 
-from ...middleware.accounting_admission import (
+from ..middleware.accounting_admission import (
     AccountingRequestContext,
     get_accounting_request_context,
     take_accounting_request_context,
 )
-from ...middleware.response_observation import (
+from ..middleware.response_observation import (
     ResponseFinalizer,
     ResponseObservation,
     ResponseStart,
@@ -24,22 +27,22 @@ from ...middleware.response_observation import (
     TerminalSignal,
     TransportResult,
 )
-from ...services.accounting import (
+from ..services.accounting import (
     AccountingError,
     AccountingErrorCode,
     AccountingReceipt,
     AccountingValidationError,
     BillingComponent,
 )
-from ...services.accounting_service import AccountingService
-from ...services.chat_accounting import (
+from ..services.accounting_service import AccountingService
+from ..services.chat_accounting import (
     ChatTerminalObservation,
     build_chat_accounting_event,
 )
-from ...services.fusion_keepalive import json_keepalive_enabled
-from ...services.runtime_config import AppServices, RuntimeSnapshot
-from ...services.stream_observation import SSEEvent, parse_sse_json
-from ...utils.usage_tracking import (
+from ..services.fusion_keepalive import json_keepalive_enabled
+from ..services.runtime_config import AppServices, RuntimeSnapshot
+from ..services.stream_observation import SSEEvent, parse_sse_json
+from ..utils.usage_tracking import (
     ModelCostRates,
     extract_request_client_ip,
     extract_request_fallback_depth,
@@ -49,6 +52,11 @@ from ...utils.usage_tracking import (
 
 
 CHAT_TERMINAL_HANDOFF_STATE_KEY = "llmgateway_chat_terminal_handoff"
+CHAT_RESERVATION_RESIZER_STATE_KEY = "llmgateway_chat_reservation_resizer"
+# Error code the stream converters emit when the upstream stream ended without
+# a terminal event; the terminal owner commits partial usage for it.
+UPSTREAM_STREAM_TRUNCATED_CODE = "upstream_stream_truncated"
+UPSTREAM_STREAM_TRUNCATED_MESSAGE = "Upstream stream ended before completion."
 _EMPTY_HANDOFF = object()
 _CONSUMED_HANDOFF = object()
 
@@ -293,7 +301,7 @@ def _is_error_sse_event(
         # terminal usage-only chunk (`{"choices": [], "usage": {...}}`), which
         # would otherwise be misclassified as an upstream error and drop the
         # only carrier of real usage. The client-facing twin
-        # `_is_openai_stream_error_chunk` in chat_streaming.py now applies the
+        # `_is_openai_stream_error_chunk` in chat/streaming.py now applies the
         # same value check, so the accounting boundary and the SSE converters
         # agree that this chunk is a successful terminal, not an error.
         return payload.get("error") is not None and not payload.get("choices")
@@ -309,6 +317,25 @@ def _is_error_sse_event(
     if event_type == error_name and event.event not in {None, error_name}:
         raise AccountingValidationError
     return event_type == error_name
+
+
+def _is_truncated_stream_error_event(
+    event: SSEEvent,
+    dialect: ChatStreamDialect,
+) -> bool:
+    """Error event the gateway's converters emit when the upstream stream ended without a terminal."""
+    try:
+        payload = parse_sse_json(event)
+    except (TypeError, ValueError, RecursionError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    if dialect is ChatStreamDialect.RESPONSES:
+        response = payload.get("response")
+        error = response.get("error") if isinstance(response, dict) else None
+    else:
+        error = payload.get("error")
+    return isinstance(error, dict) and error.get("code") == UPSTREAM_STREAM_TRUNCATED_CODE
 
 
 class ChatTerminalOwner:
@@ -327,6 +354,7 @@ class ChatTerminalOwner:
         "_state",
         "_stream_error_seen",
         "_stream_dialect",
+        "_stream_truncated",
     )
 
     def __init__(
@@ -349,6 +377,7 @@ class ChatTerminalOwner:
         self._state = _OwnerState.OPEN
         self._stream_error_seen = False
         self._stream_dialect: ChatStreamDialect | None = None
+        self._stream_truncated = False
 
     @property
     def accounting_service(self) -> AccountingService:
@@ -368,9 +397,22 @@ class ChatTerminalOwner:
             raise AccountingValidationError
         return self._gateway_model
 
+    @property
+    def api_key_id(self) -> int | None:
+        return self._context.reservation.api_key_id
+
     def _require_open(self) -> None:
         if self._state is not _OwnerState.OPEN:
             raise AccountingValidationError
+
+    def resize_reservation(self, *, estimate_usd: float, minimum_usd: float) -> float:
+        """Re-target the live budget hold before one upstream attempt."""
+        self._require_open()
+        return self._accounting_service.resize_reservation(
+            self._context.reservation,
+            estimate_usd=estimate_usd,
+            minimum_usd=minimum_usd,
+        )
 
     def _bind_request(
         self,
@@ -411,7 +453,7 @@ class ChatTerminalOwner:
             self._context,
             observation,
             gateway_model=self.gateway_model,
-            occurred_at=datetime.now(timezone.utc),
+            occurred_at=datetime.now(UTC),
             duration_ms=duration_ms,
         )
         event = dataclasses.replace(
@@ -530,6 +572,8 @@ class ChatTerminalOwner:
                     else TerminalReason.PROTOCOL_ERROR
                 )
             if error_event:
+                if _is_truncated_stream_error_event(event, dialect):
+                    self._stream_truncated = True
                 if dialect is not ChatStreamDialect.RESPONSES:
                     return TerminalReason.UPSTREAM_ERROR
                 self._stream_error_seen = True
@@ -574,7 +618,10 @@ class ChatTerminalOwner:
                     pass
                 raise
         if (
-            signal.reason in (TerminalReason.CLIENT_DISCONNECT, TerminalReason.CANCELLED)
+            (
+                signal.reason in (TerminalReason.CLIENT_DISCONNECT, TerminalReason.CANCELLED)
+                or (signal.reason is TerminalReason.UPSTREAM_ERROR and self._stream_truncated)
+            )
             and isinstance(start, ResponseStart)
             and start.status_code < 400
         ):
@@ -649,12 +696,25 @@ def take_chat_terminal_owner(request: Request) -> ChatTerminalOwner:
     taken = take_accounting_request_context(request.scope)
     if taken is not context:
         raise AccountingValidationError
-    return ChatTerminalOwner(
+    owner = ChatTerminalOwner(
         accounting_service=services.accounting_service,
         context=context,
         cost_rate_registry=snapshot.cost_rate_registry,
         request=request,
     )
+    # Request state is shared by nested dispatches (router, web search).
+    request.scope["state"][CHAT_RESERVATION_RESIZER_STATE_KEY] = owner
+    return owner
+
+
+def get_chat_reservation_owner(request: Request) -> ChatTerminalOwner | None:
+    """Return the chat owner that can resize the budget hold, if any."""
+    owner = getattr(request.state, CHAT_RESERVATION_RESIZER_STATE_KEY, None)
+    if owner is None:
+        return None
+    if not isinstance(owner, ChatTerminalOwner):
+        raise AccountingValidationError
+    return owner
 
 
 def bind_chat_request(

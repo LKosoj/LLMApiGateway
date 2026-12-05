@@ -11,16 +11,16 @@ import asyncio
 import json
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.responses import StreamingResponse
 
-from llm_gateway_core.api.v1 import chat as chat_api
-from llm_gateway_core.api.v1.chat_accounting import ChatStreamDialect, _is_error_sse_event
-from llm_gateway_core.api.v1.chat_streaming import (
+from llm_gateway_core.chat import entrypoints as chat_entrypoints
+from llm_gateway_core.chat.accounting import ChatStreamDialect, _is_error_sse_event
+from llm_gateway_core.chat.streaming import (
     _anthropic_stream_to_openai,
     _DirectChatStreamObservationBuilder,
     _is_openai_stream_error_chunk,
@@ -85,13 +85,13 @@ def test_streaming_request_forces_include_usage_stream_option() -> None:
         make_llm_request_mock = AsyncMock(return_value=({"ok": True}, None))
         with (
             patch.object(
-                chat_api,
+                chat_entrypoints,
                 "resolve_provider_auth_material",
                 new=AsyncMock(return_value=auth_material),
             ),
-            patch.object(chat_api, "make_llm_request", new=make_llm_request_mock),
+            patch.object(chat_entrypoints, "make_llm_request", new=make_llm_request_mock),
         ):
-            result, error, _attempt_number = await chat_api._attempt_model_fallback_rule(
+            result, error, _attempt_number = await chat_entrypoints._attempt_model_fallback_rule(
                 request,
                 object(),
                 {"provider-a": _provider_config(provider_type="openai")},
@@ -332,7 +332,7 @@ def test_background_drain_does_not_retrip_service_for_already_quarantined_key() 
         for iteration in range(1, 6):
             before = source.list_calls
             service._projector_wake.set()
-            await _wait_until(lambda: source.list_calls > before)
+            await _wait_until(lambda: source.list_calls > before)  # noqa: B023  # closure is used only in this iteration
 
             snapshot = service.health_snapshot()
             assert snapshot.state is AccountingHealthState.RUNNING, iteration
@@ -474,7 +474,7 @@ def test_accounting_event_persists_usage_source_fingerprint_and_title(
             is_estimated=True,
         ),
         cost_source=CostSource.UPSTREAM,
-        occurred_at=datetime(2026, 7, 13, 10, 0, tzinfo=timezone.utc),
+        occurred_at=datetime(2026, 7, 13, 10, 0, tzinfo=UTC),
         upstream_key_fingerprint="fingerprint-abc",
         x_title="My App",
     )
@@ -518,7 +518,7 @@ def test_accounting_event_persists_and_rereads_cost_unavailable_flag(
             cost_unavailable=True,
         ),
         cost_source=CostSource.TOKEN_REGISTRY,
-        occurred_at=datetime(2026, 7, 13, 10, 0, tzinfo=timezone.utc),
+        occurred_at=datetime(2026, 7, 13, 10, 0, tzinfo=UTC),
     )
 
     db.accept_accounting_event(event)
@@ -809,7 +809,7 @@ def test_responses_stream_builder_estimates_partial_from_function_call_arguments
 
 
 def _sse_line(payload: dict) -> bytes:
-    return f"data: {json.dumps(payload, separators=(',', ':'))}\n\n".encode("utf-8")
+    return f"data: {json.dumps(payload, separators=(',', ':'))}\n\n".encode()
 
 
 def _collect_responses_events(result: StreamingResponse) -> list[dict]:
@@ -931,3 +931,161 @@ def test_anthropic_converter_null_error_terminal_usage_completes_with_real_usage
     message_delta = [event for event in events if event["event"] == "message_delta"][-1]
     assert message_delta["data"]["usage"]["input_tokens"] == 10
     assert message_delta["data"]["usage"]["output_tokens"] == 5
+
+
+# --- T1: an upstream stream that ended without a terminal event commits partial
+#         usage (estimated prompt + delivered text), not full and not zero. ------
+
+
+_TRUNCATED_OPENAI_ERROR = (
+    '{"error":{"message":"Upstream stream ended before completion.",'
+    '"type":"server_error","code":"upstream_stream_truncated"}}'
+)
+
+
+def _truncation_scenario(dialect: ChatStreamDialect, *, estimated_prompt_tokens: int = 8):
+    _, services, snapshot, _owner, handoff, observation = _build_observation(
+        streaming=True,
+        dialect=dialect,
+    )
+    builder = _DirectChatStreamObservationBuilder(
+        dialect=dialect,
+        provider="provider-a",
+        model="model-a",
+        cost_rate_registry=snapshot.cost_rate_registry,
+        estimated_prompt_tokens=estimated_prompt_tokens,
+    )
+    handoff.publish_stream_observer(builder.observe, build_partial=builder.build_partial)
+    captured_events: list = []
+
+    async def commit(_reservation, event):
+        captured_events.append(event)
+        return AccountingReceipt(
+            source_status=SourceStatus.ACCEPTED,
+            projection_status=ProjectionStatus.APPLIED,
+            event_id=event.event_id,
+            billing_fingerprint=event.billing_fingerprint,
+            usage_row_id=1,
+        )
+
+    services.accounting_service.commit.side_effect = commit
+    return services, observation, captured_events
+
+
+def test_truncated_openai_stream_commits_estimated_partial() -> None:
+    async def scenario() -> None:
+        services, observation, captured_events = _truncation_scenario(ChatStreamDialect.OPENAI)
+        start = _start(200, WireMode.SSE)
+        delta = SSEEvent('{"choices":[{"delta":{"content":"partial answer chunk"}}]}')
+        assert observation.classify_sse(start, delta) is None
+        assert (
+            observation.classify_sse(start, SSEEvent(_TRUNCATED_OPENAI_ERROR))
+            is TerminalReason.UPSTREAM_ERROR
+        )
+
+        await observation.finalizer.finalize(TerminalSignal(TerminalReason.UPSTREAM_ERROR, start))
+
+        services.accounting_service.commit.assert_awaited_once()
+        services.accounting_service.release.assert_not_awaited()
+        usage = captured_events[0].usage
+        assert usage.is_estimated is True
+        assert usage.completion_tokens > 0
+        assert usage.prompt_tokens == 8
+
+    run_async(scenario())
+
+
+def test_truncated_anthropic_stream_commits_partial_with_real_input_tokens() -> None:
+    async def scenario() -> None:
+        services, observation, captured_events = _truncation_scenario(ChatStreamDialect.ANTHROPIC)
+        start = _start(200, WireMode.SSE)
+        events = (
+            SSEEvent(
+                '{"type":"message_start","message":{"usage":{"input_tokens":12,"output_tokens":0}}}',
+                event="message_start",
+            ),
+            SSEEvent(
+                '{"type":"content_block_delta","index":0,'
+                '"delta":{"type":"text_delta","text":"partial answer chunk"}}',
+                event="content_block_delta",
+            ),
+        )
+        for event in events:
+            assert observation.classify_sse(start, event) is None
+        error = SSEEvent(
+            '{"type":"error","error":{"type":"api_error",'
+            '"message":"Upstream stream ended before completion.","code":"upstream_stream_truncated"}}',
+            event="error",
+        )
+        assert observation.classify_sse(start, error) is TerminalReason.UPSTREAM_ERROR
+
+        await observation.finalizer.finalize(TerminalSignal(TerminalReason.UPSTREAM_ERROR, start))
+
+        services.accounting_service.commit.assert_awaited_once()
+        services.accounting_service.release.assert_not_awaited()
+        assert captured_events[0].usage.prompt_tokens == 12
+        assert captured_events[0].usage.completion_tokens > 0
+
+    run_async(scenario())
+
+
+def test_truncated_responses_stream_commits_partial() -> None:
+    async def scenario() -> None:
+        services, observation, captured_events = _truncation_scenario(ChatStreamDialect.RESPONSES)
+        start = _start(200, WireMode.SSE)
+        delta = SSEEvent('{"type":"response.output_text.delta","delta":"partial answer chunk"}')
+        assert observation.classify_sse(start, delta) is None
+        failed = SSEEvent(
+            '{"type":"response.failed","response":{"status":"failed",'
+            '"error":{"code":"upstream_stream_truncated","message":"Upstream stream ended before completion."}}}'
+        )
+        assert observation.classify_sse(start, failed) is None
+        assert (
+            observation.classify_sse(start, SSEEvent("[DONE]", done=True))
+            is TerminalReason.UPSTREAM_ERROR
+        )
+
+        await observation.finalizer.finalize(TerminalSignal(TerminalReason.UPSTREAM_ERROR, start))
+
+        services.accounting_service.commit.assert_awaited_once()
+        services.accounting_service.release.assert_not_awaited()
+        assert captured_events[0].usage.is_estimated is True
+
+    run_async(scenario())
+
+
+def test_regular_upstream_error_event_still_releases() -> None:
+    async def scenario() -> None:
+        services, observation, _captured = _truncation_scenario(ChatStreamDialect.OPENAI)
+        start = _start(200, WireMode.SSE)
+        delta = SSEEvent('{"choices":[{"delta":{"content":"partial answer chunk"}}]}')
+        assert observation.classify_sse(start, delta) is None
+        error = SSEEvent('{"error":{"message":"boom","type":"server_error"}}')
+        assert observation.classify_sse(start, error) is TerminalReason.UPSTREAM_ERROR
+
+        await observation.finalizer.finalize(TerminalSignal(TerminalReason.UPSTREAM_ERROR, start))
+
+        services.accounting_service.commit.assert_not_awaited()
+        services.accounting_service.release.assert_awaited_once()
+
+    run_async(scenario())
+
+
+def test_truncated_stream_without_any_content_and_zero_prompt_estimate_releases() -> None:
+    async def scenario() -> None:
+        services, observation, _captured = _truncation_scenario(
+            ChatStreamDialect.OPENAI,
+            estimated_prompt_tokens=0,
+        )
+        start = _start(200, WireMode.SSE)
+        assert (
+            observation.classify_sse(start, SSEEvent(_TRUNCATED_OPENAI_ERROR))
+            is TerminalReason.UPSTREAM_ERROR
+        )
+
+        await observation.finalizer.finalize(TerminalSignal(TerminalReason.UPSTREAM_ERROR, start))
+
+        services.accounting_service.commit.assert_not_awaited()
+        services.accounting_service.release.assert_awaited_once()
+
+    run_async(scenario())

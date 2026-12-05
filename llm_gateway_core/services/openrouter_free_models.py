@@ -1,19 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-import ast
 import copy
 import hashlib
 import json
 import logging
 import math
-import os
 import re
 import sys
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
@@ -44,8 +42,7 @@ LITE_EVAL_TIMEOUT_SECONDS = 45.0
 # разобрать без повторного платного прогона.
 LITE_EVAL_RAW_OUTPUT_LIMIT = 500
 CODE_EVAL_TIMEOUT_SECONDS = 2.0
-CODE_EVAL_CPU_LIMIT_SECONDS = 2
-CODE_EVAL_MEMORY_LIMIT_BYTES = 256 * 1024 * 1024
+CODE_EVAL_STDERR_LIMIT_BYTES = 64 * 1024
 
 
 class OpenRouterFreeModelsNotConfigured(RuntimeError):
@@ -1606,75 +1603,58 @@ def _extract_python_code(text: str) -> str:
     return text.strip()
 
 
-def _python_code_safety_error(code: str) -> str | None:
-    if not code.strip():
-        return "empty_code"
+_CODE_EVAL_HARNESS = """
+import json
+import sys
+payload = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+def _short(value):
+    text = str(value)
+    return text if len(text) <= 200 else text[:200] + "..."
+namespace = {}
+exec(compile(payload["code"], "<model_code>", "exec"), namespace)
+fn = namespace.get(payload["function"])
+if not callable(fn):
+    raise AssertionError("missing " + payload["function"])
+for values, expected in payload["tests"]:
+    actual = fn(values)
+    if actual != expected:
+        raise AssertionError(f"{_short(values)}: {_short(actual)} != {_short(expected)}")
+"""
+
+
+async def _kill_code_eval_process(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is None:
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+    async def reap() -> None:
+        # Drain stderr to EOF first: a paused pipe transport with a full buffer can keep wait() pending.
+        if process.stderr is not None:
+            while await process.stderr.read(64 * 1024):
+                pass
+        await process.wait()
+
+    # Shield the reap so a repeated cancel cannot leave the child unreaped.
+    await asyncio.shield(reap())
+
+
+async def _communicate_code_eval(process: asyncio.subprocess.Process, request: bytes) -> bytes:
+    assert process.stdin is not None and process.stderr is not None
     try:
-        tree = ast.parse(code)
-    except SyntaxError:
-        return "syntax_error"
-
-    unsafe_nodes = (
-        ast.AsyncFunctionDef,
-        ast.Attribute,
-        ast.ClassDef,
-        ast.Delete,
-        ast.Global,
-        ast.Import,
-        ast.ImportFrom,
-        ast.Lambda,
-        ast.Nonlocal,
-        ast.Raise,
-        ast.Try,
-        ast.With,
-    )
-    unsafe_calls = {
-        "__import__",
-        "breakpoint",
-        "compile",
-        "delattr",
-        "dir",
-        "eval",
-        "exec",
-        "getattr",
-        "globals",
-        "input",
-        "locals",
-        "open",
-        "setattr",
-        "super",
-        "type",
-        "vars",
-    }
-    for node in ast.walk(tree):
-        if isinstance(node, unsafe_nodes):
-            return f"unsafe_node:{node.__class__.__name__}"
-        if isinstance(node, ast.Name) and node.id.startswith("__"):
-            return f"unsafe_name:{node.id}"
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in unsafe_calls:
-            return f"unsafe_call:{node.func.id}"
-    return None
-
-
-def _code_eval_preexec_fn() -> Callable[[], None] | None:
-    if os.name != "posix":
-        return None
-    try:
-        import resource
-    except ImportError:
-        return None
-
-    def set_resource_limits() -> None:
-        resource.setrlimit(
-            resource.RLIMIT_AS,
-            (CODE_EVAL_MEMORY_LIMIT_BYTES, CODE_EVAL_MEMORY_LIMIT_BYTES),
-        )
-        resource.setrlimit(
-            resource.RLIMIT_CPU,
-            (CODE_EVAL_CPU_LIMIT_SECONDS, CODE_EVAL_CPU_LIMIT_SECONDS),
-        )
-
-    return set_resource_limits
+        process.stdin.write(request)
+        await process.stdin.drain()
+        process.stdin.close()
+    except (BrokenPipeError, ConnectionResetError):
+        # The child exited early; its stderr explains why.
+        pass
+    # Keep at most the stderr limit, but drain the rest so the child is not blocked on the pipe.
+    stderr = bytearray()
+    while chunk := await process.stderr.read(64 * 1024):
+        if len(stderr) < CODE_EVAL_STDERR_LIMIT_BYTES:
+            stderr += chunk[: CODE_EVAL_STDERR_LIMIT_BYTES - len(stderr)]
+    await process.wait()
+    return bytes(stderr)
 
 
 async def _run_code_unit_tests(
@@ -1682,48 +1662,16 @@ async def _run_code_unit_tests(
     function_name: str,
     cases: Sequence[tuple[list[int], int]],
 ) -> tuple[bool, str]:
-    harness = """
-import json
-import sys
-payload = json.loads(sys.stdin.read())
-safe_builtins = {
-    "abs": abs,
-    "bool": bool,
-    "enumerate": enumerate,
-    "int": int,
-    "len": len,
-    "list": list,
-    "max": max,
-    "min": min,
-    "range": range,
-    "sum": sum,
-}
-namespace = {}
-exec(compile(payload["code"], "<model_code>", "exec"), {"__builtins__": safe_builtins}, namespace)
-fn = namespace.get(payload["function"])
-if not callable(fn):
-    raise AssertionError("missing " + payload["function"])
-for values, expected in payload["tests"]:
-    actual = fn(values)
-    if actual != expected:
-        raise AssertionError(f"{values}: {actual} != {expected}")
-"""
-    subprocess_kwargs: dict[str, Any] = {
-        "stdin": asyncio.subprocess.PIPE,
-        "stdout": asyncio.subprocess.PIPE,
-        "stderr": asyncio.subprocess.PIPE,
-    }
-    preexec_fn = _code_eval_preexec_fn()
-    if preexec_fn is not None:
-        subprocess_kwargs["preexec_fn"] = preexec_fn
-
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-I",
         "-S",
         "-c",
-        harness,
-        **subprocess_kwargs,
+        _CODE_EVAL_HARNESS,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.DEVNULL,
+        stderr=asyncio.subprocess.PIPE,
+        env={},
     )
     request = json.dumps({
         "code": code,
@@ -1731,14 +1679,16 @@ for values, expected in payload["tests"]:
         "tests": [[values, expected] for values, expected in cases],
     })
     try:
-        _stdout, stderr = await asyncio.wait_for(
-            process.communicate(request.encode("utf-8")),
+        stderr = await asyncio.wait_for(
+            _communicate_code_eval(process, request.encode("utf-8")),
             timeout=CODE_EVAL_TIMEOUT_SECONDS,
         )
-    except asyncio.TimeoutError:
-        process.kill()
-        await process.wait()
+    except TimeoutError:
+        await _kill_code_eval_process(process)
         return False, "timeout"
+    except BaseException:
+        await _kill_code_eval_process(process)
+        raise
     return process.returncode == 0, stderr.decode("utf-8", errors="replace")
 
 
@@ -1768,7 +1718,7 @@ def _normalize_simple_answer(text: str) -> str:
 
 
 def _task_digest(seed: int, task_id: str) -> bytes:
-    return hashlib.sha256(f"{seed}:{task_id}".encode("utf-8")).digest()
+    return hashlib.sha256(f"{seed}:{task_id}".encode()).digest()
 
 
 def _pick(options: Sequence[Any], digest: bytes, index: int) -> Any:
@@ -1946,24 +1896,20 @@ def _build_code_unit_task(seed: int) -> LiteEvalTaskSpec:
 
     async def grade(content: str) -> LiteEvalTaskResult:
         code = _extract_python_code(content)
-        safety_error = _python_code_safety_error(code)
         details: dict[str, Any] = {
             "function": function_name,
             "codePresent": bool(code.strip()),
-            "safeAst": safety_error is None,
-            "safetyError": safety_error,
             "unitTestsPassed": False,
             "stderr": "",
             "rawOutput": _raw_output(content),
         }
-        if safety_error is None:
+        if details["codePresent"]:
             passed, stderr = await _run_code_unit_tests(code, function_name, cases)
             details["unitTestsPassed"] = passed
             details["stderr"] = stderr[:240]
 
         checks = {
             "codePresent": details["codePresent"],
-            "safeAst": details["safeAst"],
             "unitTestsPassed": details["unitTestsPassed"],
         }
         points = _points_from_checks(200, checks)
@@ -2125,4 +2071,4 @@ def _utc_now_iso(time_func=time.time) -> str:
 
 
 def _timestamp_to_iso(timestamp: float) -> str:
-    return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    return datetime.fromtimestamp(timestamp, tz=UTC).isoformat().replace("+00:00", "Z")

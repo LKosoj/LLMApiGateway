@@ -3,7 +3,7 @@ import logging
 import httpx
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -157,7 +157,7 @@ def _resolve_analytics_window(range_name: str, bucket: str | None) -> tuple[date
             status_code=400,
             detail="bucket must be one of: " + ", ".join(sorted(ANALYTICS_BUCKETS)),
         )
-    end_date = datetime.now(timezone.utc)
+    end_date = datetime.now(UTC)
     return end_date - ANALYTICS_RANGES[range_name], end_date, resolved_bucket
 
 
@@ -272,7 +272,7 @@ async def get_usage_stats_page(request: Request):
         raise
     except Exception as e:
         logging.error(f"Error reading usage stats HTML file: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load usage statistics page.")
+        raise HTTPException(status_code=500, detail="Could not load usage statistics page.") from e
 
 
 @stats_router.get("/ui/overview", response_class=HTMLResponse, tags=["Usage Stats UI"])
@@ -288,7 +288,7 @@ async def get_overview_page(request: Request):
         raise
     except Exception as e:
         logging.error(f"Error reading overview HTML file: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load overview page.")
+        raise HTTPException(status_code=500, detail="Could not load overview page.") from e
 
 
 @stats_router.get("/ui/live", response_class=HTMLResponse, tags=["Usage Stats UI"])
@@ -304,7 +304,7 @@ async def get_live_page(request: Request):
         raise
     except Exception as e:
         logging.error(f"Error reading live HTML file: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load live page.")
+        raise HTTPException(status_code=500, detail="Could not load live page.") from e
 
 
 @stats_router.get("/ui/failures", response_class=HTMLResponse, tags=["Usage Stats UI"])
@@ -320,7 +320,7 @@ async def get_failures_page(request: Request):
         raise
     except Exception as e:
         logging.error(f"Error reading failures HTML file: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load failures page.")
+        raise HTTPException(status_code=500, detail="Could not load failures page.") from e
 
 
 @stats_router.get("/ui/activity", response_class=HTMLResponse, tags=["Usage Stats UI"])
@@ -336,7 +336,7 @@ async def get_activity_page(request: Request):
         raise
     except Exception as e:
         logging.error(f"Error reading activity HTML file: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not load activity page.")
+        raise HTTPException(status_code=500, detail="Could not load activity page.") from e
 
 
 @stats_router.get("/api/usage-stats/dashboard", response_class=JSONResponse, tags=["Usage Stats API"])
@@ -381,7 +381,7 @@ async def get_aggregated_stats(request: Request, period: str, api_key_id: int | 
         api_key_id_filter = _effective_api_key_filter(request)
 
         async def _fetch():
-            end_date = datetime.now(timezone.utc)
+            end_date = datetime.now(UTC)
             start_date = None
             if period == 'hour':
                 start_date = end_date - timedelta(hours=24)
@@ -407,7 +407,7 @@ async def get_aggregated_stats(request: Request, period: str, api_key_id: int | 
         raise he
     except Exception as e:
         logging.error(f"Error fetching aggregated usage statistics for period '{period}': {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not retrieve usage statistics.")
+        raise HTTPException(status_code=500, detail="Could not retrieve usage statistics.") from e
 
 @stats_router.get("/api/usage-records", response_class=JSONResponse, tags=["Usage Stats API"])
 async def get_usage_records(
@@ -473,12 +473,12 @@ async def get_usage_records(
             }
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except HTTPException as he:
         raise he
     except Exception as e:
         logging.error(f"Error fetching usage records: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not retrieve usage records.")
+        raise HTTPException(status_code=500, detail="Could not retrieve usage records.") from e
 
 
 @stats_router.get("/api/analytics-dashboard", response_class=JSONResponse, tags=["Analytics Dashboard API"])
@@ -770,7 +770,7 @@ async def get_analytics_dashboard(
             ]
 
         return {
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
             "scope": {
                 "role": role,
                 "api_key_id": api_key_id_filter,
@@ -823,7 +823,7 @@ async def get_analytics_dashboard(
 
 def _get_period_start_date(period: str) -> datetime | None:
     """Calculate start_date based on period for consistent use across endpoints."""
-    end_date = datetime.now(timezone.utc)
+    end_date = datetime.now(UTC)
     if period == 'hour':
         return end_date - timedelta(hours=24)
     elif period == 'day':
@@ -988,7 +988,7 @@ async def get_fallback_stats(request: Request, period: str):
 
         async def _fetch():
             start_date = _get_period_start_date(period)
-            end_date = datetime.now(timezone.utc)
+            end_date = datetime.now(UTC)
             return await fallback_events_db.get_aggregated_stats(
                 period,
                 start_date=start_date,
@@ -1001,7 +1001,7 @@ async def get_fallback_stats(request: Request, period: str):
         raise he
     except Exception as e:
         logging.error(f"Error fetching fallback stats for period '{period}': {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not retrieve fallback statistics.")
+        raise HTTPException(status_code=500, detail="Could not retrieve fallback statistics.") from e
 
 
 @stats_router.get("/api/fallback-records", response_class=JSONResponse, tags=["Fallback Analytics API"])
@@ -1043,12 +1043,12 @@ async def get_fallback_records(
             }
         )
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
     except HTTPException as he:
         raise he
     except Exception as e:
         logging.error(f"Error fetching fallback records: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not retrieve fallback records.")
+        raise HTTPException(status_code=500, detail="Could not retrieve fallback records.") from e
 
 
 @stats_router.get("/api/upstream-status", response_class=JSONResponse, tags=["Upstream Analytics API"])
@@ -1236,7 +1236,7 @@ async def get_upstream_stats(request: Request, period: str, api_key_id: int | No
 
         async def _fetch():
             start_date = _get_period_start_date(period)
-            end_date = datetime.now(timezone.utc)
+            end_date = datetime.now(UTC)
             return await fallback_events_db.get_upstream_stats(
                 period,
                 start_date=start_date,
@@ -1251,4 +1251,4 @@ async def get_upstream_stats(request: Request, period: str, api_key_id: int | No
         raise
     except Exception as e:
         logging.error(f"Error fetching upstream stats for period '{period}': {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail="Could not retrieve upstream statistics.")
+        raise HTTPException(status_code=500, detail="Could not retrieve upstream statistics.") from e

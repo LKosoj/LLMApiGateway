@@ -1141,3 +1141,86 @@ def test_tool_call_rescue_checkbox_saves_and_reloads(page: Page, server):
     expand_first_card(page, "#rulesList")
     card = page.locator("#rulesList .rule-card").first
     expect(card.locator(".tool-call-rescue-checkbox")).to_be_checked()
+
+
+def test_strategy_select_saves_and_reloads(page: Page, server):
+    add_session(page, server)
+
+    page.goto(f"{server}/v1/ui/rules-editor")
+    page.click('[data-entity-target="rules"]')
+    expect(page.locator("#messageArea")).to_have_attribute("data-loaded", "Fallback Rules")
+
+    expand_first_card(page, "#rulesList")
+    card = page.locator("#rulesList .rule-card").first
+    expect(card.locator(".strategy-select")).to_have_value("ordered")
+    card.locator(".strategy-select").select_option("fastest")
+
+    page.click("#saveButton")
+    expect(page.locator("#messageArea")).to_contain_text("updated successfully")
+
+    page.reload()
+    page.click('[data-entity-target="rules"]')
+    expect(page.locator("#messageArea")).to_have_attribute("data-loaded", "Fallback Rules")
+
+    expand_first_card(page, "#rulesList")
+    card = page.locator("#rulesList .rule-card").first
+    expect(card.locator(".strategy-select")).to_have_value("fastest")
+
+    # The fixture model has no price, so the backend rejects strategy=cheapest.
+    card.locator(".strategy-select").select_option("cheapest")
+    page.click("#saveButton")
+    expect(page.locator("#messageArea")).to_contain_text("Error saving Fallback Rules")
+    expect(page.locator("#messageRawDetail")).to_contain_text(
+        "uses strategy=cheapest, but providers.json has no input_rate/output_rate for: openai/gpt-4o-mini"
+    )
+
+
+def test_strategy_and_rotate_models_disable_each_other(page: Page, server):
+    add_session(page, server)
+
+    page.goto(f"{server}/v1/ui/rules-editor")
+    page.click('[data-entity-target="rules"]')
+    expect(page.locator("#messageArea")).to_have_attribute("data-loaded", "Fallback Rules")
+
+    expand_first_card(page, "#rulesList")
+    card = page.locator("#rulesList .rule-card").first
+    strategy = card.locator(".strategy-select")
+    rotate = card.locator(".rotate-models-checkbox")
+    hint = card.locator(".strategy-rotate-hint")
+    rotate.uncheck()
+    expect(hint).to_be_hidden()
+
+    strategy.select_option("cheapest")
+    expect(rotate).to_be_disabled()
+    expect(hint).to_be_visible()
+
+    strategy.select_option("ordered")
+    expect(rotate).to_be_enabled()
+    rotate.check()
+    expect(strategy).to_be_disabled()
+    expect(hint).to_be_visible()
+
+
+def test_validate_response_schema_checkbox_saves_and_reloads(page: Page, server):
+    add_session(page, server)
+
+    page.goto(f"{server}/v1/ui/rules-editor")
+    page.click('[data-entity-target="rules"]')
+    expect(page.locator("#messageArea")).to_have_attribute("data-loaded", "Fallback Rules")
+
+    expand_first_card(page, "#rulesList")
+    card = page.locator("#rulesList .rule-card").first
+    checkbox = card.locator(".validate-response-schema-checkbox")
+    expect(checkbox).not_to_be_checked()
+    checkbox.check()
+
+    page.click("#saveButton")
+    expect(page.locator("#messageArea")).to_contain_text("updated successfully")
+
+    page.reload()
+    page.click('[data-entity-target="rules"]')
+    expect(page.locator("#messageArea")).to_have_attribute("data-loaded", "Fallback Rules")
+
+    expand_first_card(page, "#rulesList")
+    card = page.locator("#rulesList .rule-card").first
+    expect(card.locator(".validate-response-schema-checkbox")).to_be_checked()

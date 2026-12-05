@@ -480,7 +480,7 @@ class ImagesEndpointTests(unittest.TestCase):
                 files.append(("mask", ("mask.png", MASK_PNG_BYTES, "image/png")))
                 async def downstream(*_args, **kwargs):
                     self.assertEqual([part[1][0] for part in kwargs["files"]],
-                                     [f"{i}.png" for i in range(count)] + ["mask.png"])
+                                     [f"{i}.png" for i in range(count)] + ["mask.png"])  # noqa: B023  # closure is used only in this iteration
                     return _FakeDownstreamResponse({"data": [{"b64_json": "edited"}]})
                 with self._client(downstream) as (client, _, upstream):
                     response = client.post(
@@ -911,14 +911,14 @@ class ImagesEndpointTests(unittest.TestCase):
             _base64_encoded_size(len(PNG_BYTES))
             + max(
                 IMAGE_DATA_URL_OVERHEAD_BYTES,
-                len(f"data:{client_content_type};base64,".encode("utf-8")),
+                len(f"data:{client_content_type};base64,".encode()),
             )
         )
         mapping_encoded_size = (
             _base64_encoded_size(len(PNG_BYTES))
             + max(
                 IMAGE_DATA_URL_OVERHEAD_BYTES,
-                len(f"data:{mapping_content_type};base64,".encode("utf-8")),
+                len(f"data:{mapping_content_type};base64,".encode()),
             )
         )
         self.assertEqual(

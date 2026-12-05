@@ -186,6 +186,10 @@ class Settings(BaseSettings):
         "USD_BUDGET_RESERVATION_ESTIMATE",
         5.0,
     )
+    usd_budget_admission_floor: float = _get_non_negative_float_env(
+        "USD_BUDGET_ADMISSION_FLOOR",
+        0.01,
+    )
     audio_decoded_max_bytes: int = _get_positive_int_env(
         "AUDIO_DECODED_MAX_BYTES",
         96 * 1024 * 1024,
@@ -230,6 +234,11 @@ class Settings(BaseSettings):
                 "UPLOAD_INFLIGHT_MAX_BYTES must cover the largest configured "
                 "upload working set"
             )
+        if self.accounting_audit_window_days + 2 > self.accounting_retention_days:
+            raise ValueError(
+                "ACCOUNTING_AUDIT_WINDOW_DAYS + 2 must not exceed "
+                "ACCOUNTING_RETENTION_DAYS"
+            )
 
     # Brute-force protection: block a client IP after repeated failed
     # authentications (key guessing). Counts consecutive auth_invalid rejections
@@ -239,6 +248,13 @@ class Settings(BaseSettings):
     ip_block_duration_minutes: int = _get_positive_int_env("IP_BLOCK_DURATION_MINUTES", 20)
     trusted_proxies: str = os.getenv("TRUSTED_PROXIES", "")
     session_cookie_secure: bool = _get_bool_env("SESSION_COOKIE_SECURE", True)
+
+    # Accounting retention: projected outbox events, their components, rollup
+    # links and applied receipts older than this are deleted daily. The daily
+    # history audit covers the last ACCOUNTING_AUDIT_WINDOW_DAYS and must stay
+    # newer than the retention horizon.
+    accounting_retention_days: int = _get_positive_int_env("ACCOUNTING_RETENTION_DAYS", 180)
+    accounting_audit_window_days: int = _get_positive_int_env("ACCOUNTING_AUDIT_WINDOW_DAYS", 30)
 
     # Add CORS settings
     cors_allow_origins_str: str | None = os.getenv("CORS_ALLOW_ORIGINS") # Load as string

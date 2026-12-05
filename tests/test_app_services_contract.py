@@ -15,6 +15,7 @@ from llm_gateway_core.db.model_rotation_db import ModelRotationDB
 from llm_gateway_core.db.rejections_db import RejectionsDB
 from llm_gateway_core.db.tokens_usage_db import TokensUsageDB
 from llm_gateway_core.db.write_batcher import WriteBatcher
+from llm_gateway_core.db.pdf_jobs_db import PdfJobsDB
 from llm_gateway_core.db.video_jobs_db import VideoJobsDB
 from llm_gateway_core.services.access_control import UsdBudgetLedger
 from llm_gateway_core.services.accounting import OperationCostCalculator
@@ -42,10 +43,12 @@ from llm_gateway_core.services.runtime_config import (
 )
 from llm_gateway_core.services.stream_observation import StreamObservationCapacity
 from llm_gateway_core.services.task_supervisor import TaskSupervisor
+from llm_gateway_core.services.upstream_latency_stats import UpstreamLatencyStats
 from llm_gateway_core.services.upstream_routing_state import UpstreamRoutingState
 from llm_gateway_core.services.upstream_subscription_quota import (
     UpstreamSubscriptionQuotaService,
 )
+from llm_gateway_core.services.ui_session_revocations import UiSessionRevocations
 from llm_gateway_core.services.upload_admission import UploadAdmission
 from llm_gateway_core.utils.usage_tracking import ModelCostRates
 
@@ -69,6 +72,7 @@ APP_SERVICE_FIELDS = (
     "rate_limiter",
     "ip_block_guard",
     "upstream_routing_state",
+    "upstream_latency_stats",
     "upstream_subscription_quota_service",
     "openrouter_free_models_service",
     "fallback_model_eval_service",
@@ -83,6 +87,8 @@ APP_SERVICE_FIELDS = (
     "json_response_max_bytes",
     "task_supervisor",
     "video_jobs_db",
+    "pdf_jobs_db",
+    "ui_session_revocations",
 )
 
 
@@ -139,6 +145,7 @@ class AppServicesContractTests(unittest.TestCase):
                 "http_client": httpx.AsyncClient,
                 "tokens_usage_db": TokensUsageDB,
                 "video_jobs_db": VideoJobsDB,
+                "pdf_jobs_db": PdfJobsDB,
                 "fallback_events_db": FallbackEventsDB,
                 "rejections_db": RejectionsDB,
                 "api_keys_db": ApiKeysDB,
@@ -153,6 +160,7 @@ class AppServicesContractTests(unittest.TestCase):
                 "rate_limiter": RateLimiter,
                 "ip_block_guard": IpBlockGuard | None,
                 "upstream_routing_state": UpstreamRoutingState,
+                "upstream_latency_stats": UpstreamLatencyStats,
                 "upstream_subscription_quota_service": UpstreamSubscriptionQuotaService,
                 "openrouter_free_models_service": OpenRouterFreeModelsService,
                 "fallback_model_eval_service": FallbackModelEvalService,
@@ -166,6 +174,7 @@ class AppServicesContractTests(unittest.TestCase):
                 "stream_event_max_bytes": int,
                 "json_response_max_bytes": int,
                 "task_supervisor": TaskSupervisor,
+                "ui_session_revocations": UiSessionRevocations,
             },
         )
         self.assertNotIn(Any, resolved.values())

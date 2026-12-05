@@ -1898,7 +1898,7 @@ class AtomicConfigFileTransaction:
             if self._state is not AtomicConfigTransactionState.ABORTED:
                 self._state = AtomicConfigTransactionState.RECOVERY_REQUIRED
             if not isinstance(primary_error, Exception):
-                raise primary_error
+                raise primary_error  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
             if isinstance(recovery_error, AtomicConfigTransactionIntegrityError):
                 raise recovery_error
             raise AtomicConfigTransactionIntegrityError(
@@ -1933,7 +1933,7 @@ class AtomicConfigFileTransaction:
             if self._state is not AtomicConfigTransactionState.ABORTED:
                 self._state = AtomicConfigTransactionState.RECOVERY_REQUIRED
             if not isinstance(primary_error, Exception):
-                raise primary_error
+                raise primary_error  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
             if isinstance(recovery_error, AtomicConfigTransactionIntegrityError):
                 raise recovery_error
             raise AtomicConfigTransactionIntegrityError(

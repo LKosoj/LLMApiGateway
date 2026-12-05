@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from llm_gateway_core.api.v1.web_engine_errors import FreeEngineError
+from llm_gateway_core.services.web_engine_errors import FreeEngineError
 from llm_gateway_core.services.upstream_routing_state import (
     DEFAULT_COOLDOWN_SECONDS,
     KEYLESS_FINGERPRINT,

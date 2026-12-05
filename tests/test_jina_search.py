@@ -298,8 +298,8 @@ def test_jina_search_acl_denial_is_preserved_for_search_and_read():
             calls = []
 
             def deny(_request, model):
-                calls.append(model)
-                if model == denied_model:
+                calls.append(model)  # noqa: B023  # closure is used only in this iteration
+                if model == denied_model:  # noqa: B023  # closure is used only in this iteration
                     raise HTTPException(status_code=403, detail="denied")
 
             with patch.object(web, "enforce_virtual_key_access", side_effect=deny), patch.object(

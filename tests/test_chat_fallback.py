@@ -10,7 +10,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 import main
-from llm_gateway_core.api.v1.chat import _attempt_model_fallback_rule
+from llm_gateway_core.chat.entrypoints import _attempt_model_fallback_rule
 from llm_gateway_core.db.api_keys_db import ApiKeyRecord
 from llm_gateway_core.services.upstream_routing_state import (
     UpstreamRoutingState,
@@ -45,7 +45,7 @@ class ChatFallbackTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -99,8 +99,8 @@ class ChatFallbackTests(unittest.TestCase):
             "unknown-model",
         )
 
-    @patch("llm_gateway_core.api.v1.chat.logging.warning")
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.logging.warning")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -186,8 +186,8 @@ class ChatFallbackTests(unittest.TestCase):
             [{"role": "user", "content": "very secret prompt"}],
         )
 
-    @patch("llm_gateway_core.api.v1.chat.logging.warning")
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.logging.warning")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -262,7 +262,7 @@ class ChatFallbackTests(unittest.TestCase):
             ["model"],
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -348,7 +348,7 @@ class ChatFallbackTests(unittest.TestCase):
             ["first-model", "second-model", "second-model"],
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -420,7 +420,7 @@ class ChatFallbackTests(unittest.TestCase):
             '{"ok":true}',
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -507,7 +507,7 @@ class ChatFallbackTests(unittest.TestCase):
         self.assertEqual("".join(streamed_content), '{"ok":true}')
         self.assertIn("data: [DONE]", response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -586,7 +586,7 @@ class ChatFallbackTests(unittest.TestCase):
         self.assertEqual("".join(streamed_content), '{"ok":true}')
         self.assertIn("data: [DONE]", response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -658,7 +658,7 @@ class ChatFallbackTests(unittest.TestCase):
             "<think>hidden reasoning</think>Visible answer",
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -727,7 +727,7 @@ class ChatFallbackTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["choices"][0]["message"]["content"], "Visible answer")
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -837,7 +837,7 @@ class ChatFallbackTests(unittest.TestCase):
         fake_config_loader.load_complete.return_value = fake_config_loader
         return fake_config_loader
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -888,7 +888,7 @@ class ChatFallbackTests(unittest.TestCase):
             "<think>hidden reasoning</think>Visible answer",
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -936,7 +936,7 @@ class ChatFallbackTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["content"][0]["text"], "Visible answer")
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -1047,7 +1047,7 @@ class ChatFallbackTests(unittest.TestCase):
                 per_index.setdefault(payload.get("index", 0), []).append(delta["text"])
         return {index: "".join(parts) for index, parts in per_index.items()}
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -1122,7 +1122,7 @@ class ChatFallbackTests(unittest.TestCase):
         self.assertIn("event: content_block_stop", response_text)
         self.assertIn("event: message_stop", response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -1202,7 +1202,7 @@ class ChatFallbackTests(unittest.TestCase):
         self.assertNotIn("secret1", response_text)
         self.assertNotIn("<think>", response_text)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -1276,7 +1276,7 @@ class ChatFallbackTests(unittest.TestCase):
         self.assertEqual(seen_payloads[0]["messages"], original_payload["messages"])
         self.assertEqual(seen_payloads[0]["metadata"], original_payload["metadata"])
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.ModelRotationDB", return_value=Mock(get_next_model_index=AsyncMock(return_value=0)))
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
@@ -1348,7 +1348,7 @@ class ChatFallbackTests(unittest.TestCase):
                             f"master:{fingerprint_api_key('test-gateway-key')}",
                         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.ModelRotationDB", return_value=Mock(get_next_model_index=AsyncMock(return_value=0)))
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
@@ -1439,7 +1439,7 @@ class ChatFallbackTests(unittest.TestCase):
         self.assertEqual(response.json(), _valid_completion_response("rotation-success"))
         self.assertEqual(get_next_model_index_mock.call_args.kwargs["api_key"], "user:123")
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.ModelRotationDB", return_value=Mock(get_next_model_index=AsyncMock(return_value=1)))
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
@@ -1545,8 +1545,8 @@ class ChatFallbackTests(unittest.TestCase):
         self.assertNotIn("Traceback", response.text)
         self.assertNotIn("AttributeError", response.text)
 
-    @patch("llm_gateway_core.api.v1.chat.asyncio")
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.asyncio")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -1608,8 +1608,8 @@ class ChatFallbackTests(unittest.TestCase):
         self.assertEqual(make_llm_request_mock.await_count, 2)
         sleep_mock.assert_not_awaited()
 
-    @patch("llm_gateway_core.api.v1.chat.asyncio")
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.asyncio")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -1667,7 +1667,7 @@ class ChatFallbackTests(unittest.TestCase):
         self.assertEqual(make_llm_request_mock.await_count, 1)
         sleep_mock.assert_not_awaited()
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -1742,7 +1742,7 @@ class ChatFallbackTests(unittest.TestCase):
         self.assertEqual(response.json(), _valid_completion_response("context-fallback-success"))
         self.assertEqual(seen_models, ["small-model", "large-context-model"])
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -1825,7 +1825,7 @@ class ChatFallbackTests(unittest.TestCase):
             '{"ok":true}',
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -2004,7 +2004,7 @@ class ModelBehaviorFailoverTests(unittest.TestCase):
         fake_config_loader.load_complete.return_value = fake_config_loader
         return fake_config_loader
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -2061,7 +2061,7 @@ class ModelBehaviorFailoverTests(unittest.TestCase):
             ["first-model", "second-model", "first-model"],
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -2127,7 +2127,7 @@ class ModelBehaviorFailoverTests(unittest.TestCase):
                             {"order": ["sub-a"]},
                         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -2199,7 +2199,7 @@ class ModelBehaviorFailoverTests(unittest.TestCase):
         ]
         self.assertEqual(attempted_models, ["first-model", "second-model"])
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -2267,7 +2267,7 @@ class ModelBehaviorFailoverTests(unittest.TestCase):
         self.assertIn("completion_tokens=4096", warning_message)
         self.assertIn("czk_fil", warning_message)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -2331,7 +2331,7 @@ class ModelBehaviorFailoverTests(unittest.TestCase):
         # a degenerate response must skip local retries entirely.
         self.assertEqual(make_llm_request_mock.await_count, 1)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -2382,9 +2382,9 @@ class ModelBehaviorFailoverTests(unittest.TestCase):
         make_request = AsyncMock(return_value=(degenerate_shaped_response, None))
 
         with (
-            patch("llm_gateway_core.api.v1.chat.make_llm_request", new=make_request),
+            patch("llm_gateway_core.chat.entrypoints.make_llm_request", new=make_request),
             patch(
-                "llm_gateway_core.api.v1.chat_dispatch.detect_degenerate_non_stream_response"
+                "llm_gateway_core.chat.attempt.detect_degenerate_non_stream_response"
             ) as detect_mock,
         ):
             response_data, error_detail, _attempt_number = run_async(
@@ -2418,7 +2418,7 @@ class ModelBehaviorFailoverTests(unittest.TestCase):
         self.assertEqual(response_data, degenerate_shaped_response)
         self.assertIsNone(error_detail)
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")
@@ -2474,7 +2474,7 @@ class ModelBehaviorFailoverTests(unittest.TestCase):
             ["first-model", "second-model"],
         )
 
-    @patch("llm_gateway_core.api.v1.chat.make_llm_request")
+    @patch("llm_gateway_core.chat.entrypoints.make_llm_request")
     @patch("main.TokensUsageDB")
     @patch("llm_gateway_core.services.http_client_factory.httpx.AsyncClient")
     @patch("main.ConfigLoader")

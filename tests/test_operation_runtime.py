@@ -363,7 +363,7 @@ class MultipartParserContractTests(unittest.TestCase):
             captured_files = []
 
             def capture(parsed):
-                captured_files.append(_parsed_upload(case_name, parsed).file)
+                captured_files.append(_parsed_upload(case_name, parsed).file)  # noqa: B023  # closure is used only in this iteration
 
             with self.subTest(parser=case_name):
                 with TestClient(
@@ -393,10 +393,10 @@ class MultipartParserContractTests(unittest.TestCase):
                 captured_files = []
 
                 async def parse_until_cancelled():
-                    async with parser(request) as parsed:
-                        captured_files.append(_parsed_upload(case_name, parsed).file)
-                        entered.set()
-                        await blocker.wait()
+                    async with parser(request) as parsed:  # noqa: B023  # closure is used only in this iteration
+                        captured_files.append(_parsed_upload(case_name, parsed).file)  # noqa: B023  # closure is used only in this iteration
+                        entered.set()  # noqa: B023  # closure is used only in this iteration
+                        await blocker.wait()  # noqa: B023  # closure is used only in this iteration
 
                 task = asyncio.create_task(parse_until_cancelled())
                 await entered.wait()

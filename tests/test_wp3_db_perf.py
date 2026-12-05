@@ -7,7 +7,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 from unittest.mock import patch
 
@@ -254,7 +254,7 @@ class AnalyticsSummaryAndCleanupTests(unittest.TestCase):
         self.api_db = ApiKeysDB(db_filename="keys.db")
 
     def test_real_sqlite_usage_and_fallback_summary_match_full_dashboard(self):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         with sqlite3.connect(self.usage_db.db_path) as conn:
             conn.executemany(
                 """
@@ -337,8 +337,8 @@ class AnalyticsSummaryAndCleanupTests(unittest.TestCase):
         self.assertEqual(summary_fb_user, {"summary": full_fb["summary"]})
 
     def test_chunked_cleanup_old_records_across_all_three_tables(self):
-        old_ts = (datetime.now(timezone.utc) - timedelta(days=200)).isoformat()
-        new_ts = datetime.now(timezone.utc).isoformat()
+        old_ts = (datetime.now(UTC) - timedelta(days=200)).isoformat()
+        new_ts = datetime.now(UTC).isoformat()
         with sqlite3.connect(self.usage_db.db_path) as conn:
             for i in range(5):
                 conn.execute(
@@ -387,7 +387,7 @@ class AnalyticsSummaryAndCleanupTests(unittest.TestCase):
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM rejection_events").fetchone()[0], 2)
 
     def test_batched_pending_accounting_events_and_rollup_validation_with_chunking(self):
-        base_time = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
+        base_time = datetime(2026, 6, 1, 12, 0, 0, tzinfo=UTC)
         rollup_id = "evt-rollup-1"
         child_events: list[AccountingEvent] = []
         for idx in range(5):

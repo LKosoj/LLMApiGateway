@@ -13,6 +13,8 @@ from fastapi.testclient import TestClient
 from starlette.datastructures import State
 
 import main
+from llm_gateway_core.config.paths import resolve_db_dir
+from llm_gateway_core.db.pdf_jobs_db import PdfJobsDB
 from llm_gateway_core.services.config_updates import (
     ConfigUpdateError,
     ConfigUpdateErrorCode,
@@ -175,7 +177,11 @@ def _lifespan_environment():
         budget_ledger: object,
         rate_limiter: object,
         max_deep_research_children: int,
+        accounting_retention_days: int,
+        audit_window_days: int,
     ) -> Mock:
+        assert accounting_retention_days == main.settings.accounting_retention_days
+        assert audit_window_days == main.settings.accounting_audit_window_days
         service = Mock(name=f"accounting-{len(accounting_services) + 1}")
         service.start = AsyncMock(
             side_effect=lambda: startup_events.append("accounting:start")
@@ -312,6 +318,8 @@ def _lifespan_environment():
             "FallbackEventsDB",
             "RejectionsDB",
             "ApiKeysDB",
+            "UiSessionRevocations",
+            "UiSessionsDB",
             "UsdBudgetLedger",
             "ActiveRequestsRegistry",
             "RateLimiter",
@@ -527,7 +535,7 @@ class LifespanAppServicesTests(unittest.TestCase):
                 tokens_db,
                 fallback_db,
                 rejections_db,
-                accounting_service=Mock(wait_for_history_audit=AsyncMock()),
+                accounting_service=Mock(wait_for_history_audit=AsyncMock(), run_history_audit=AsyncMock(), apply_retention=AsyncMock()),
                 supervisor=supervisor,
             )
 
@@ -541,6 +549,85 @@ class LifespanAppServicesTests(unittest.TestCase):
             self.assertEqual(mutations, ["usage"])
             fallback_db.cleanup_old_records.assert_not_called()
             rejections_db.cleanup_old_records.assert_not_called()
+
+        run_async(scenario())
+
+    def test_lifespan_rejects_accounting_retention_below_usage_retention(self) -> None:
+        async def scenario() -> None:
+            app = FastAPI()
+            with patch.object(
+                main.settings,
+                "accounting_retention_days",
+                main.USAGE_STATS_RETENTION_DAYS - 1,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "ACCOUNTING_RETENTION_DAYS"):
+                    async with main.lifespan(app):
+                        self.fail("startup unexpectedly succeeded")
+
+        with _lifespan_environment() as env:
+            run_async(scenario())
+
+        self.assertEqual(env.accounting_services, [])
+
+    def test_cleanup_loop_runs_history_audit_then_retention_after_usage_cleanup(self) -> None:
+        async def scenario() -> None:
+            calls: list[str] = []
+            tokens_db, fallback_db, rejections_db = Mock(), Mock(), Mock()
+            tokens_db.cleanup_old_records.side_effect = lambda **_: calls.append("usage")
+            fallback_db.cleanup_old_records.side_effect = lambda **_: calls.append("fallback")
+            rejections_db.cleanup_old_records.side_effect = lambda **_: calls.append("rejections")
+            retention_done = asyncio.Event()
+
+            async def apply_retention() -> None:
+                calls.append("retention")
+                retention_done.set()
+
+            service = Mock(
+                wait_for_history_audit=AsyncMock(),
+                run_history_audit=AsyncMock(side_effect=lambda: calls.append("history")),
+                apply_retention=AsyncMock(side_effect=apply_retention),
+            )
+            task = asyncio.create_task(main.run_usage_stats_cleanup_loop(
+                tokens_db, fallback_db, rejections_db,
+                accounting_service=service, interval_seconds=3600,
+            ))
+            try:
+                await asyncio.wait_for(retention_done.wait(), 2)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            self.assertEqual(calls, ["usage", "fallback", "rejections", "history", "retention"])
+
+        run_async(scenario())
+
+    def test_cleanup_loop_skips_retention_when_history_audit_fails(self) -> None:
+        async def scenario() -> None:
+            history_failed = asyncio.Event()
+
+            async def failing_history() -> None:
+                history_failed.set()
+                raise RuntimeError("history audit failed")
+
+            service = Mock(
+                wait_for_history_audit=AsyncMock(),
+                run_history_audit=AsyncMock(side_effect=failing_history),
+                apply_retention=AsyncMock(),
+            )
+            tokens_db = Mock()
+            task = asyncio.create_task(main.run_usage_stats_cleanup_loop(
+                tokens_db, Mock(), Mock(),
+                accounting_service=service, interval_seconds=3600,
+            ))
+            try:
+                with self.assertLogs(main.logger, level="ERROR") as captured:
+                    await asyncio.wait_for(history_failed.wait(), 2)
+                    await asyncio.sleep(0.05)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            service.apply_retention.assert_not_awaited()
+            tokens_db.cleanup_old_records.assert_called_once()
+            self.assertIn("Accounting audit/retention iteration failed", "\n".join(captured.output))
 
         run_async(scenario())
 
@@ -720,7 +807,7 @@ class LifespanAppServicesTests(unittest.TestCase):
                     Mock(),
                     Mock(),
                     Mock(),
-                    accounting_service=Mock(wait_for_history_audit=AsyncMock()),
+                    accounting_service=Mock(wait_for_history_audit=AsyncMock(), run_history_audit=AsyncMock(), apply_retention=AsyncMock()),
                     supervisor=supervisor,
                 ),
                 main.start_deep_research_images_cleanup_task(
@@ -1095,8 +1182,8 @@ class LifespanAppServicesTests(unittest.TestCase):
                         *,
                         register_client,
                     ) -> dict[str, Mock]:
-                        register_client("partial", client)
-                        raise primary
+                        register_client("partial", client)  # noqa: B023  # closure is used only in this iteration
+                        raise primary  # noqa: B023  # closure is used only in this iteration
 
                     with patch(
                         "llm_gateway_core.services.runtime_candidate.populate_proxy_http_clients",
@@ -1332,13 +1419,13 @@ class LifespanAppServicesTests(unittest.TestCase):
                     def __init__(self) -> None:
                         super().__init__()
                         self.created = 0
-                        supervisors.append(self)
+                        supervisors.append(self)  # noqa: B023  # closure is used only in this iteration
 
                     def create_task(self, coroutine, *, name):
                         self.created += 1
-                        if self.created == failure_index:
+                        if self.created == failure_index:  # noqa: B023  # closure is used only in this iteration
                             coroutine.close()
-                            raise primary
+                            raise primary  # noqa: B023  # closure is used only in this iteration
                         return super().create_task(coroutine, name=name)
 
                 async def scenario() -> None:
@@ -1347,7 +1434,7 @@ class LifespanAppServicesTests(unittest.TestCase):
                         with self.assertRaises(RuntimeError) as raised:
                             async with main.lifespan(app):
                                 self.fail("startup unexpectedly succeeded")
-                    self.assertIs(raised.exception, primary)
+                    self.assertIs(raised.exception, primary)  # noqa: B023  # closure is used only in this iteration
                     self.assertFalse(hasattr(app.state, "services"))
 
                 with _lifespan_environment() as env:
@@ -1466,15 +1553,15 @@ class LifespanAppServicesTests(unittest.TestCase):
             with self.subTest(primary_type=type(primary).__name__):
                 async def scenario() -> None:
                     app = FastAPI()
-                    if primary is None:
+                    if primary is None:  # noqa: B023  # closure is used only in this iteration
                         async with main.lifespan(app):
                             env.single_process_leases[0].close.side_effect = failing_close
                         return
                     with self.assertRaises(SystemExit) as raised:
                         async with main.lifespan(app):
                             env.single_process_leases[0].close.side_effect = failing_close
-                            raise primary
-                    self.assertIs(raised.exception, primary)
+                            raise primary  # noqa: B023  # closure is used only in this iteration
+                    self.assertIs(raised.exception, primary)  # noqa: B023  # closure is used only in this iteration
 
                 async def failing_close() -> None:
                     env.events.append("single-process")
@@ -1514,6 +1601,17 @@ class LifespanAppServicesTests(unittest.TestCase):
                 self.assertEqual(len(env.shared_clients), acquired_before_overlap)
 
         with _lifespan_environment() as env:
+            run_async(scenario())
+
+    def test_pdf_jobs_db_lives_in_the_resolved_state_dir(self) -> None:
+        async def scenario() -> None:
+            app = FastAPI()
+            async with main.lifespan(app):
+                pdf_jobs_db = app.state.services.pdf_jobs_db
+                self.assertIsInstance(pdf_jobs_db, PdfJobsDB)
+                self.assertEqual(pdf_jobs_db.db_path.parent, resolve_db_dir())
+
+        with _lifespan_environment():
             run_async(scenario())
 
     def test_sequential_test_clients_get_fresh_cross_loop_owners(self) -> None:
