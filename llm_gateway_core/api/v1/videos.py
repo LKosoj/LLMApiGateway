@@ -3,7 +3,7 @@
 import logging
 import time
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import cast
 from urllib.parse import quote
 from uuid import uuid4
@@ -178,11 +178,14 @@ async def _account_task(request: Request, owner, payload: dict, job: dict, statu
         # Missing settlement is unknown, not a free or flat-priced generation.
         await release_operation(owner)
         return JSONResponse(_public_task(payload, job, currency=currency), status_code=status_code)
+    created_at = datetime.fromisoformat(job["created_at"])
     observation = parse_upstream_operation_observation(
         billing, policy=owner.context.policy, gateway_model=job["gateway_model"],
         provider=None, model=None, cost_rate_registry=owner.cost_rate_registry,
         operation_cost_calculator_registry=owner.operation_cost_calculator_registry,
-        occurred_at=datetime.fromisoformat(job["created_at"]),
+        occurred_at=created_at,
+        # Generation time as the gateway saw it: from task creation to this completed poll.
+        duration_ms=max(0, int((datetime.now(UTC) - created_at).total_seconds() * 1000)),
     )
     native_costs = tuple(billing.get("native_costs", ()))
     if native_costs:

@@ -6,7 +6,8 @@
       "usage_cost_currency": "RUB",
       "usage_cost_units_per_usd": 80.0,
       "available_models": [
-        "wan3.0-video"
+        "wan3.0-video",
+        "MiniMax-H3"
       ],
       "routing": {
         "strategy": "round-robin",

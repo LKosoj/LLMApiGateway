@@ -1597,6 +1597,8 @@ Check the status at `polling_url` and download the completed video from `content
 
 The `llmgateway/wan3.0` model creates videos through BetterToken (`wan3.0-video`), then RouterAI (`alibaba/wan-3.0`) if the first provider explicitly refuses task creation. Fill in `APIKEY_BETTERTOKEN=` in the local `.env`; RouterAI uses the existing `APIKEY_ROUTERAI`.
 
+The `llmgateway/minimax-h3` model creates videos through BetterToken (`MiniMax-H3`) with the same `APIKEY_BETTERTOKEN` key and the same request format as `llmgateway/wan3.0`. It has no fallback provider. BetterToken defines the allowed duration, resolution and aspect ratio; invalid values are rejected by the provider.
+
 Requests follow the [RouterAI](https://routerai.ru/models/alibaba/wan-3.0) format; the gateway translates them for [BetterToken](https://docs.bettertoken.ai/en/api-reference/videos).
 
 For WAN, pass `"provider_options":{"alibaba":{"prompt_extend":false}}` to disable automatic provider-side prompt expansion. This field is optional; omitting it preserves provider behavior. The value must be a JSON boolean, not a string.
@@ -1634,7 +1636,7 @@ When video task creation fails, the HTTP status, error code and message from Bet
 
 The selected provider, upstream ID and API endpoint are stored in `llmgateway_video_jobs.db` in the database directory (`GATEWAY_DB_DIR`). Polling after a restart continues with that provider even if route order changes. Provider credentials come from the current configuration.
 
-For routes billed in USD, the gateway accounts for cost once after the task completes. A valid `usage.cost` takes precedence, followed by `billing.net_amount` in USD. If the final USD amount is unavailable, the gateway waits for a later poll. Repeated polling and downloads do not create duplicate charges.
+For routes billed in USD, the gateway accounts for cost once after the task completes. A valid `usage.cost` takes precedence, followed by `billing.net_amount` in the provider currency. If the provider bill is not settled yet at `completed` (`billing.status` is not `settled`; BetterToken reports `net_amount` 0 at that moment), the preliminary `billing.reserved_amount` is recorded, because clients usually stop polling after `completed`. A later provider refund is not reflected in the history record. If the final USD amount is unavailable, the gateway waits for a later poll. Repeated polling and downloads do not create duplicate charges. The history record duration is the time from task creation to the poll on which the gateway saw the `completed` status.
 
 The provider billing currency is set by `usage_cost_currency` and `usage_cost_units_per_usd` in `providers.json`. BetterToken bills videos in rubles (`billing.currency: RUB`), so it is configured with `"usage_cost_currency": "RUB"` and the rate `"usage_cost_units_per_usd": 80.0`. If a provider reports the cost in a currency other than the configured one, the gateway does not record the cost and logs the warning `Video provider ... billed task ... in RUB, but its usage_cost_currency is USD`.
 

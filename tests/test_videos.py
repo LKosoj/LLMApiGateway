@@ -1,7 +1,8 @@
 import asyncio
 import json
+import sqlite3
 from contextlib import asynccontextmanager
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, UTC
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -456,6 +457,26 @@ def test_missing_usd_settlement_has_no_invented_charge(tmp_path, usage):
     asyncio.run(scenario())
 
 
+def test_completed_task_records_generation_duration_from_creation(tmp_path):
+    async def scenario():
+        def handler(request):
+            if request.method == 'POST':
+                return httpx.Response(202, json={'id': 'bt-2', 'status': 'queued'})
+            return httpx.Response(200, json={
+                'id': 'bt-2', 'status': 'completed', 'billing': {'currency': 'USD', 'net_amount': '0.47'},
+            })
+        async with video_client(tmp_path, handler) as (client, services, events):
+            task = (await client.post('/v1/videos', json=BODY)).json()
+            # Pretend the provider worked on the task for 90 seconds.
+            started = (datetime.now(UTC) - timedelta(seconds=90)).isoformat()
+            with sqlite3.connect(services.video_jobs_db.db_path) as db:
+                db.execute('UPDATE video_jobs SET created_at = ? WHERE id = ?', (started, task['id']))
+            await client.get(task['polling_url'])
+            [event] = events
+            assert 90_000 <= event.usage.duration_ms < 100_000
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize('terminal', ['completed', 'failed'])
 def test_unfinished_task_is_listed_as_running_until_terminal_status(tmp_path, terminal):
     statuses = ['queued', 'in_progress', terminal]
@@ -496,6 +517,13 @@ def test_billing_in_unexpected_currency_is_logged(tmp_path, caplog):
     )
 
 
+def test_unsettled_billing_uses_reserved_amount():
+    billing = {'currency': 'RUB', 'status': 'held', 'net_amount': '0', 'reserved_amount': '21.7'}
+    assert video_cost({'billing': billing}, currency='RUB') == 21.7
+    settled = {**billing, 'status': 'settled', 'net_amount': '20.58'}
+    assert video_cost({'billing': settled}, currency='RUB') == 20.58
+
+
 def test_cost_resolver_zero_priority_and_invalid_values():
     assert video_cost({'usage': {'cost': 0}, 'billing': {'currency': 'USD', 'net_amount': '10'}}, currency='USD') == 0
     for value in (-1, float('nan'), True, 'broken'):
@@ -533,3 +561,12 @@ def test_video_jobs_db_creates_parent_dir_sets_pragmas_and_raises_on_missing_fre
             await db.freeze_billing('missing-job', {'cost': 0.1})
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('resolution', ['768p', '2k'])
+def test_minimax_h3_resolutions_pass_validation_and_bettertoken_payload(resolution):
+    body = VideoRequest(model='llmgateway/minimax-h3', prompt='cat walking', duration=5, resolution=resolution)
+    payload = build_video_payload(body, 'MiniMax-H3', 'bettertoken_videos')
+    assert payload['model'] == 'MiniMax-H3'
+    assert payload['output']['resolution'] == resolution
+    assert 'audio' not in payload

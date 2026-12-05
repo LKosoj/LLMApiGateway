@@ -46,7 +46,7 @@ class VideoRequest(BaseModel):
     model: str = Field(min_length=1)
     prompt: str = Field(min_length=1)
     duration: StrictInt | None = Field(default=None, ge=2, le=30)
-    resolution: Literal["480p", "720p", "1080p"] | None = None
+    resolution: Literal["480p", "720p", "768p", "1080p", "2k"] | None = None
     aspect_ratio: Literal["16:9", "4:3", "1:1", "3:4", "9:16"] | None = None
     seed: StrictInt | None = None
     generate_audio: StrictBool = True
@@ -92,8 +92,9 @@ def build_video_payload(body: VideoRequest, model: str, request_format: str | No
             else "text_to_video"
         ),
         "output": {"format": "mp4"},
-        "audio": {"mode": "on" if body.generate_audio else "off"},
     }
+    if model != "MiniMax-H3":
+        payload["audio"] = {"mode": "on" if body.generate_audio else "off"}
     if body.duration is not None:
         payload["duration"] = {"mode": "fixed", "seconds": body.duration}
     for name in ("resolution", "aspect_ratio"):
@@ -127,7 +128,10 @@ def video_cost(payload: dict, *, currency: str) -> float | None:
         billing = payload.get("billing")
         if not isinstance(billing, dict) or billing.get("currency") != currency:
             return None
-        value = billing.get("net_amount")
+        status = billing.get("status")
+        # At "completed" BetterToken may not have settled yet and reports net_amount 0;
+        # the client stops polling then, so the reserved amount is recorded instead.
+        value = billing.get("reserved_amount") if status is not None and status != "settled" else billing.get("net_amount")
     if value is None:
         return None
     if isinstance(value, bool):
