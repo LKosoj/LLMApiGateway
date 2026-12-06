@@ -459,6 +459,45 @@ class UpstreamRoutingStateTests(unittest.TestCase):
         )
         self.assertEqual(row["cooldown_escalation_level"], 0)
 
+    def test_rate_limit_with_named_reset_time_cools_down_until_that_time(self):
+        # z.ai 429 code 1308 names its reset in Beijing time (UTC+8); that wins
+        # over the escalation ladder even once the ladder has reached 24h.
+        clock = _Clock()
+        clock.value = datetime(2026, 12, 6, 1, 0, 0, tzinfo=UTC).timestamp()
+        state = UpstreamRoutingState(time_func=clock.time, monotonic_func=clock.monotonic)
+        fingerprint = fingerprint_api_key("sk-zai-reset-secret")
+        error = RequestErrorDetail(
+            'Upstream request failed with HTTP status 429. Provider error: {"error": '
+            '{"code": "1308", "message": "Usage limit reached for 5 hour. '
+            'Your limit will reset at 2026-12-06 10:03:25"}}',
+            status_code=429,
+        )
+        for _ in range(4):
+            state.record_failure("z.ai", "glm-5.4", fingerprint, error, temporary=True, apply_penalty=False)
+            clock.value += RATE_LIMIT_ESCALATION_LADDER_SECONDS[-1] / 100
+
+        row = state.get_status_rows()[0]
+        reset_at = datetime(2026, 12, 6, 2, 3, 25, tzinfo=UTC).timestamp()
+        self.assertAlmostEqual(row["cooldown_remaining_seconds"], reset_at - clock.value, delta=0.01)
+
+    def test_rate_limit_with_past_reset_time_keeps_ladder(self):
+        clock = _Clock()
+        clock.value = datetime(2026, 12, 6, 5, 0, 0, tzinfo=UTC).timestamp()
+        state = UpstreamRoutingState(time_func=clock.time, monotonic_func=clock.monotonic)
+        error = RequestErrorDetail(
+            '{"error": {"code": "1308", "message": "Your limit will reset at 2026-12-06 10:03:25"}}',
+            status_code=429,
+        )
+
+        state.record_failure(
+            "z.ai", "glm-5.4", fingerprint_api_key("sk-zai-past"), error, temporary=True, apply_penalty=False
+        )
+
+        row = state.get_status_rows()[0]
+        self.assertAlmostEqual(
+            row["cooldown_remaining_seconds"], RATE_LIMIT_TRANSIENT_COOLDOWN_SECONDS, delta=0.01
+        )
+
     def test_second_rate_limit_hit_within_hour_becomes_exhaustion_and_starts_ladder(self):
         clock = _Clock()
         state = UpstreamRoutingState(time_func=clock.time, monotonic_func=clock.monotonic)

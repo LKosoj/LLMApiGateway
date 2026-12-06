@@ -1,7 +1,9 @@
 import unittest
+from datetime import datetime, UTC
 
 from llm_gateway_core.chat.model_behavior import ModelBehaviorFailureDetail
 from llm_gateway_core.services.error_classifier import (
+    parse_quota_reset_at_from_error,
     classify_error,
     is_confirmed_upstream_overload_error,
     is_daily_quota_exhausted_error,
@@ -83,6 +85,22 @@ class ConfirmedUpstreamOverloadErrorTests(unittest.TestCase):
                 )
             )
         )
+
+
+class ParseQuotaResetAtFromErrorTests(unittest.TestCase):
+    def test_zai_reset_time_is_read_as_beijing_time(self):
+        error = RequestErrorDetail(
+            'Provider error: {"error": {"code": "1308", "message": '
+            '"Usage limit reached for 5 hour. Your limit will reset at 2026-12-06 10:03:25"}}',
+            status_code=429,
+        )
+
+        reset_at = parse_quota_reset_at_from_error(error)
+
+        self.assertEqual(reset_at, datetime(2026, 12, 6, 2, 3, 25, tzinfo=UTC))
+
+    def test_error_without_reset_time_returns_none(self):
+        self.assertIsNone(parse_quota_reset_at_from_error("Rate limit exceeded"))
 
 
 class ParseLearnedLimitFromErrorTests(unittest.TestCase):

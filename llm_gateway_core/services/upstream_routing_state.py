@@ -16,6 +16,7 @@ from llm_gateway_core.services.error_classifier import (
     is_confirmed_upstream_overload_error,
     is_daily_quota_exhausted_error,
     parse_learned_limit_from_error,
+    parse_quota_reset_at_from_error,
 )
 from llm_gateway_core.utils.api_keys import split_api_keys
 
@@ -537,7 +538,14 @@ class UpstreamRoutingState:
                 rate_limited = error_type == "http_429"
                 daily_quota = rate_limited and is_daily_quota_exhausted_error(error_detail)
                 overload = not daily_quota and is_confirmed_upstream_overload_error(error_detail)
-                if daily_quota:
+                reset_in_seconds = (
+                    self._seconds_until_quota_reset(error_detail) if rate_limited else None
+                )
+                if reset_in_seconds is not None:
+                    # The upstream named when its quota comes back: wait exactly
+                    # that long instead of guessing with the escalation ladder.
+                    cooldown_seconds = min(reset_in_seconds, COOLDOWN_CEILING_SECONDS)
+                elif daily_quota:
                     cooldown_seconds = min(
                         self._daily_quota_cooldown_seconds(retry_after_floor_seconds),
                         COOLDOWN_CEILING_SECONDS,
@@ -625,6 +633,13 @@ class UpstreamRoutingState:
 
         floor = retry_after_floor_seconds if retry_after_floor_seconds and retry_after_floor_seconds > 0 else 0.0
         return max(base_cooldown, floor)
+
+    def _seconds_until_quota_reset(self, error_detail: object) -> float | None:
+        reset_at = parse_quota_reset_at_from_error(error_detail)
+        if reset_at is None:
+            return None
+        seconds = reset_at.timestamp() - self._time_func()
+        return seconds if seconds > 0 else None
 
     def _daily_quota_cooldown_seconds(self, retry_after_floor_seconds: float | None) -> float:
         if retry_after_floor_seconds is not None and retry_after_floor_seconds > 0:

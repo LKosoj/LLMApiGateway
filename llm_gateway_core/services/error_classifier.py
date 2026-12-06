@@ -12,6 +12,7 @@ import copy
 import json
 import logging
 import re
+from datetime import datetime, timedelta, timezone
 
 from ..config.settings import settings
 from ..utils.log_redaction import redact_payload_for_log
@@ -66,6 +67,10 @@ FORCED_TOOL_CHOICE_UNSUPPORTED_MARKERS = (
 )
 
 LEARNED_LIMIT_VALUE_PATTERN = re.compile(r"\blimit[:\s]+([\d,]+)", re.IGNORECASE)
+# z.ai (Zhipu) 429 code 1308: "Your limit will reset at 2026-12-06 10:03:25".
+# The timestamp carries no zone and is Beijing time (UTC+8).
+QUOTA_RESET_AT_PATTERN = re.compile(r"limit will reset at (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
+QUOTA_RESET_AT_TIMEZONE = timezone(timedelta(hours=8))
 # Checked in this order so a message naming multiple periods/units resolves to
 # the most specific axis: "day" before "minute", "tokens" before "requests".
 LEARNED_LIMIT_AXIS_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -152,6 +157,15 @@ def is_confirmed_upstream_overload_error(error_detail: object) -> bool:
             return False
 
     return any(marker in signal for signal in signals for marker in UPSTREAM_OVERLOAD_MARKERS)
+
+
+def parse_quota_reset_at_from_error(error_detail: object) -> datetime | None:
+    """Absolute quota reset time named in an upstream error body, if any."""
+    for signal in _extract_error_signal_candidates(error_detail):
+        match = QUOTA_RESET_AT_PATTERN.search(signal)
+        if match:
+            return datetime.fromisoformat(match.group(1)).replace(tzinfo=QUOTA_RESET_AT_TIMEZONE)
+    return None
 
 
 def parse_learned_limit_from_error(error_detail: object) -> tuple[str, int] | None:
