@@ -189,7 +189,7 @@
       "title": "Web Read Services",
       "descriptionBefore": "Configure gateway services for",
       "descriptionAfter": "Each service defines only its gateway-visible name.",
-      "adaptersBefore": "The gateway first tries direct HTTP fetch. If it is empty, built-in adapters run in order: Proxy → Tavily → Jina → Z.AI. Configure",
+      "adaptersBefore": "The gateway first tries direct HTTP fetch. If it is empty, built-in adapters run in order: Proxy → Tavily → Jina → Z.AI → Firecrawl. Configure",
       "adaptersAfter": "in",
       "empty": "No web read services yet. Add the first read service to begin."
     },

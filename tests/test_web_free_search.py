@@ -446,6 +446,36 @@ class WebFreeSearchTests(unittest.TestCase):
         self.assertEqual(seen["instances"], ["https://one.example", "https://two.example"])
         self.assertEqual(seen["bearer_token"], "secret-token")
 
+    def test_firecrawl_free_engine_receives_rotating_api_key_from_settings(self):
+        seen: list = []
+
+        async def firecrawl(client, query, max_results, *, language="en", api_key=None):
+            seen.append(api_key)
+            return [_item("https://beta.example/2", title=f"{query} guide", snippet=query)]
+
+        def run_pool():
+            return run_async(
+                web_adapters._run_free_pool(
+                    UpstreamRoutingState(),
+                    Mock(),
+                    ["firecrawl"],
+                    "topic",
+                    language="en",
+                    max_results=5,
+                    include_domains=[],
+                    exclude_domains=[],
+                )
+            )
+
+        with patch.dict(web_adapters.FREE_ENGINES, {"firecrawl": firecrawl}, clear=True):
+            with patch.object(settings, "firecrawl_api_key", "fc-one, fc-two"):
+                run_pool()
+                run_pool()
+            with patch.object(settings, "firecrawl_api_key", None):
+                run_pool()
+
+        self.assertEqual(seen, ["fc-one", "fc-two", None])
+
     def test_tavily_keyless_free_engine_works_without_api_key(self):
         calls: list[dict] = []
 

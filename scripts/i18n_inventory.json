@@ -3441,7 +3441,7 @@
       "file": "static/rules-editor.html",
       "kind": "html-code",
       "line": 320,
-      "column": 306,
+      "column": 318,
       "text": "PROXY_URL",
       "classification": "protocol"
     },
@@ -3450,7 +3450,7 @@
       "file": "static/rules-editor.html",
       "kind": "html-code",
       "line": 320,
-      "column": 331,
+      "column": 343,
       "text": "TAVILY_API_KEY",
       "classification": "protocol"
     },
@@ -3459,7 +3459,7 @@
       "file": "static/rules-editor.html",
       "kind": "html-code",
       "line": 320,
-      "column": 361,
+      "column": 373,
       "text": "JINA_API_KEY",
       "classification": "protocol"
     },
@@ -3468,7 +3468,7 @@
       "file": "static/rules-editor.html",
       "kind": "html-code",
       "line": 320,
-      "column": 389,
+      "column": 401,
       "text": "ZAI_API_KEY",
       "classification": "protocol"
     },
@@ -3477,7 +3477,16 @@
       "file": "static/rules-editor.html",
       "kind": "html-code",
       "line": 320,
-      "column": 480,
+      "column": 428,
+      "text": "FIRECRAWL_API_KEY",
+      "classification": "protocol"
+    },
+    {
+      "page": "rules-editor",
+      "file": "static/rules-editor.html",
+      "kind": "html-code",
+      "line": 320,
+      "column": 525,
       "text": ".env",
       "classification": "protocol"
     },

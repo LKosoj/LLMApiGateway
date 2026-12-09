@@ -575,6 +575,19 @@ def test_firecrawl_maps_web_results_and_clamps_limit() -> None:
     assert json.loads(requests[1].content)["limit"] == 1
 
 
+def test_firecrawl_sends_api_key_only_when_given() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"success": True, "data": {"web": []}})
+
+    _run("firecrawl", handler)
+    _run("firecrawl", handler, api_key="fc-key")
+    assert "authorization" not in requests[0].headers
+    assert requests[1].headers["authorization"] == "Bearer fc-key"
+
+
 def test_firecrawl_keyless_refusal_raises_bot_wall() -> None:
     refusal = httpx.Response(403, text="Access from VPN or proxy egress is not allowed without an API key")
     with pytest.raises(BotWallError):

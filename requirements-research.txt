@@ -72,6 +72,7 @@ arxiv==4.1.0
 attrs==26.1.0
     # via
     #   -c requirements-dev.txt
+    #   -c requirements.txt
     #   aiohttp
     #   gpt-researcher
     #   jsonschema
@@ -143,7 +144,7 @@ click==8.5.1
     #   nltk
     #   python-oxmsg
     #   uvicorn
-cloakbrowser==0.6.5
+cloakbrowser==0.8.0
     # via
     #   -c requirements-dev.txt
     #   -c requirements.txt
@@ -436,12 +437,15 @@ jsonpointer==3.12
 jsonschema==4.26.0
     # via
     #   -c requirements-dev.txt
+    #   -c requirements.txt
     #   gpt-researcher
     #   litellm
+    #   llmapigateway (pyproject.toml)
     #   mcp
 jsonschema-specifications==2025.9.1
     # via
     #   -c requirements-dev.txt
+    #   -c requirements.txt
     #   gpt-researcher
     #   jsonschema
 justext==3.0.2
@@ -892,6 +896,7 @@ rapidfuzz==3.14.6
 referencing==0.37.0
     # via
     #   -c requirements-dev.txt
+    #   -c requirements.txt
     #   gpt-researcher
     #   jsonschema
     #   jsonschema-specifications
@@ -901,6 +906,7 @@ regex==2026.11.25
     #   -c requirements.txt
     #   dateparser
     #   gpt-researcher
+    #   llmapigateway (pyproject.toml)
     #   nltk
     #   tiktoken
 requests==2.34.2
@@ -925,6 +931,7 @@ requests-toolbelt==1.0.0
 rpds-py==2026.9.1
     # via
     #   -c requirements-dev.txt
+    #   -c requirements.txt
     #   gpt-researcher
     #   jsonschema
     #   referencing

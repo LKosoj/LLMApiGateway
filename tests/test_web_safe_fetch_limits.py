@@ -226,7 +226,8 @@ def test_cloakbrowser_fetch_propagates_http_exception_and_bounds_concurrency(
             *(web_extraction._cloakbrowser_fetch(f"https://example.com/{i}") for i in range(4))
         )
         assert len(results) == 4
-        assert max_in_flight <= web_extraction.CLOAKBROWSER_MAX_CONCURRENT
+        assert web_extraction.CLOAKBROWSER_MAX_CONCURRENT == 1
+        assert max_in_flight == 1
 
     run_async(scenario())
 

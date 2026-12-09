@@ -788,9 +788,9 @@ click==8.5.1 \
     #   nltk
     #   python-oxmsg
     #   uvicorn
-cloakbrowser==0.6.5 \
-    --hash=sha256:a0d1f4f443d02710352552d0e09f8f7ec5f420d2e75ea9554c4321147b773892 \
-    --hash=sha256:f99b1423fc6b7d477cca3f116a1c360a9b69ee983b29ebcc4878572fb3830b78
+cloakbrowser==0.8.0 \
+    --hash=sha256:4f26135fb6e23a63345c3ec1570760b6cca013c7c59a80a7b1f38285eec605c3 \
+    --hash=sha256:9f6f69ac68a276001fa006e554399fa697cc220dcb98e623da944fc24c2539d3
     # via
     #   -c requirements-research.txt
     #   -c security-constraints.txt
@@ -1803,6 +1803,7 @@ jsonschema==4.26.0 \
     #   -c requirements-research.txt
     #   gpt-researcher
     #   litellm
+    #   llmapigateway (pyproject.toml)
     #   mcp
 jsonschema-specifications==2025.9.1 \
     --hash=sha256:98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe \
@@ -3926,6 +3927,7 @@ regex==2026.11.25 \
     #   -c requirements-research.txt
     #   dateparser
     #   gpt-researcher
+    #   llmapigateway (pyproject.toml)
     #   nltk
     #   tiktoken
 requests==2.34.2 \

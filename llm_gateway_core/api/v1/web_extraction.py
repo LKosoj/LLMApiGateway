@@ -30,7 +30,8 @@ from .web_safe_fetch import (
 logger = logging.getLogger(__name__)
 
 FREEDIUM_MIRROR_PREFIX = "https://freedium-mirror.cfd/"
-CLOAKBROWSER_MAX_CONCURRENT = 2
+# CloakBrowser 0.7+ free license key: the server allows one concurrent browser session.
+CLOAKBROWSER_MAX_CONCURRENT = 1
 _cloakbrowser_semaphores: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
     WeakKeyDictionary()
 )

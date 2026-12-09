@@ -440,12 +440,15 @@ async def search_youcom(
 
 
 async def search_firecrawl(
-    client: httpx.AsyncClient, query: str, max_results: int, *, language: str = "en"
+    client: httpx.AsyncClient, query: str, max_results: int, *, language: str = "en", api_key: str | None = None
 ) -> list[dict[str, Any]]:
+    headers = {"Accept": "application/json"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     response = await client.post(
         FIRECRAWL_URL,
         json={"query": query, "limit": min(max(max_results, 1), 10)},
-        headers={"Accept": "application/json"},
+        headers=headers,
         timeout=20.0,
         follow_redirects=False,
     )

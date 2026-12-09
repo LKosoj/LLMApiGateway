@@ -1,7 +1,7 @@
 # Security-reviewed exact constraints applied to every generated lock.
 # Keep this file synchronized with dependency audit decisions.
 aiohttp==3.14.5
-cloakbrowser==0.6.5
+cloakbrowser==0.8.0
 cryptography==50.0.2
 fastapi==0.165.0
 idna==3.20

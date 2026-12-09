@@ -71,7 +71,7 @@ _FREE_POOL_QUORUM = 2
 _FREE_POOL_SETTLE_SECONDS = 1.0
 
 _BUILTIN_SEARCH_ADAPTERS: tuple[str, ...] = ("proxy", "tavily", "jina", "zai")
-_BUILTIN_READ_ADAPTERS: tuple[str, ...] = ("proxy", "tavily", "jina", "zai")
+_BUILTIN_READ_ADAPTERS: tuple[str, ...] = ("proxy", "tavily", "jina", "zai", "firecrawl")
 
 
 @dataclass
@@ -797,15 +797,44 @@ async def _read_zai(client: httpx.AsyncClient, url: str) -> dict[str, Any] | Non
     return {"url": url, "title": str(data.get("title") or ""), "content": content, "images": images}
 
 
+async def _read_firecrawl(client: httpx.AsyncClient, url: str) -> dict[str, Any] | None:
+    # Without FIRECRAWL_API_KEY the request goes keyless: Firecrawl caps it per IP per day.
+    headers = {"Accept": "application/json"}
+    firecrawl_api_key = select_next_api_key(settings.firecrawl_api_key)
+    if firecrawl_api_key:
+        headers["Authorization"] = f"Bearer {firecrawl_api_key}"
+    response = await client.post(
+        "https://api.firecrawl.dev/v2/scrape",
+        json={"url": url, "formats": ["markdown"], "timeout": 45000},
+        headers=headers,
+        timeout=60.0,
+    )
+    response.raise_for_status()
+    data = (response.json() or {}).get("data") or {}
+    metadata = data.get("metadata") or {}
+    # Firecrawl returns the target's error page (403/404) as a document; it is not the article.
+    status_code = metadata.get("statusCode")
+    if isinstance(status_code, int) and status_code >= 400:
+        raise RuntimeError(f"target page returned HTTP {status_code}")
+    content = (data.get("markdown") or "").strip()
+    if not content:
+        return None
+    content, images = _content_with_images(content, None, url)
+    return {"url": url, "title": str(metadata.get("title") or ""), "content": content, "images": images}
+
+
 _READ_ADAPTERS = {
     "proxy": _read_proxy,
     "tavily": _read_tavily,
     "jina": _read_jina,
     "zai": _read_zai,
+    "firecrawl": _read_firecrawl,
 }
 
 
 def _read_adapter_enabled(name: str) -> bool:
+    if name == "firecrawl":
+        return True
     return _search_adapter_enabled(name)
 
 
@@ -848,6 +877,9 @@ async def _run_free_pool(
         if name == "searxng":
             kwargs["instances"] = [part.strip() for part in settings.searxng_instances.split(",") if part.strip()]
             kwargs["bearer_token"] = settings.searxng_bearer_token
+        elif name == "firecrawl":
+            # Keyed when FIRECRAWL_API_KEY is set (round-robin), keyless otherwise.
+            kwargs["api_key"] = select_next_api_key(settings.firecrawl_api_key)
         try:
             results = await run_engine(state, name, lambda: engine(http_client, query, max_results, **kwargs))
             if results is None:

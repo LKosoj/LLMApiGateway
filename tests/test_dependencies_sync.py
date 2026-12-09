@@ -42,7 +42,7 @@ from scripts.check_dependency_contract import (
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SECURITY_FIXTURE_PINS = {
     "aiohttp": "3.14.1",
-    "cloakbrowser": "0.6.5",
+    "cloakbrowser": "0.8.0",
     "cryptography": "48.0.1",
     "fastapi": "0.139.0",
     "idna": "3.18",

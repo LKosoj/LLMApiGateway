@@ -317,7 +317,7 @@
                         <div class="rules-toolbar-copy">
                             <strong data-i18n="editor:sections.webRead.title">Web Read Services</strong>
                             <span><span data-i18n="editor:sections.webRead.descriptionBefore">Configure gateway services for</span> <code>/v1/web/read</code>. <span data-i18n="editor:sections.webRead.descriptionAfter">Each service defines only its gateway-visible name.</span></span>
-                            <span style="display:block; margin-top:4px; font-size:0.85em; opacity:0.8;"><span data-i18n="editor:sections.webRead.adaptersBefore">The gateway first tries direct HTTP fetch. If it is empty, built-in adapters run in order: Proxy → Tavily → Jina → Z.AI. Configure</span> <code>PROXY_URL</code> / <code>TAVILY_API_KEY</code> / <code>JINA_API_KEY</code> / <code>ZAI_API_KEY</code> <span data-i18n="editor:sections.webRead.adaptersAfter">in</span> <code>.env</code>.</span>
+                            <span style="display:block; margin-top:4px; font-size:0.85em; opacity:0.8;"><span data-i18n="editor:sections.webRead.adaptersBefore">The gateway first tries direct HTTP fetch. If it is empty, built-in adapters run in order: Proxy → Tavily → Jina → Z.AI → Firecrawl. Configure</span> <code>PROXY_URL</code> / <code>TAVILY_API_KEY</code> / <code>JINA_API_KEY</code> / <code>ZAI_API_KEY</code> / <code>FIRECRAWL_API_KEY</code> <span data-i18n="editor:sections.webRead.adaptersAfter">in</span> <code>.env</code>.</span>
                         </div>
                         <button id="addWebReadButton" type="button" class="secondary-button" data-i18n="editor:actions.addReadService">Add Read Service</button>
                     </div>

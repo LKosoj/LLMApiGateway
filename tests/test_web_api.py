@@ -4092,6 +4092,64 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("![Chart](https://example.com/chart.png)", result["content"])
         self.assertEqual(result["images"], [{"url": "https://example.com/chart.png", "description": "Chart"}])
 
+    def _run_read_firecrawl(self, api_key, payload):
+        calls = []
+
+        class _FakeResponse:
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return payload
+
+        class _FakeClient:
+            async def post(self, url, *, json=None, headers=None, **_kwargs):
+                calls.append({"url": url, "json": json, "headers": headers or {}})
+                return _FakeResponse()
+
+        with patch.object(web_adapters_owner.settings, "firecrawl_api_key", api_key):
+            results = [
+                run_async(web_adapters_owner._read_firecrawl(_FakeClient(), "https://example.com/article"))
+                for _ in range(2)
+            ]
+        return calls, results
+
+    def test_read_firecrawl_rotates_keys_and_extracts_markdown(self):
+        payload = {
+            "success": True,
+            "data": {
+                "markdown": "Firecrawl body\n\n![Chart](https://example.com/chart.png)",
+                "metadata": {"title": "Firecrawl title", "statusCode": 200},
+            },
+        }
+
+        calls, results = self._run_read_firecrawl("fc-one, fc-two", payload)
+
+        self.assertEqual(calls[0]["url"], "https://api.firecrawl.dev/v2/scrape")
+        self.assertEqual(calls[0]["json"]["url"], "https://example.com/article")
+        self.assertEqual(calls[0]["json"]["formats"], ["markdown"])
+        self.assertEqual([call["headers"]["Authorization"] for call in calls], ["Bearer fc-one", "Bearer fc-two"])
+        self.assertEqual(results[0]["title"], "Firecrawl title")
+        self.assertIn("![Chart](https://example.com/chart.png)", results[0]["content"])
+        self.assertEqual(results[0]["images"], [{"url": "https://example.com/chart.png", "description": "Chart"}])
+
+    def test_read_firecrawl_without_key_goes_keyless(self):
+        payload = {"success": True, "data": {"markdown": "Keyless body", "metadata": {"statusCode": 200}}}
+
+        calls, results = self._run_read_firecrawl(None, payload)
+
+        self.assertNotIn("Authorization", calls[0]["headers"])
+        self.assertEqual(results[0]["content"], "Keyless body")
+        self.assertTrue(web_adapters_owner._read_adapter_enabled("firecrawl"))
+        # Firecrawl is the last read adapter: it must not spend credits on pages the others can read.
+        self.assertEqual(web_adapters_owner._BUILTIN_READ_ADAPTERS[-1], "firecrawl")
+
+    def test_read_firecrawl_rejects_target_error_page(self):
+        payload = {"success": True, "data": {"markdown": "Not Found", "metadata": {"statusCode": 404}}}
+
+        with self.assertRaisesRegex(RuntimeError, "HTTP 404"):
+            self._run_read_firecrawl("fc-key", payload)
+
     def test_read_zai_requests_image_retention(self):
         fake_call = AsyncMock(
             return_value={

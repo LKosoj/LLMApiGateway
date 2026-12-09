@@ -58,7 +58,7 @@ RUN python -m pip install --no-cache-dir \
         --no-binary=docopt,langdetect,sgmllib3k \
         --requirement requirements-container.txt && \
     python -m pip check && \
-    python -c "import importlib.metadata as m; import gpt_researcher; assert m.version('cloakbrowser') == '0.6.5'" && \
+    python -c "import importlib.metadata as m; import gpt_researcher; assert m.version('cloakbrowser') == '0.8.0'" && \
     rm -f /tmp/requirements-build-tools.txt && \
     find /opt/venv -type d -name __pycache__ -prune -exec rm -rf {} + && \
     find /opt/venv -type f -name '*.py[co]' -delete && \
@@ -177,7 +177,7 @@ USER 10001:10001
 
 # Validate the exact wrapper/engine contract and a real offline headless launch.
 RUN --mount=type=tmpfs,target=/tmp \
-    python -c "import importlib.metadata as m; from cloakbrowser import launch; from cloakbrowser.config import get_chromium_version; assert m.version('cloakbrowser') == '0.6.5'; browser = launch(); assert browser.version == get_chromium_version().rsplit('.', 1)[0]; page = browser.new_page(); assert page.url == 'about:blank'; assert page.evaluate('1 + 1') == 2; page.evaluate(\"document.title = 'ok'\"); assert page.title() == 'ok'; browser.close()"
+    python -c "import importlib.metadata as m; from cloakbrowser import launch; assert m.version('cloakbrowser') == '0.8.0'; browser = launch(); assert browser.version.startswith('146.0.7680.177'); page = browser.new_page(); assert page.url == 'about:blank'; assert page.evaluate('1 + 1') == 2; page.evaluate(\"document.title = 'ok'\"); assert page.title() == 'ok'; browser.close()"
 
 ENTRYPOINT ["/app/entrypoint.sh"]
 CMD ["python", "main.py"]

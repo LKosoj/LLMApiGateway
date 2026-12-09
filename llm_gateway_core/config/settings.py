@@ -285,6 +285,8 @@ class Settings(BaseSettings):
     tavily_api_key: str | None = os.getenv("TAVILY_API_KEY") or None
     jina_api_key: str | None = os.getenv("JINA_API_KEY") or None
     zai_api_key: str | None = os.getenv("ZAI_API_KEY") or None
+    # Firecrawl Scrape is the last web_read adapter; without a key it is called keyless.
+    firecrawl_api_key: str | None = os.getenv("FIRECRAWL_API_KEY") or None
     web_read_cloakbrowser_enabled: bool = _get_bool_env("WEB_READ_CLOAKBROWSER_ENABLED", False)
     web_read_cloakbrowser_no_sandbox: bool = _get_bool_env("WEB_READ_CLOAKBROWSER_NO_SANDBOX", False)
     # Keyless social readers (FxTwitter for X posts, Arctic Shift for Reddit threads)
