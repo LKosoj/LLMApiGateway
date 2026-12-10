@@ -4207,30 +4207,66 @@ class WebApiTests(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertEqual(result["title"], "HTML Title")
 
-    def test_web_read_tries_cloakbrowser_before_paid_adapters(self):
+    def test_web_read_paid_adapter_wins_before_cloakbrowser(self):
         rendered_payload = {
             "url": "https://example.com/rendered",
             "title": "Rendered Title",
             "content": "Rendered page content",
         }
 
-        with self._client(cloakbrowser_fetch_result=rendered_payload) as (
+        with self._client() as (client, _fake_http_client, _search_adapter, read_adapter):
+            with patch(
+                "llm_gateway_core.api.v1.web_adapters._cloakbrowser_fetch",
+                new_callable=AsyncMock,
+                return_value=rendered_payload,
+            ) as cloak_fetch:
+                response = client.post(
+                    "/v1/web/read",
+                    json={"model": "llmgateway/web-read", "url": "https://example.com/article"},
+                    headers={"Authorization": "Bearer test-gateway-key"},
+                )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["title"], "Reader Title")
+        self.assertEqual(payload["content"], "Downloaded article content")
+        read_adapter.assert_awaited_once_with(ANY, "https://example.com/article")
+        self.assertEqual(cloak_fetch.await_count, 0)
+
+    def test_web_read_tries_cloakbrowser_after_paid_adapters_fail(self):
+        rendered_payload = {
+            "url": "https://example.com/rendered",
+            "title": "Rendered Title",
+            "content": "Rendered page content",
+        }
+        calls: list[str] = []
+
+        async def failing_reader(_client, _url):
+            calls.append("zai")
+            raise RuntimeError("reader unavailable")
+
+        async def cloak_fetch(_url):
+            calls.append("cloakbrowser")
+            return rendered_payload
+
+        with self._client(read_adapter=AsyncMock(side_effect=failing_reader)) as (
             client,
             _fake_http_client,
             _search_adapter,
-            read_adapter,
+            _read_adapter,
         ):
-            response = client.post(
-                "/v1/web/read",
-                json={"model": "llmgateway/web-read", "url": "https://example.com/article"},
-                headers={"Authorization": "Bearer test-gateway-key"},
-            )
+            with patch("llm_gateway_core.api.v1.web_adapters._cloakbrowser_fetch", side_effect=cloak_fetch):
+                response = client.post(
+                    "/v1/web/read",
+                    json={"model": "llmgateway/web-read", "url": "https://example.com/article"},
+                    headers={"Authorization": "Bearer test-gateway-key"},
+                )
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(payload["title"], "Rendered Title")
         self.assertEqual(payload["content"], "Rendered page content")
-        read_adapter.assert_not_awaited()
+        self.assertEqual(calls, ["zai", "cloakbrowser"])
 
     def test_web_read_falls_back_to_next_adapter_when_first_fails(self):
         primary_adapter = AsyncMock(side_effect=RuntimeError("primary reader unavailable"))

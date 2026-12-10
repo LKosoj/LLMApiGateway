@@ -209,7 +209,7 @@ class WebSocialIntegrationTests(unittest.TestCase):
         self.assertEqual(response.json()["content"], "paid fallback content")
         read_x.assert_awaited_once()
         direct.assert_awaited_once_with(X_URL)
-        cloak.assert_awaited_once_with(X_URL)
+        self.assertEqual(cloak.await_count, 0)
         zai.assert_awaited_once()
 
     def test_x_reader_empty_content_falls_back_to_paid_adapter(self):
@@ -292,7 +292,7 @@ class WebSocialIntegrationTests(unittest.TestCase):
         read_reddit.assert_awaited_once()
         cloak.assert_awaited_once_with(REDDIT_URL)
 
-    def test_reddit_arctic_none_and_cloak_none_falls_back_to_paid(self):
+    def test_reddit_arctic_none_falls_back_to_paid_before_cloakbrowser(self):
         zai = AsyncMock(return_value=_article(REDDIT_URL, "paid fallback content"))
         with self._client(reddit_result=None, paid_adapters={"zai": zai}) as (
             client,
@@ -306,7 +306,7 @@ class WebSocialIntegrationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["content"], "paid fallback content")
         read_reddit.assert_awaited_once()
-        cloak.assert_awaited_once_with(REDDIT_URL)
+        self.assertEqual(cloak.await_count, 0)
         zai.assert_awaited_once()
 
     def test_flag_off_keeps_legacy_chain_for_social_urls(self):
@@ -327,7 +327,7 @@ class WebSocialIntegrationTests(unittest.TestCase):
         read_x.assert_not_awaited()
         read_reddit.assert_not_awaited()
         self.assertEqual(direct.await_count, 2)
-        self.assertEqual(cloak.await_count, 2)
+        self.assertEqual(cloak.await_count, 0)
         self.assertEqual(zai.await_count, 2)
 
 

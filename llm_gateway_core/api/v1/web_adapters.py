@@ -1277,16 +1277,16 @@ async def _read_with_model(
     is_reddit_comment = settings.web_read_social_enabled and reddit_comment_id(url) is not None
     is_x_post = settings.web_read_social_enabled and x_status_id(url) is not None
     is_reddit_thread = settings.web_read_social_enabled and reddit_post_id(url) is not None
-    read_chain = ["direct", "cloakbrowser"]
+    read_chain = ["direct"]
     if is_x_article or is_reddit_comment:
         read_chain = ["fxtwitter" if is_x_article else "arctic-shift"]
     elif is_x_post:
-        read_chain = ["fxtwitter", "direct", "cloakbrowser"]
+        read_chain = ["fxtwitter", "direct"]
     elif is_reddit_thread:
-        read_chain = ["direct", "arctic-shift", "cloakbrowser"]
+        read_chain = ["direct", "arctic-shift"]
     request.state.llmgateway_provider = "llmgateway"
     request.state.llmgateway_provider_model = ",".join(
-        read_chain if is_x_article or is_reddit_comment else read_chain + enabled_adapters
+        read_chain if is_x_article or is_reddit_comment else [*read_chain, *enabled_adapters, "cloakbrowser"]
     )
     request.state.llmgateway_target_path = "/v1/web/read"
     update_active_request_from_state(request)
@@ -1317,10 +1317,6 @@ async def _read_with_model(
         if social_result is not None and (social_result.get("content") or "").strip():
             return _format_read_result(social_result, output_format)
 
-    rendered_result = await _cloakbrowser_fetch(url)
-    if rendered_result is not None:
-        return _format_read_result(rendered_result, output_format)
-
     last_error: str | None = None
     for adapter_name in enabled_adapters:
         adapter = _READ_ADAPTERS[adapter_name]
@@ -1336,6 +1332,12 @@ async def _read_with_model(
             return _format_read_result(result, output_format)
         logger.warning("Web read adapter '%s' returned empty content for %s; trying next.", adapter_name, url)
         last_error = f"{adapter_name}: empty content"
+
+    # The local browser render is slow (tens of seconds), so it is the last resort.
+    rendered_result = await _cloakbrowser_fetch(url)
+    if rendered_result is not None:
+        return _format_read_result(rendered_result, output_format)
+
     raise HTTPException(
         status_code=503,
         detail=(
