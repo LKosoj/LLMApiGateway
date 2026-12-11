@@ -1154,3 +1154,15 @@ class ImagesEndpointTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_image_shape_diagnostics_hide_prompt_and_base64() -> None:
+    request_shape = images_api._describe_image_request(
+        {"model": "llmgateway/banana", "prompt": "secret prompt", "images": [object(), object()], "n": 1}
+    )
+    response_shape = images_api._describe_json_shape(
+        {"created": 1, "data": [{"b64_json": "QUJD" * 10, "url": None}], "usage": {"cost": 0.5}}
+    )
+
+    assert request_shape == {"model": "llmgateway/banana", "prompt": "str(13)", "images": "files(2)", "n": 1}
+    assert response_shape == {"created": 1, "data": [{"b64_json": "str(40)", "url": None}], "usage": {"cost": 0.5}}

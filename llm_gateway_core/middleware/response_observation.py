@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import codecs
 import json
+import logging
 import re
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
@@ -42,6 +43,8 @@ from .response_observation_contracts import (
 
 
 _SESSION_STATE_KEY = "_llmgateway_response_observation_session"
+logger = logging.getLogger(__name__)
+
 _UPSTREAM_PROTOCOL_DETAIL = "Upstream response failed protocol validation."
 _ACCOUNTING_UNAVAILABLE_DETAIL = "Response accounting is temporarily unavailable."
 _SSE_FRAME_SEPARATOR_RE = re.compile(rb"(\r?\n\r?\n)")
@@ -225,8 +228,9 @@ class _FailureKind(StrEnum):
 
 
 class _ObservationFailure(RuntimeError):
-    def __init__(self, kind: _FailureKind) -> None:
+    def __init__(self, kind: _FailureKind, detail: str | None = None) -> None:
         self.kind = kind
+        self.detail = detail
         super().__init__(kind.value)
 
 
@@ -433,15 +437,22 @@ class _ResponseObserver:
             and _is_json_whitespace(body)
         ):
             if len(body) > self._services.json_response_max_bytes:
-                raise _ObservationFailure(_FailureKind.PROTOCOL)
+                raise _ObservationFailure(
+                    _FailureKind.PROTOCOL,
+                    _json_too_large_detail(len(body), self._services.json_response_max_bytes),
+                )
             await self._flush_start()
             await self._send_body(message)
             return
         if self._actual_started and not self._json_keepalive:
             raise _ObservationFailure(_FailureKind.PROTOCOL)
         if body:
-            if self._leases.remaining_bytes + len(body) > self._services.json_response_max_bytes:
-                raise _ObservationFailure(_FailureKind.PROTOCOL)
+            retained_bytes = self._leases.remaining_bytes + len(body)
+            if retained_bytes > self._services.json_response_max_bytes:
+                raise _ObservationFailure(
+                    _FailureKind.PROTOCOL,
+                    _json_too_large_detail(retained_bytes, self._services.json_response_max_bytes),
+                )
         await self._retain_body_message(
             self._services.json_response_capacity,
             message,
@@ -844,6 +855,13 @@ class ResponseObservationMiddleware:
                 if cause is not None:
                     raise cause  # noqa: B904  # re-raise as is: `from` would rewrite its __cause__
                 raise
+            logger.warning(
+                "Response observation rejected response before headers | Path: %s | kind=%s | detail=%s | cause=%r",
+                scope.get("path"),
+                exc.kind.value,
+                exc.detail,
+                exc.__cause__,
+            )
             await _send_safe_failure(scope, send, exc.kind)
         except BaseException as exc:
             primary_error = exc
@@ -941,6 +959,10 @@ def _app_services(scope: Scope) -> AppServices:
     if not isinstance(services, AppServices):
         raise _ObservationFailure(_FailureKind.ACCOUNTING)
     return services
+
+
+def _json_too_large_detail(size: int, limit: int) -> str:
+    return f"JSON response is at least {size} bytes, exceeds JSON_RESPONSE_MAX_BYTES={limit}"
 
 
 async def _send_safe_failure(

@@ -466,6 +466,37 @@ def test_malformed_or_oversized_json_before_start_returns_protocol_envelope(
     run_async(scenario())
 
 
+def test_oversized_json_logs_rejection_reason(caplog: pytest.LogCaptureFixture) -> None:
+    async def scenario() -> None:
+        services = make_app_services(
+            json_response_capacity=StreamObservationCapacity(max_items=4, max_bytes=2_048),
+            json_response_max_bytes=8,
+        )
+        probe = _Probe()
+
+        sent = await _run_observed(
+            [
+                _start(b"application/json"),
+                {"type": "http.response.body", "body": b'{"oversized":true}'},
+            ],
+            services=services,
+            observation=_observation(services, probe),
+            probe=probe,
+        )
+
+        assert sent[0]["status"] == 502
+
+    with caplog.at_level("WARNING", logger="llm_gateway_core.middleware.response_observation"):
+        run_async(scenario())
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        "kind=protocol" in message
+        and "at least 18 bytes, exceeds JSON_RESPONSE_MAX_BYTES=8" in message
+        for message in messages
+    ), messages
+
+
 def test_deep_json_returns_protocol_envelope() -> None:
     async def scenario() -> None:
         max_bytes = 100_000

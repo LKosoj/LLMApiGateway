@@ -352,6 +352,38 @@ async def _run_image_accounting(
         raise
 
 
+def _describe_image_request(payload: Mapping[str, object]) -> dict[str, object]:
+    """Поля запроса без текста промпта и содержимого картинок."""
+    described: dict[str, object] = {}
+    for key, value in payload.items():
+        if key == "prompt" and isinstance(value, str):
+            described[key] = f"str({len(value)})"
+        elif key in {"images", "image"} and isinstance(value, list):
+            described[key] = f"files({len(value)})"
+        elif key == "mask":
+            described[key] = "file"
+        elif isinstance(value, (str, int, float, bool)) or value is None:
+            described[key] = value
+        else:
+            described[key] = type(value).__name__
+    return described
+
+
+def _describe_json_shape(value: object, depth: int = 0) -> object:
+    """Структура ответа: ключи и типы, строки заменяются длиной."""
+    if depth > 4:
+        return type(value).__name__
+    if isinstance(value, Mapping):
+        return {str(key): _describe_json_shape(item, depth + 1) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_describe_json_shape(item, depth + 1) for item in value[:3]] + (
+            [f"...{len(value) - 3} more"] if len(value) > 3 else []
+        )
+    if isinstance(value, str):
+        return f"str({len(value)})"
+    return value
+
+
 async def _proxy_image_with_fallback(
     request: Request,
     owner: OperationTerminalOwner,
@@ -482,6 +514,14 @@ async def _proxy_image_with_fallback(
                         http_client=effective_client,
                         retry_count=retry_count,
                         retry_delay=retry_delay,
+                    )
+                    logger.info(
+                        "%s downstream response shape | model=%s provider=%s | request=%s | response=%s",
+                        operation_label,
+                        requested_model,
+                        route.provider,
+                        _describe_image_request(request_payload),
+                        _describe_json_shape(downstream_json),
                     )
                     try:
                         response_payload = normalize_downstream_image_response(
