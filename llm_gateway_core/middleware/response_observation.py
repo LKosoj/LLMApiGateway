@@ -640,7 +640,7 @@ class _ResponseObserver:
             usage = payload.get("usage")
             if isinstance(usage, dict):
                 self._sse_cost_payload["usage"] = dict(usage)
-        elif payload.get("type") == "response.completed":
+        elif payload.get("type") in ("response.completed", "response.incomplete"):
             self._sse_cost_payload["type"] = "response.usage"
             sequence = payload.get("sequence_number")
             if type(sequence) is int:

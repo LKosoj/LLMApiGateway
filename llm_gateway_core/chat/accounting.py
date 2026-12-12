@@ -263,17 +263,17 @@ def _is_terminal_sse_event(
     if dialect is ChatStreamDialect.OPENAI:
         return False
 
-    terminal_name = (
-        "message_stop"
+    terminal_names = (
+        ("message_stop",)
         if dialect is ChatStreamDialect.ANTHROPIC
-        else "response.completed"
+        else ("response.completed", "response.incomplete")
     )
     event_type = payload.get("type")
-    if event.event == terminal_name and event_type != terminal_name:
+    if event.event in terminal_names and event_type != event.event:
         raise AccountingValidationError
-    if event_type == terminal_name and event.event not in {None, terminal_name}:
+    if event_type in terminal_names and event.event not in {None, event_type}:
         raise AccountingValidationError
-    return event_type == terminal_name
+    return event_type in terminal_names
 
 
 def _is_error_sse_event(

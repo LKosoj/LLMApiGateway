@@ -39,7 +39,7 @@ def test_pricing_javascript_is_valid_and_free_of_unsafe_html() -> None:
     assert "input.setAttribute('aria-label', i18n.t(labelKey))" in source
     table_heading = css.split(".pricing-table th {", 1)[1].split("}", 1)[0]
     delete_button = css.split(".pricing-table .btn-delete {", 1)[1].split("}", 1)[0]
-    assert "color: var(--text);" in table_heading
+    assert "color: var(--text-muted);" in table_heading
     assert "opacity" not in table_heading
     assert "color: var(--error);" in delete_button
 
@@ -186,6 +186,7 @@ def test_pricing_conflict_ui_uses_strict_paired_i18n_catalogs() -> None:
         "detail.heading",
         "detail.close",
         "detail.open",
+        "links.provider",
     }
     assert flatten(catalogs["en"]) == expected_keys
     assert flatten(catalogs["ru"]) == expected_keys
@@ -203,7 +204,7 @@ def test_pricing_conflict_ui_uses_strict_paired_i18n_catalogs() -> None:
             "page": "pricing",
             "file": "static/pricing.js",
             "kind": "js-sink",
-            "line": 541,
+            "line": 562,
             "column": 13,
             "text": "USD",
             "classification": "protocol",
@@ -212,7 +213,7 @@ def test_pricing_conflict_ui_uses_strict_paired_i18n_catalogs() -> None:
             "page": "pricing",
             "file": "static/pricing.js",
             "kind": "js-sink",
-            "line": 562,
+            "line": 583,
             "column": 33,
             "text": "data-pricing-default-cost",
             "classification": "code",

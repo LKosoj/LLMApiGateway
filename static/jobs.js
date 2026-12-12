@@ -43,6 +43,17 @@ document.addEventListener('DOMContentLoaded', () => {
         return i18n.formatDate(date, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
     }
 
+    function statusTime(value) {
+        if (!value || Number.isNaN(new Date(value).getTime())) return i18n.t('jobs:values.noPollData');
+        const minutes = Math.max(0, Math.round((Date.now() - new Date(value).getTime()) / 60000));
+        const relative = minutes < 60
+            ? i18n.formatRelativeTime(-minutes, 'minute')
+            : minutes < 2880
+                ? i18n.formatRelativeTime(-Math.round(minutes / 60), 'hour')
+                : i18n.formatRelativeTime(-Math.round(minutes / 1440), 'day');
+        return `${formatTime(value)} (${relative})`;
+    }
+
     function ownerLabel(job) {
         if (job.owner === 'master') return i18n.t('jobs:owner.master');
         if (job.owner_name) return `${job.owner_name} (${job.owner})`;
@@ -92,7 +103,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 cell(i18n.t('jobs:columns.created'), formatTime(job.created_at)),
                 cell(
                     i18n.t('jobs:columns.updated'),
-                    job.status_updated_at ? formatTime(job.status_updated_at) : i18n.t('jobs:values.notAvailable'),
+                    statusTime(job.status_updated_at),
                 ),
             );
             return tr;

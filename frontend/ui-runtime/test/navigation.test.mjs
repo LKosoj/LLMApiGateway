@@ -144,6 +144,7 @@ const LABELS = Object.freeze({
   "common:navigation.topology": "Topology",
   "common:navigation.myKey": "My key",
   "common:navigation.groups.monitoring": "Monitoring",
+  "common:navigation.groups.history": "Request history",
   "common:navigation.groups.settings": "Settings",
   "common:navigation.groups.tools": "Tools",
   "common:navigation.groups.help": "Help",
@@ -178,15 +179,15 @@ test("NAV_ITEMS is an immutable grouped seventeen-route role contract", () => {
     NAV_ITEMS.map(({ id, href, labelKey, group, roles }) => ({ id, href, labelKey, group, roles })),
     [
       { id: "live", href: "/v1/ui/live", labelKey: "common:navigation.live", group: "monitoring", roles: ["master"] },
-      { id: "failures", href: "/v1/ui/failures", labelKey: "common:navigation.failures", group: "monitoring", roles: ["master"] },
       { id: "my-key", href: "/v1/ui/my-key", labelKey: "common:navigation.myKey", group: "monitoring", roles: ["user"] },
       { id: "overview", href: "/v1/ui/overview", labelKey: "common:navigation.overview", group: "monitoring", roles: ["master", "user"] },
-      { id: "activity", href: "/v1/ui/activity", labelKey: "common:navigation.activity", group: "monitoring", roles: ["master", "user"] },
-      { id: "usage", href: "/v1/ui/usage-stats", labelKey: "common:navigation.usage", group: "monitoring", roles: ["master"] },
       { id: "quota", href: "/v1/ui/quota", labelKey: "common:navigation.quota", group: "monitoring", roles: ["master", "user"] },
-      { id: "rejections", href: "/v1/ui/rejections", labelKey: "common:navigation.rejections", group: "monitoring", roles: ["master"] },
       { id: "jobs", href: "/v1/ui/jobs", labelKey: "common:navigation.jobs", group: "monitoring", roles: ["master"] },
       { id: "topology", href: "/v1/ui/topology", labelKey: "common:navigation.topology", group: "monitoring", roles: ["master"] },
+      { id: "failures", href: "/v1/ui/failures", labelKey: "common:navigation.failures", group: "history", roles: ["master"] },
+      { id: "activity", href: "/v1/ui/activity", labelKey: "common:navigation.activity", group: "history", roles: ["master", "user"] },
+      { id: "usage", href: "/v1/ui/usage-stats", labelKey: "common:navigation.usage", group: "history", roles: ["master"] },
+      { id: "rejections", href: "/v1/ui/rejections", labelKey: "common:navigation.rejections", group: "history", roles: ["master"] },
       { id: "rules", href: "/v1/ui/rules-editor", labelKey: "common:navigation.rules", group: "settings", roles: ["master"] },
       { id: "api-keys", href: "/v1/ui/api-keys", labelKey: "common:navigation.apiKeys", group: "settings", roles: ["master"] },
       { id: "pricing", href: "/v1/ui/pricing", labelKey: "common:navigation.pricing", group: "settings", roles: ["master"] },
@@ -214,7 +215,7 @@ test("navigation role filtering is fail-closed", () => {
   assert.equal(visibleNavigationItems("master").length, 16);
   assert.deepEqual(
     visibleNavigationItems("user").map((item) => item.id),
-    ["my-key", "overview", "activity", "quota", "playground", "free-models", "docs"],
+    ["my-key", "overview", "quota", "activity", "playground", "free-models", "docs"],
   );
   assert.deepEqual(visibleNavigationItems("pending"), []);
   assert.deepEqual(visibleNavigationItems("unknown"), []);
@@ -335,10 +336,10 @@ test('layout "list" renders links directly under root without a scroller wrapper
   const links = root.children.filter((child) => child.tagName === "A");
   assert.deepEqual(
     links.map((child) => child.getAttribute("data-nav-id")),
-    ["my-key", "overview", "activity", "quota", "playground", "free-models", "docs"],
+    ["my-key", "overview", "quota", "activity", "playground", "free-models", "docs"],
   );
-  assert.equal(links[3].classList.contains("active"), true);
-  assert.equal(links[3].getAttribute("aria-current"), "page");
+  assert.equal(links[2].classList.contains("active"), true);
+  assert.equal(links[2].getAttribute("aria-current"), "page");
   assert.equal(root.attributes.has("data-overflow-start"), false);
   assert.equal(root.attributes.has("data-overflow-end"), false);
 
@@ -356,10 +357,10 @@ test('layout "list" renders one translated group label before each group of link
 
   assert.deepEqual(
     root.children.map((child) => child.getAttribute("data-nav-group") ?? child.getAttribute("data-nav-id")),
-    ["monitoring", "my-key", "overview", "activity", "quota", "tools", "playground", "free-models", "help", "docs"],
+    ["monitoring", "my-key", "overview", "quota", "history", "activity", "tools", "playground", "free-models", "help", "docs"],
   );
   const groupLabels = root.children.filter((child) => child.tagName === "DIV");
-  assert.deepEqual(groupLabels.map((label) => label.textContent), ["Monitoring", "Tools", "Help"]);
+  assert.deepEqual(groupLabels.map((label) => label.textContent), ["Monitoring", "Request history", "Tools", "Help"]);
   assert.equal(groupLabels.every((label) => label.classList.contains("gateway-nav-group")), true);
 
   controller.destroy();

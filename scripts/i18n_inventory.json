@@ -411,7 +411,7 @@
       "page": "pricing",
       "file": "static/pricing.js",
       "kind": "js-sink",
-      "line": 541,
+      "line": 562,
       "column": 13,
       "text": "USD",
       "classification": "protocol"
@@ -420,7 +420,7 @@
       "page": "pricing",
       "file": "static/pricing.js",
       "kind": "js-sink",
-      "line": 562,
+      "line": 583,
       "column": 33,
       "text": "data-pricing-default-cost",
       "classification": "code"

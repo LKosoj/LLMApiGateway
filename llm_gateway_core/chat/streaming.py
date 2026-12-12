@@ -1313,7 +1313,7 @@ class _DirectChatStreamObservationBuilder:
             if event.done:
                 return None
             self._collect_responses_delta_text(payload)
-            if payload.get("type") != "response.completed":
+            if payload.get("type") not in ("response.completed", "response.incomplete"):
                 return None
             response_payload = payload.get("response")
             if not isinstance(response_payload, Mapping):
@@ -2385,9 +2385,10 @@ def _openai_stream_to_responses(
         failed = False
         # A ``finish_reason`` or an upstream ``[DONE]`` marks a completed stream.
         saw_terminal = False
+        finish_reason = None
 
         def process_openai_chunk(chunk_json: dict) -> list[bytes]:
-            nonlocal response_id, created_at, usage, failed, saw_terminal
+            nonlocal response_id, created_at, usage, failed, saw_terminal, finish_reason
             nonlocal next_output_index, reasoning_output_index, text_output_index
 
             output_events: list[bytes] = []
@@ -2429,6 +2430,7 @@ def _openai_stream_to_responses(
             first_choice = choices[0] if choices else {}
             if isinstance(first_choice, dict) and first_choice.get("finish_reason") is not None:
                 saw_terminal = True
+                finish_reason = first_choice["finish_reason"]
             delta = first_choice.get("delta", {})
 
             reasoning_text = delta.get("reasoning_content") or delta.get("reasoning")
@@ -2673,7 +2675,11 @@ def _openai_stream_to_responses(
             "output": completed_output,
             "usage": usage,
         }
-        yield _format_responses_sse_event({"type": "response.completed", "response": completed_response})
+        if finish_reason == "length":
+            completed_response["status"] = "incomplete"
+            completed_response["incomplete_details"] = {"reason": "max_output_tokens"}
+        event_type = "response.incomplete" if finish_reason == "length" else "response.completed"
+        yield _format_responses_sse_event({"type": event_type, "response": completed_response})
         yield b"data: [DONE]\n\n"
 
     return replace_streaming_response_body(

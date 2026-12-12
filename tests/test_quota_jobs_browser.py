@@ -185,7 +185,8 @@ def test_jobs_page_lists_jobs_filters_and_shows_deep_research(page: Page, r5_2_s
     # «Обновлена» показывает время последнего опроса, а не прочерк
     expect(failed_row.locator("td").last).not_to_have_text("—")
     unknown_row = page.locator("#jobsBody tr", has_text="pdf-1")
-    expect(unknown_row.locator("td").last).to_have_text("—")
+    expect(unknown_row.locator("td").last).to_have_text("No poll data")
+    expect(failed_row.locator("td").last).to_contain_text("ago")
     expect(page.locator("#kpiDeepResearch [data-kpi-value]")).to_have_text("1 of 2")
     expect(page.locator("#jobsEmpty")).to_be_hidden()
     _assert_axe_no_high_impact(page, "document")
@@ -249,3 +250,19 @@ def test_jobs_menu_item_is_for_master_only(page: Page, r5_2_server: str):
     redirected = page.goto(f"{r5_2_server}/v1/ui/jobs")
     assert "access-denied" in page.url
     assert redirected is not None
+
+
+def test_jobs_poll_time_in_russian(page: Page, r5_2_server: str):
+    _login(page.context, r5_2_server, MASTER_KEY)
+    page.add_init_script("localStorage.setItem('llmgateway:locale', 'ru')")
+    jobs = [
+        {"id": "with-poll", "type": "video", "provider": "p", "gateway_model": "m",
+         "owner": "master", "status": "completed", "created_at": "2026-07-01T08:00:00Z",
+         "status_updated_at": "2026-07-01T08:30:00Z"},
+        {"id": "without-poll", "type": "video", "provider": "p", "gateway_model": "m",
+         "owner": "master", "status": "unknown", "created_at": "2026-07-01T08:00:00Z"},
+    ]
+    page.route(f"{r5_2_server}/v1/admin/jobs*", lambda route: route.fulfill(json=_jobs_payload(jobs)))
+    page.goto(f"{r5_2_server}/v1/ui/jobs")
+    expect(page.locator('#jobsBody tr', has_text='without-poll').locator('td').last).to_have_text('Нет данных об опросе')
+    expect(page.locator('#jobsBody tr', has_text='with-poll').locator('td').last).to_contain_text('назад')

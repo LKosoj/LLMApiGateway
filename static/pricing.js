@@ -278,6 +278,11 @@
 
             const makeCell = (field, labelKey, type = 'text') => {
                 const td = document.createElement('td');
+                const label = document.createElement('span');
+                label.className = 'pricing-mobile-label';
+                label.setAttribute('data-i18n', labelKey);
+                label.textContent = i18n.t(labelKey);
+                td.appendChild(label);
                 const input = document.createElement('input');
                 input.type = type;
                 input.setAttribute('data-i18n-aria-label', labelKey);

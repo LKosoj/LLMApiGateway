@@ -299,8 +299,8 @@ export function registerFallback(ctx) {
         };
 
         if (maxTotalAttemptsInput && maxTotalAttemptsInput.value.trim() !== '') {
-            const parsed = Number.parseInt(maxTotalAttemptsInput.value, 10);
-            if (!Number.isFinite(parsed) || parsed < 0) {
+            const parsed = Number(maxTotalAttemptsInput.value);
+            if (!Number.isSafeInteger(parsed) || parsed < 0) {
                 throw new Error(`Gateway model '${gatewayModelName}' has invalid max_total_attempts (must be a non-negative integer).`);
             }
             normalizedRule.max_total_attempts = parsed;
@@ -396,10 +396,9 @@ export function registerFallback(ctx) {
             };
 
             if (maxTotalAttemptsInput && maxTotalAttemptsInput.value.trim() !== '') {
-                const parsed = Number.parseInt(maxTotalAttemptsInput.value, 10);
-                if (Number.isFinite(parsed) && parsed >= 0) {
-                    normalizedRule.max_total_attempts = parsed;
-                }
+                const parsed = Number(maxTotalAttemptsInput.value);
+                normalizedRule.max_total_attempts = Number.isSafeInteger(parsed) && parsed >= 0
+                    ? parsed : maxTotalAttemptsInput.value;
             }
 
             if (contextOverflowEnabledCheckbox?.checked) {

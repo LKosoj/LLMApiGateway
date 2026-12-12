@@ -709,6 +709,7 @@ export function registerOperations(ctx) {
     function buildRerankRouteRow(initialData) {
         const row = document.createElement('div');
         row.className = 'fallback-row';
+        row._payloadTransforms = initialData.payload_transforms;
 
         ctx.setupRowReordering(row);
 
@@ -861,6 +862,9 @@ export function registerOperations(ctx) {
         }
         if (response_output_format) {
             routePayload.response_output_format = response_output_format;
+        }
+        if (routeRow._payloadTransforms !== undefined) {
+            routePayload.payload_transforms = routeRow._payloadTransforms;
         }
         ctx.applyRetrySettingsToPayload(routePayload, retryDelayInput, retryCountInput);
 
@@ -1091,6 +1095,7 @@ export function registerOperations(ctx) {
     function buildImageRouteRow(initialData, defaultTargetPath, options = {}) {
         const row = document.createElement('div');
         row.className = 'fallback-row';
+        row._payloadTransforms = initialData.payload_transforms;
 
         ctx.setupRowReordering(row);
 
@@ -1246,6 +1251,9 @@ export function registerOperations(ctx) {
         }
         if (Object.keys(response_mapping).length > 0) {
             routePayload.response_mapping = response_mapping;
+        }
+        if (routeRow._payloadTransforms !== undefined) {
+            routePayload.payload_transforms = routeRow._payloadTransforms;
         }
         if (!options.video) ctx.applyRetrySettingsToPayload(routePayload, retryDelayInput, retryCountInput);
         return routePayload;

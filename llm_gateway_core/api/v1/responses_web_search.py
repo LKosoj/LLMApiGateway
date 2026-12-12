@@ -274,7 +274,8 @@ def responses_chat_to_sse(response_data: dict, requested_model: str) -> Streamin
                     "item": item,
                 }
             )
-        yield _format_responses_sse_event({"type": "response.completed", "response": completed})
+        event_type = "response.incomplete" if completed.get("status") == "incomplete" else "response.completed"
+        yield _format_responses_sse_event({"type": event_type, "response": completed})
         yield b"data: [DONE]\n\n"
 
     return StreamingResponse(

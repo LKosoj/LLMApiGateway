@@ -387,3 +387,18 @@ def test_json_fence_filter_stops_after_any_mid_stream_error() -> None:
     client = _read(_sanitize_openai_json_object_stream(source, "gateway-model"))
 
     _assert_error_is_last(client, '{"answer": 42}')
+
+
+def test_openai_to_responses_length_emits_incomplete_with_usage() -> None:
+    source = _response(
+        _openai_sse({"id": "c1", "choices": [{"index": 0, "delta": {"content": "Hi"}, "finish_reason": "length"}]}),
+        _openai_sse({"choices": [], "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}}),
+    )
+    events = _responses_events(_read(_openai_stream_to_responses(source, "gateway-model")))
+    assert events[-1] == "[DONE]"
+    terminal = events[-2]
+    assert terminal["type"] == "response.incomplete"
+    assert terminal["response"]["status"] == "incomplete"
+    assert terminal["response"]["incomplete_details"] == {"reason": "max_output_tokens"}
+    assert terminal["response"]["usage"]["input_tokens"] == 3
+    assert terminal["response"]["output"][0]["content"][0]["text"] == "Hi"

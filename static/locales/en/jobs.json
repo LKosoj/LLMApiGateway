@@ -47,6 +47,7 @@
     "master": "master key"
   },
   "values": {
+    "noPollData": "No poll data",
     "notAvailable": "—"
   }
 }

@@ -121,3 +121,19 @@ test('audio route payload_transforms is preserved on save', () => {
     assert.equal('payload_transforms' in ctx.normalizeAudioDiarizationRouteForSave(emptyTransformsRow), false);
     assert.deepEqual(ctx.normalizeAudioSpeechRouteForSave(routeRow).payload_transforms, payload_transforms);
 });
+
+test('rerank and image routes retain their own payload transforms', () => {
+    const ctx = buildCtx();
+    const makeRow = transforms => Object.assign(fakeNode({
+        '.provider-select': {value: 'provider'}, '.model-input': {value: 'model'},
+        '.target-path-input': {value: '/route'}, '.custom-body-params-input': {value: ''},
+        '.custom-headers-input': {value: ''}, '.request-mapping-input': {value: ''},
+        '.response-mapping-input': {value: ''}, '.response-output-format-select': {value: ''},
+    }), {_payloadTransforms: transforms});
+    const first = {defaults: {size: 'small'}};
+    const second = {overrides: {quality: 'high'}};
+    assert.deepEqual(ctx.normalizeRerankRouteForSave(makeRow(first)).payload_transforms, first);
+    assert.deepEqual(ctx.normalizeRerankRouteForSave(makeRow(second)).payload_transforms, second);
+    assert.deepEqual(ctx.normalizeImageRouteForSave(makeRow(first), '/images/generations', 'image').payload_transforms, first);
+    assert.deepEqual(ctx.normalizeImageRouteForSave(makeRow(second), '/images/edits', 'image').payload_transforms, second);
+});

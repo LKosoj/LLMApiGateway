@@ -505,8 +505,7 @@ def test_admin_navigation_is_consistent_across_ui_pages(page: Page, server):
     route_empty_analytics_dashboard(page, server)
 
     expected_labels = [
-        "Live now", "Model failures", "Overview", "Activity", "Analytics (legacy)", "Quota", "Rejections",
-        "Background jobs", "Topology", "Rules Editor", "API Keys", "Pricing", "Playground", "Translator Check", "Free LLM Catalog", "Docs",
+        "Live now", "Overview", "Quota", "Background jobs", "Topology", "Model failures", "Activity", "Analytics (legacy)", "Rejections", "Rules Editor", "API Keys", "Pricing", "Playground", "Translator Check", "Free LLM Catalog", "Docs",
     ]
     pages = [
         ("/v1/ui/live", "Live now"),

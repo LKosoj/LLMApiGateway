@@ -179,6 +179,7 @@ def test_edit_conflict_shows_alert_and_preserves_draft(
                 status=412,
                 json={
                     "detail": "API key was modified by another request; reload and retry",
+                    "current": {**record, "budget_usd": 25, "api_key": "secret-must-not-leak"},
                     "error": {
                         "message": "API key was modified by another request; reload and retry",
                         "type": "invalid_request_error",
@@ -216,6 +217,9 @@ def test_edit_conflict_shows_alert_and_preserves_draft(
         "This API key was changed elsewhere while you were editing it."
     )
     expect(page.locator("#modalError")).to_have_attribute("role", "alert")
+    expect(page.locator("#modalErrorDetail")).to_contain_text("team-conflict-renamed")
+    expect(page.locator("#modalErrorDetail")).to_contain_text("budget_usd: null → 25")
+    expect(page.locator("#modalErrorDetail")).not_to_contain_text("secret-must-not-leak")
     # The draft must survive: the dialog stays open with the typed value.
     expect(page.locator("#keyModal")).to_be_visible()
     expect(page.locator("#fieldName")).to_have_value("team-conflict-renamed")
@@ -369,3 +373,104 @@ def test_create_saves_etag_for_immediate_subsequent_patch(
     expect(page.locator("#keyModal")).to_be_hidden()
     assert captured["if_match"] == '"etag-after-post"'
     assert captured["patch_body"]["name"] == "team-fresh-updated"
+
+
+def test_edit_uses_fresh_record_and_sends_only_changes(page: Page, server: str) -> None:
+    record = {
+        "id": 9, "name": "fresh", "api_key": "secret", "budget_usd": 10,
+        "budget_period": "monthly", "rpm": 12, "tpm": 34,
+        "allowed_models": ["model-a"], "disabled": False, "metadata": None,
+    }
+    captured = {}
+
+    def route_handler(route) -> None:
+        request = route.request
+        if request.method == "PATCH":
+            captured["body"] = request.post_data_json
+            captured["etag"] = request.headers.get("if-match")
+            route.fulfill(status=200, json={**record, **captured["body"]})
+        elif request.url.endswith("/9"):
+            route.fulfill(status=200, json=record, headers={"ETag": '"fresh"'})
+        else:
+            route.fulfill(status=200, json={"keys": [{**record, "name": "stale"}]})
+
+    _setup_session(page, server)
+    page.route(f"{server}/v1/admin/api-keys**", route_handler)
+    page.route(f"{server}/v1/models", lambda route: route.fulfill(status=200, json={"data": []}))
+    page.goto(f"{server}/v1/ui/api-keys")
+    page.locator('button[data-action="edit"]').click()
+    expect(page.locator("#fieldName")).to_have_value("fresh")
+    expect(page.locator("#modalTitle")).to_contain_text("fresh")
+    page.locator("#fieldName").fill("renamed")
+    page.locator("#allowedModelsModeAll").check()
+    page.locator("#saveKeyBtn").click()
+    expect(page.locator("#keyModal")).to_be_hidden()
+    assert captured == {"body": {"name": "renamed", "allowed_models": []}, "etag": '"fresh"'}
+
+
+def test_edit_loading_blocks_input_and_create_recovers(page: Page, server: str) -> None:
+    record = {"id": 12, "name": "fresh", "api_key": "secret", "budget_usd": None,
+              "budget_period": "none", "rpm": None, "tpm": None,
+              "allowed_models": [], "disabled": False, "metadata": None}
+    _setup_session(page, server)
+    page.add_init_script("""(() => {
+        const original = window.fetch;
+        window.fetch = (...args) => String(args[0]).endsWith('/v1/admin/api-keys/12')
+            ? new Promise(resolve => { window.releaseKey = () => resolve(new Response(
+                JSON.stringify({id: 12, name: 'fresh', api_key: 'secret', budget_usd: null,
+                budget_period: 'none', rpm: null, tpm: null, allowed_models: [], disabled: false, metadata: null}),
+                {status: 200, headers: {'Content-Type': 'application/json', 'ETag': '"fresh"'}})); })
+            : original(...args);
+    })()""")
+    page.route(f"{server}/v1/admin/api-keys**", lambda route: route.fulfill(json={"keys": [record]}))
+    page.route(f"{server}/v1/models", lambda route: route.fulfill(json={"data": []}))
+    page.goto(f"{server}/v1/ui/api-keys")
+    page.locator('button[data-action="edit"]').click()
+    expect(page.locator('#fieldName')).to_be_disabled()
+    expect(page.locator('#saveKeyBtn')).to_be_disabled()
+    page.evaluate('window.releaseKey()')
+    expect(page.locator('#fieldName')).to_have_value('fresh')
+    expect(page.locator('#fieldName')).to_be_enabled()
+    page.locator('#cancelKeyBtn').click()
+    page.locator('#createKeyBtn').click()
+    expect(page.locator('#fieldName')).to_be_enabled()
+    expect(page.locator('#saveKeyBtn')).to_be_enabled()
+
+
+def test_two_tabs_report_conflict_and_keep_both_changes(page: Page, server: str) -> None:
+    record = {"id": 13, "name": "original", "api_key": "secret", "budget_usd": 10,
+              "budget_period": "none", "rpm": None, "tpm": None,
+              "allowed_models": [], "disabled": False, "metadata": None}
+    version = ['"v1"']
+
+    def handle(route):
+        request = route.request
+        if request.method == 'PATCH':
+            if request.headers.get('if-match') != version[0]:
+                route.fulfill(status=412, json={"current": record})
+            else:
+                record.update(request.post_data_json)
+                version[0] = '"v2"'
+                route.fulfill(json=record, headers={'ETag': version[0]})
+        elif request.url.endswith('/13'):
+            route.fulfill(json=record, headers={'ETag': version[0]})
+        else:
+            route.fulfill(json={"keys": [record]})
+
+    _setup_session(page, server)
+    page.context.route(f'{server}/v1/admin/api-keys**', handle)
+    page.context.route(f'{server}/v1/models', lambda route: route.fulfill(json={"data": []}))
+    other = page.context.new_page()
+    for tab in (page, other):
+        tab.goto(f'{server}/v1/ui/api-keys')
+        tab.locator('button[data-action="edit"]').click()
+        expect(tab.locator('#fieldName')).to_have_value('original')
+    page.locator('#fieldBudget').fill('20')
+    page.locator('#saveKeyBtn').click()
+    expect(page.locator('#keyModal')).to_be_hidden()
+    other.locator('#fieldName').fill('draft')
+    other.locator('#saveKeyBtn').click()
+    expect(other.locator('#modalErrorDetail')).to_contain_text('draft')
+    expect(other.locator('#modalErrorDetail')).to_contain_text('budget_usd: 10 → 20')
+    expect(other.locator('#fieldName')).to_have_value('draft')
+    other.close()

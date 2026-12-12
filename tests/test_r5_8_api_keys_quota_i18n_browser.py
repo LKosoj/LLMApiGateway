@@ -58,6 +58,9 @@ def test_api_keys_and_quota_locale_switch_is_snapshot_only(
 
     def api_keys_route(route) -> None:
         counters["api_keys"] += 1
+        if route.request.url.endswith("/7"):
+            route.fulfill(status=200, json=record, headers={"ETag": '"v1"'})
+            return
         route.fulfill(status=200, json={"keys": [record]})
 
     def models_route(route) -> None:

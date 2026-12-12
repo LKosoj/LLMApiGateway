@@ -158,13 +158,13 @@ jobs:
         shell: bash
         run: python -m pytest --fixtures -q | grep -Eq '^page[[:space:]]'
 
-      - name: Verify exactly 279 browser tests are collected
+      - name: Verify exactly 291 browser tests are collected
         shell: bash
         run: |
           collection="$(python -m pytest --collect-only -q -m browser)"
           printf '%s\n' "$collection"
           collected="$(printf '%s\n' "$collection" | grep -c '::')"
-          test "$collected" -eq 279
+          test "$collected" -eq 291
 
       - name: Run all browser tests without silent skips
         shell: bash
@@ -175,8 +175,8 @@ jobs:
             echo 'Browser job must not skip browser tests.' >&2
             exit 1
           fi
-          if ! grep -Eq '(^|, )279 passed(,| )' browser-pytest.log; then
-            echo 'Browser job must execute all 279 browser tests successfully.' >&2
+          if ! grep -Eq '(^|, )291 passed(,| )' browser-pytest.log; then
+            echo 'Browser job must execute all 291 browser tests successfully.' >&2
             exit 1
           fi
 

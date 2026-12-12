@@ -118,6 +118,9 @@
     "lastUsed": "Last used"
   },
   "conflict": {
+    "comparison": "Your changes → current values",
+    "metadata": "Metadata was changed; values are hidden.",
+    "resetSpent": "Reset spending requested.",
     "body": "This API key was changed elsewhere while you were editing it. Close this dialog, reopen the key to load the latest values, then reapply your changes."
   },
   "links": {

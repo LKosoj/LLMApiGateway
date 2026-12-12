@@ -590,5 +590,13 @@
     "confirmText": "A real request will be sent to the provider and tokens will be spent.",
     "confirmCancel": "Cancel",
     "confirmSend": "Send request"
+  },
+  "changeSummary": {
+    "raw": "Rules text changed. Field details are unavailable for JSON5 with comments.",
+    "formatting": "Only formatting or field order changed.",
+    "added": "Added",
+    "changed": "Changed",
+    "removed": "Removed",
+    "invalid": "Fix the fields to see changes"
   }
 }

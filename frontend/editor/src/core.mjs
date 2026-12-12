@@ -1,3 +1,60 @@
+const opaqueFields = new Set([
+    'apikey', 'custom_headers', 'custom_body_params', 'models', 'routing',
+    'upstream_key_pools', 'payload_transforms', 'request_mapping', 'response_mapping',
+    'subscription_quota', 'extra_body', 'headers', 'params', 'aliases', 'prefixes',
+    'excluded_models', 'upstream_model_pools',
+]);
+
+// Only display configuration field names. User-supplied keys may contain secrets.
+const safeFields = new Set(`
+    aliases prefixes excluded_models upstream_model_pools rules providers embeddings decisions rerank
+    images_generations images_edits videos_generations audio_transcriptions audio_speech
+    audio_diarizations audio_speaker_transcriptions pdf_conversions web_search web_read web_research
+    web_deep_research fusion router routes fallback_models context_overflow_fallback gateway_model_name
+    name baseUrl apikey type proxy usage_cost_currency usage_cost_units_per_usd
+    switch_on_leading_ideograph prompt_cache circuit_breaker routing upstream_key_pools upstream_limits
+    models available_models custom_headers subscription_quota provider model target_path
+    custom_body_params payload_transforms request_mapping response_mapping request_format
+    response_format response_output_format retry_count retry_delay rotate_models dynamic_penalty
+    strip_think_tags compress_tool_results tool_call_rescue validate_response_schema strategy
+    max_total_attempts use_provider_order_as_fallback providers_order upstream_key_pool context_window
+    supports_vision supports_tools enabled failure_threshold window_seconds open_seconds rpm rpd tpm tpd
+    max_concurrency cost input_rate output_rate max_tokens timeout transcription_model diarization_model
+    voice_input voices_target_path panel main_model judge_model reserve include_details_default
+    web_tools search_model read_model max_tool_calls max_iterations max_results targets selector_model
+    routing_policy gateway_model index description cost_hint
+`.trim().split(/\s+/));
+
+export function summarizeChanges(before, after) {
+    const changes = {added: [], changed: [], removed: []};
+    function walk(oldValue, newValue, path) {
+        if (JSON.stringify(oldValue) === JSON.stringify(newValue)) return;
+        if (oldValue === undefined) { changes.added.push(path); return; }
+        if (newValue === undefined) { changes.removed.push(path); return; }
+        if (path && opaqueFields.has(path.split('.').at(-1))) {
+            changes.changed.push(path);
+            return;
+        }
+        if (oldValue && newValue && typeof oldValue === 'object' && typeof newValue === 'object'
+            && Array.isArray(oldValue) === Array.isArray(newValue)) {
+            const keys = new Set([...Object.keys(oldValue), ...Object.keys(newValue)]);
+            for (const key of keys) {
+                if (!Array.isArray(oldValue) && !safeFields.has(key)) {
+                    if (JSON.stringify(oldValue[key]) !== JSON.stringify(newValue[key])
+                        && !changes.changed.includes(path || 'configuration')) changes.changed.push(path || 'configuration');
+                    continue;
+                }
+                const next = Array.isArray(oldValue) ? `${path}[${Number(key) + 1}]` : (path ? `${path}.${key}` : key);
+                walk(oldValue[key], newValue[key], next);
+            }
+            return;
+        }
+        changes.changed.push(path || 'configuration');
+    }
+    walk(before, after, '');
+    return changes;
+}
+
 export function createEditorElements() {
 const messageArea = document.getElementById('messageArea');
 const rawDetailElement = document.getElementById('messageRawDetail');
@@ -1031,6 +1088,40 @@ export function registerCore(ctx) {
     function updateDirtyIndicator() {
         const dirty = isCurrentEditorDirty();
         ctx.elements.saveButton.setAttribute('data-editor-dirty', dirty ? 'true' : 'false');
+        const summary = document.getElementById('editorChangeSummary');
+        if (!summary) return;
+        summary.textContent = '';
+        summary.hidden = !dirty;
+        if (!dirty) return;
+        const snapshots = {
+            rules: [ctx.state.originalRulesContent, () => ctx.getRulesSnapshotContent()],
+            embeddings: [ctx.state.originalEmbeddingsContent, () => ctx.getNormalizedEmbeddingsContent()],
+            decisions: [ctx.state.originalDecisionsContent, () => ctx.getNormalizedDecisionsContent()],
+            rerank: [ctx.state.originalRerankContent, () => ctx.getNormalizedRerankContent()],
+            images: [ctx.state.originalImagesContent, () => ctx.getNormalizedImagesContent()],
+            audio: [ctx.state.originalAudioContent, () => ctx.getNormalizedAudioContent()],
+            web: [ctx.state.originalWebContent, () => ctx.getNormalizedWebContent()],
+            providers: [ctx.state.originalProvidersContent, () => ctx.getProvidersSnapshotContent()],
+            fusion: [ctx.state.originalFusionContent, () => ctx.getNormalizedFusionContent()],
+            router: [ctx.state.originalRouterContent, () => ctx.getNormalizedRouterContent()],
+            'model-rules': [ctx.state.originalModelRulesContent, () => ctx.elements.modelRulesRawInput.value],
+        };
+        try {
+            const [original, current] = snapshots[ctx.state.activeEditor];
+            let changes;
+            try {
+                changes = summarizeChanges(JSON.parse(original), JSON.parse(current()));
+            } catch (error) {
+                if (ctx.state.activeEditor !== 'model-rules') throw error;
+                summary.textContent = window.gatewayI18n.t('editor:changeSummary.raw');
+                return;
+            }
+            summary.textContent = Object.entries(changes).filter(([, paths]) => paths.length)
+                .map(([kind, paths]) => `${gatewayI18n.t(`editor:changeSummary.${kind}`)}: ${paths.join(', ')}`)
+                .join(' · ') || window.gatewayI18n.t('editor:changeSummary.formatting');
+        } catch (error) {
+            summary.textContent = window.gatewayI18n.t('editor:changeSummary.invalid');
+        }
     }
 
     function updateProvidersControlsState() {

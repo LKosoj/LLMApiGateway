@@ -1,4 +1,3 @@
-import asyncio
 import json
 import sqlite3
 from datetime import datetime, UTC
@@ -19,6 +18,7 @@ from llm_gateway_core.services.chat_accounting import (
 )
 from llm_gateway_core.services.stream_observation import SSEFramer
 from llm_gateway_core.utils.usage_tracking import build_model_cost_rate_registry
+from tests._async_compat import run_async
 
 
 @pytest.mark.parametrize("upstream_cost", [None, 0, 0.123])
@@ -86,15 +86,18 @@ def test_responses_usage_is_persisted_with_upstream_cost_or_model_rates(tmp_path
 
 
 @pytest.mark.parametrize("upstream_cost", [None, 0, 0.123])
-def test_responses_client_stream_preserves_cost_for_accounting(upstream_cost):
+@pytest.mark.parametrize("status", ["completed", "incomplete"])
+def test_responses_client_stream_preserves_cost_for_accounting(upstream_cost, status):
     async def scenario():
         usage = {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15}
         if upstream_cost is not None:
             usage["cost"] = upstream_cost
         terminal = {
-            "type": "response.completed",
-            "response": {"status": "completed", "output": [], "usage": usage},
+            "type": f"response.{status}",
+            "response": {"status": status, "output": [], "usage": usage},
         }
+        if status == "incomplete":
+            terminal["response"]["incomplete_details"] = {"reason": "max_output_tokens"}
 
         async def body():
             yield b'data: {"type":"response.output_text.delta","delta":"OK"}\n\n'
@@ -123,7 +126,7 @@ def test_responses_client_stream_preserves_cost_for_accounting(upstream_cost):
         assert len(observations) == 1
         assert observations[0].usage.cost == pytest.approx(upstream_cost if upstream_cost is not None else 0.00007)
 
-    asyncio.run(scenario())
+    run_async(scenario())
 
 
 @pytest.mark.parametrize("upstream_cost", [None, 0, 0.123])

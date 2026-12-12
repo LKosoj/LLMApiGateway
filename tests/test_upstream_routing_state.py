@@ -911,6 +911,27 @@ class UpstreamRoutingStateTests(unittest.TestCase):
             afternoon_row["cooldown_remaining_seconds"], 14 * 3600.0, delta=0.5
         )
 
+    def test_concurrent_temporary_failures_preserve_and_extend_daily_quota_cooldown(self):
+        clock = _Clock()
+        state = UpstreamRoutingState(time_func=clock.time, monotonic_func=clock.monotonic)
+        fingerprint = fingerprint_api_key("sk-daily-concurrent")
+        args = ("openrouter", "provider-model", fingerprint)
+        state.record_failure(
+            *args, _RateLimitErrorWithMessage("Daily quota exhausted. Try again after reset."),
+            temporary=True, apply_penalty=False, retry_after_floor_seconds=3600,
+        )
+        clock.value += 10
+        state.record_failure(*args, _OverloadedServerError(), temporary=True, apply_penalty=False)
+        self.assertAlmostEqual(state.cooldown_remaining_seconds(*args), 3590, delta=0.01)
+        state.record_failure(*args, _AccessDeniedError(), temporary=False, apply_penalty=False)
+        self.assertAlmostEqual(state.cooldown_remaining_seconds(*args), 3590, delta=0.01)
+        state.record_failure(*args, _ServerError(), temporary=True, apply_penalty=False)
+        self.assertAlmostEqual(state.cooldown_remaining_seconds(*args), 3590, delta=0.01)
+        state.record_failure(*args, _ServerError(), temporary=True, apply_penalty=False, retry_after=4000)
+        self.assertAlmostEqual(state.cooldown_remaining_seconds(*args), 4000, delta=0.01)
+        clock.value += 4001
+        self.assertIsNone(state.cooldown_remaining_seconds(*args))
+
     def test_daily_quota_retry_after_overrides_midnight_calculation(self):
         mid_afternoon_epoch = datetime(2024, 3, 1, 10, 0, 0, tzinfo=UTC).timestamp()
         clock = _Clock()

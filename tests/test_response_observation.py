@@ -499,7 +499,9 @@ def test_oversized_json_logs_rejection_reason(caplog: pytest.LogCaptureFixture) 
 
 def test_deep_json_returns_protocol_envelope() -> None:
     async def scenario() -> None:
-        max_bytes = 100_000
+        # Python 3.14 can decode 20,000 nested arrays on larger thread stacks.
+        payload = b"[" * 100_000 + b"0" + b"]" * 100_000
+        max_bytes = len(payload) + 1
         services = make_app_services(
             json_response_capacity=StreamObservationCapacity(
                 max_items=4,
@@ -508,7 +510,6 @@ def test_deep_json_returns_protocol_envelope() -> None:
             json_response_max_bytes=max_bytes,
         )
         probe = _Probe()
-        payload = b"[" * 20_000 + b"0" + b"]" * 20_000
 
         sent = await _run_observed(
             [

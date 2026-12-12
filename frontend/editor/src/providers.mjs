@@ -837,6 +837,9 @@ export function registerProviders(ctx) {
             baseUrl,
             type,
         };
+        if (providerCard._subscriptionQuota !== undefined) {
+            providerPayload.subscription_quota = providerCard._subscriptionQuota;
+        }
         if (usageCostCurrency && !/^[A-Z]{3}$/.test(usageCostCurrency)) {
             throw new Error(`Provider '${name}' must use a three-letter currency code.`);
         }
@@ -936,6 +939,7 @@ export function registerProviders(ctx) {
     function buildProviderCard(initialData = {}) {
         const card = document.createElement('section');
         card.className = 'rule-card provider-card collapsed';
+        card._subscriptionQuota = initialData.subscription_quota;
 
         const cardHeader = document.createElement('div');
         cardHeader.className = 'rule-card-header';

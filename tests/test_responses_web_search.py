@@ -515,3 +515,20 @@ def test_bad_domain_filter_is_rejected():
             }
         )
     assert exc.value.status_code == 400
+
+
+def test_responses_sse_length_emits_incomplete_with_usage():
+    chat = _chat_response("partial", {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5})
+    chat["choices"][0]["finish_reason"] = "length"
+    response = responses_chat_to_sse(chat, "llmgateway/high")
+
+    async def collect():
+        return b"".join([chunk async for chunk in response.body_iterator]).decode()
+
+    text = run_async(collect())
+    assert '"type":"response.incomplete"' in text
+    assert '"status":"incomplete"' in text
+    assert '"reason":"max_output_tokens"' in text
+    assert '"input_tokens":3' in text
+    assert '"type":"response.completed"' not in text
+    assert "data: [DONE]" in text

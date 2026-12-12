@@ -737,11 +737,11 @@ class UpstreamRoutingState:
                             retry_after_seconds = 0.0
                         if retry_after_seconds > 0:
                             cooldown_seconds = retry_after_seconds
-                state.cooldown_until = now + cooldown_seconds
+                state.cooldown_until = max(state.cooldown_until or 0, now + cooldown_seconds)
                 if rate_limited and not overload:
                     self._maybe_learn_limit_from_error(ref, error_detail)
             elif access_denied:
-                state.cooldown_until = now + DEFAULT_COOLDOWN_SECONDS
+                state.cooldown_until = max(state.cooldown_until or 0, now + DEFAULT_COOLDOWN_SECONDS)
             if apply_penalty and temporary:
                 state.penalty_score = min(100.0, self._decayed_penalty(state, now) + 25.0)
                 state.penalty_updated_at = now

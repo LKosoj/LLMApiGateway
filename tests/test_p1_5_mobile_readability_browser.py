@@ -176,11 +176,9 @@ def test_pricing_mobile_shows_priority_columns_and_detail_sheet(
         )
         assert overflow <= 1
 
-        visible = page.locator("#pricingTable thead th").evaluate_all(
-            "(ths) => ths.map((th) => th.offsetParent !== null)"
-        )
-        # Provider, Model, (blank actions header) visible; Input/Output rate hidden.
-        assert visible == [True, True, False, False, True]
+        expect(page.locator('#pricingTableBody tr input[type="number"]')).to_have_count(2)
+        for rate in page.locator('#pricingTableBody tr input[type="number"]').all():
+            expect(rate).to_be_visible()
 
         expand_box = page.locator("#pricingTableBody tr .btn-expand").bounding_box()
         assert expand_box is not None

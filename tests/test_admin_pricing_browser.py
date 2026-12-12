@@ -571,8 +571,7 @@ def test_pricing_locale_rerender_preserves_state_and_inflight_requests(
         expect(page.locator("#calcCostValue")).to_have_text("$11.000000")
 
         rate_input = _input_rate(page)
-        # At this 390px mobile viewport, the input-rate column is hidden and
-        # only reachable via the row detail sheet (P1-5 mobile detail view).
+        # The detail sheet remains usable alongside the visible mobile rates.
         page.locator("#pricingTableBody tr .btn-expand").first.click()
         expect(page.locator("#pricingDetailSheet")).to_be_visible()
         page.locator("#pricingDetailInputRate").fill("7")
@@ -595,7 +594,7 @@ def test_pricing_locale_rerender_preserves_state_and_inflight_requests(
                 modelInput.setSelectionRange(1, 3);
                 window.__pricingView = {
                     tableScroll: tableWrap.scrollLeft,
-                    windowScroll: window.scrollY,
+                    modelTop: modelInput.getBoundingClientRect().top,
                 };
             }
             """
@@ -621,8 +620,7 @@ def test_pricing_locale_rerender_preserves_state_and_inflight_requests(
                     focused: document.activeElement === modelInput,
                     selection: [modelInput.selectionStart, modelInput.selectionEnd],
                     tableScroll: tableWrap.scrollLeft,
-                    windowScrollStable:
-                        Math.abs(window.scrollY - window.__pricingView.windowScroll) <= 4,
+                    modelTopStable: Math.abs(modelInput.getBoundingClientRect().top - window.__pricingView.modelTop) <= 24,
                     mode: window.Theme.get().mode,
                 };
             }
@@ -632,7 +630,7 @@ def test_pricing_locale_rerender_preserves_state_and_inflight_requests(
             "focused": True,
             "selection": [1, 3],
             "tableScroll": page.evaluate("window.__pricingView.tableScroll"),
-            "windowScrollStable": True,
+            "modelTopStable": True,
             "mode": page.evaluate("window.Theme.get().mode"),
         }
         expect(rate_input).to_have_value("7")
@@ -757,5 +755,36 @@ def test_pricing_used_but_unpriced_models_render_readonly_and_set_manual_price_c
         expect(rate_inputs.nth(2)).to_have_value("0")
         expect(rate_inputs.nth(3)).to_have_value("0")
         expect(page.locator("#calcModel option")).to_have_count(3)
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("width", [360, 375, 390, 1280])
+@pytest.mark.parametrize("locale", ["ru-RU", "en-US"])
+def test_pricing_cards_show_rates_and_actions(browser: Browser, pricing_server: tuple[str, Path], width: int, locale: str) -> None:
+    base_url, _providers_path = pricing_server
+    context = browser.new_context(locale=locale, viewport={"width": width, "height": 844})
+    try:
+        page = _open_pricing(context, base_url)
+        language = locale.split("-")[0]
+        page.evaluate("language => window.gatewayI18n.changeLanguage(language)", language)
+        expect(page.locator("html")).to_have_attribute("lang", language)
+        row = page.locator("#pricingTableBody tr").first
+        expect(row.locator('input[type="number"]')).to_have_count(2)
+        table_box = page.locator("#pricingTable").bounding_box()
+        assert table_box is not None
+        for control in row.locator('input[type="number"], .btn-delete').all():
+            expect(control).to_be_visible()
+            box = control.bounding_box()
+            assert box is not None and box["x"] >= table_box["x"]
+            assert box["x"] + box["width"] <= table_box["x"] + table_box["width"]
+        if width < 768:
+            row.locator('.btn-expand').click()
+            expect(page.locator('#pricingDetailSheet')).to_be_visible()
+            page.locator('#pricingDetailInputRate').fill('7')
+            page.locator('#pricingDetailClose').click()
+            expect(row.locator('input[type="number"]').first).to_have_value('7')
+        row.locator('.btn-delete').click()
+        expect(page.locator('#pricingTableBody tr')).to_have_count(0)
     finally:
         context.close()

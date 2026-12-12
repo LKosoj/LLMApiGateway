@@ -105,6 +105,7 @@ function navigationItem(id, href, labelKey, group, roles) {
 
 const NAV_GROUPS = Object.freeze({
   monitoring: "common:navigation.groups.monitoring",
+  history: "common:navigation.groups.history",
   settings: "common:navigation.groups.settings",
   tools: "common:navigation.groups.tools",
   help: "common:navigation.groups.help",
@@ -112,15 +113,15 @@ const NAV_GROUPS = Object.freeze({
 
 export const NAV_ITEMS = Object.freeze([
   navigationItem("live", "/v1/ui/live", "common:navigation.live", "monitoring", ["master"]),
-  navigationItem("failures", "/v1/ui/failures", "common:navigation.failures", "monitoring", ["master"]),
   navigationItem("my-key", "/v1/ui/my-key", "common:navigation.myKey", "monitoring", ["user"]),
   navigationItem("overview", "/v1/ui/overview", "common:navigation.overview", "monitoring", ["master", "user"]),
-  navigationItem("activity", "/v1/ui/activity", "common:navigation.activity", "monitoring", ["master", "user"]),
-  navigationItem("usage", "/v1/ui/usage-stats", "common:navigation.usage", "monitoring", ["master"]),
   navigationItem("quota", "/v1/ui/quota", "common:navigation.quota", "monitoring", ["master", "user"]),
-  navigationItem("rejections", "/v1/ui/rejections", "common:navigation.rejections", "monitoring", ["master"]),
   navigationItem("jobs", "/v1/ui/jobs", "common:navigation.jobs", "monitoring", ["master"]),
   navigationItem("topology", "/v1/ui/topology", "common:navigation.topology", "monitoring", ["master"]),
+  navigationItem("failures", "/v1/ui/failures", "common:navigation.failures", "history", ["master"]),
+  navigationItem("activity", "/v1/ui/activity", "common:navigation.activity", "history", ["master", "user"]),
+  navigationItem("usage", "/v1/ui/usage-stats", "common:navigation.usage", "history", ["master"]),
+  navigationItem("rejections", "/v1/ui/rejections", "common:navigation.rejections", "history", ["master"]),
   navigationItem("rules", "/v1/ui/rules-editor", "common:navigation.rules", "settings", ["master"]),
   navigationItem("api-keys", "/v1/ui/api-keys", "common:navigation.apiKeys", "settings", ["master"]),
   navigationItem("pricing", "/v1/ui/pricing", "common:navigation.pricing", "settings", ["master"]),

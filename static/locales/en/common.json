@@ -63,6 +63,7 @@
     },
     "bottomLabel": "Quick sections",
     "groups": {
+      "history": "Request history",
       "monitoring": "Monitoring",
       "settings": "Settings",
       "tools": "Tools",

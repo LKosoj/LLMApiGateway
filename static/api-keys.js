@@ -45,7 +45,8 @@
     let selectedAllowedModels = new Set();
     let allowedModelsMode = "all";
     let currentRecordEtag = null;
-    let currentRecordEtagPromise = null;
+    let originalRecord = null;
+    let modalGeneration = 0;
     let searchQuery = "";
     let searchDebounceTimer = null;
     let sortField = "name";
@@ -85,6 +86,7 @@
         labelledBy: "modalTitle",
         initialFocus: () => fieldName,
         openClass: "visible",
+        onClose: () => { modalGeneration++; },
         restoreFocus: () => {
             if (modalFocusOrigin.kind === "edit" && modalFocusOrigin.keyId !== null) {
                 return keysArea.querySelector(
@@ -122,23 +124,38 @@
         );
     }
 
-    async function showResponseError(response, target) {
+    async function showResponseError(response, target, generation = null) {
         const payload = await response.json().catch(() => null);
+        if (generation !== null && generation !== modalGeneration) return;
         showApiError(payload, response, target);
     }
 
     // 412 (If-Match mismatch) means another tab/admin saved this key first.
     // Show a distinct, actionable message instead of the generic HTTP-status
     // error, and leave the form untouched: the draft must not be lost.
-    async function showConflictError(response) {
-        const payload = await response.json().catch(() => null);
-        const rawDetail = typeof payload?.detail === "string" ? payload.detail : null;
-        publishStatus(
-            {key: "api_keys:conflict.body"},
-            true,
-            {rawDetail},
-            modalErrorTarget,
-        );
+    async function showConflictError(response, draft, keyId, generation) {
+        publishStatus({key: "api_keys:conflict.body"}, true, {timeoutMs: 0}, modalErrorTarget);
+        const payload = await response.json();
+        const record = payload.current;
+        if (!record) return;
+        if (generation !== modalGeneration || editingKeyId !== keyId) return;
+        const fields = ["name", "budget_usd", "budget_period", "rpm", "tpm", "allowed_models", "disabled"];
+        const lines = [];
+        for (const field of fields) {
+            const entered = Object.hasOwn(draft, field) ? draft[field] : originalRecord[field] ?? null;
+            const current = record[field] ?? null;
+            if (JSON.stringify(entered) !== JSON.stringify(current)) {
+                lines.push(`${field}: ${JSON.stringify(entered)} → ${JSON.stringify(current)}`);
+            }
+        }
+        if (Object.hasOwn(draft, "metadata") || JSON.stringify(originalRecord.metadata) !== JSON.stringify(record.metadata)) {
+            lines.push(i18n.t("api_keys:conflict.metadata"));
+        }
+        if (draft.reset_spent) lines.push(i18n.t("api_keys:conflict.resetSpent"));
+        if (!lines.length) return;
+        modalErrorDetail.textContent = `${i18n.t("api_keys:conflict.comparison")}\n${lines.join("\n")}`;
+        modalErrorDetail.hidden = false;
+        modalErrorDetail.style.whiteSpace = "pre-wrap";
     }
 
     function showNetworkError(error, target) {
@@ -634,12 +651,21 @@
         allowedModelsList.style.display = allowedModelsMode === "subset" ? "flex" : "none";
     }
 
+    function setFormLoading(loading) {
+        modalOverlay.querySelectorAll('input, select, textarea').forEach((input) => {
+            input.disabled = loading;
+        });
+        saveKeyBtn.disabled = loading;
+    }
+
     function openCreateModal() {
+        modalGeneration++;
+        originalRecord = null;
+        setFormLoading(false);
         modalFocusOrigin = {kind: "create", keyId: null};
         editingKeyId = null;
         modalTitleName = null;
         currentRecordEtag = null;
-        currentRecordEtagPromise = null;
         modalTitle.textContent = i18n.t("api_keys:modal.createTitle");
         editOnlyFields.style.display = "none";
         newKeyNotice.style.display = "none";
@@ -662,35 +688,37 @@
     }
 
     function openEditModal(record) {
+        const generation = ++modalGeneration;
+        originalRecord = null;
         modalFocusOrigin = {kind: "edit", keyId: record.id};
         editingKeyId = record.id;
         modalTitleName = record.name;
         currentRecordEtag = null;
-        currentRecordEtagPromise = null;
         modalTitle.textContent = i18n.t("api_keys:modal.editTitle", {name: modalTitleName});
         editOnlyFields.style.display = "flex";
         newKeyNotice.style.display = "block";
         newKeyValue.textContent = record.api_key || "";
         clearFieldError();
         modalErrorStatus.clear();
-        fieldName.value = record.name;
-        fieldBudget.value = record.budget_usd != null ? record.budget_usd : "";
-        fieldBudgetPeriod.value = record.budget_period || "none";
-        fieldRpm.value = record.rpm != null ? record.rpm : "";
-        fieldTpm.value = record.tpm != null ? record.tpm : "";
-        fieldMetadata.value = record.metadata ? JSON.stringify(record.metadata, null, 2) : "";
-        fieldDisabled.checked = !!record.disabled;
+        setFormLoading(true);
+        fieldName.value = "";
+        fieldBudget.value = "";
+        fieldBudgetPeriod.value = "none";
+        fieldRpm.value = "";
+        fieldTpm.value = "";
+        fieldMetadata.value = "";
+        fieldDisabled.checked = false;
         fieldResetSpent.checked = false;
-        selectedAllowedModels = new Set(record.allowed_models || []);
-        allowedModelsMode = (record.allowed_models || []).length ? "subset" : "all";
+        selectedAllowedModels = new Set();
+        allowedModelsMode = "all";
         updateAllowedModelsModeUI();
         dialogController.open();
         renderModelCatalog();
         void loadAvailableModels();
-        currentRecordEtagPromise = revealFullApiKey(record.id);
+        void revealFullApiKey(record.id, generation);
     }
 
-    async function revealFullApiKey(keyId) {
+    async function revealFullApiKey(keyId, generation) {
         // The list response only carries a masked api_key; fetch the single
         // record to reveal the real value on demand while the modal is open.
         // The response also carries the ETag used as the If-Match precondition
@@ -699,16 +727,31 @@
         try {
             const response = await apiFetch(`/v1/admin/api-keys/${keyId}`);
             if (!response.ok) {
-                if (editingKeyId !== keyId) return;
-                await showResponseError(response, modalErrorTarget);
+                if (generation !== modalGeneration || editingKeyId !== keyId) return;
+                await showResponseError(response, modalErrorTarget, generation);
                 return;
             }
             const fullRecord = await response.json();
-            if (editingKeyId !== keyId) return;
+            if (generation !== modalGeneration || editingKeyId !== keyId) return;
             newKeyValue.textContent = fullRecord.api_key || "";
             currentRecordEtag = response.headers.get("ETag");
+            originalRecord = fullRecord;
+            modalTitleName = fullRecord.name;
+            modalTitle.textContent = i18n.t("api_keys:modal.editTitle", {name: modalTitleName});
+            fieldName.value = fullRecord.name;
+            fieldBudget.value = fullRecord.budget_usd ?? "";
+            fieldBudgetPeriod.value = fullRecord.budget_period || "none";
+            fieldRpm.value = fullRecord.rpm ?? "";
+            fieldTpm.value = fullRecord.tpm ?? "";
+            fieldMetadata.value = fullRecord.metadata ? JSON.stringify(fullRecord.metadata, null, 2) : "";
+            fieldDisabled.checked = !!fullRecord.disabled;
+            selectedAllowedModels = new Set(fullRecord.allowed_models || []);
+            allowedModelsMode = selectedAllowedModels.size ? "subset" : "all";
+            updateAllowedModelsModeUI();
+            renderModelCatalog();
+            setFormLoading(false);
         } catch (error) {
-            if (editingKeyId !== keyId) return;
+            if (generation !== modalGeneration || editingKeyId !== keyId) return;
             console.error(error);
             showNetworkError(error, modalErrorTarget);
         }
@@ -764,6 +807,7 @@
 
     async function saveKey() {
         saveKeyBtn.disabled = true;
+        const generation = modalGeneration;
         clearFieldError();
         modalErrorStatus.clear();
         try {
@@ -787,13 +831,13 @@
                 });
             } else {
                 payload.disabled = fieldDisabled.checked;
-                payload.reset_spent = fieldResetSpent.checked;
-                const headers = {"Content-Type": "application/json"};
-                if (currentRecordEtagPromise) {
-                    try {
-                        await currentRecordEtagPromise;
-                    } catch (_error) {}
+                payload.allowed_models = payload.allowed_models || [];
+                const baseline = {...originalRecord, allowed_models: [...(originalRecord.allowed_models || [])].sort()};
+                for (const field of Object.keys(payload)) {
+                    if (JSON.stringify(payload[field]) === JSON.stringify(baseline[field] ?? null)) delete payload[field];
                 }
+                if (fieldResetSpent.checked) payload.reset_spent = true;
+                const headers = {"Content-Type": "application/json"};
                 if (!currentRecordEtag) {
                     throw new ApiKeysValidationError("api_keys:validation.etagMissing", "name");
                 }
@@ -804,21 +848,23 @@
                     body: JSON.stringify(payload),
                 });
             }
+            if (generation !== modalGeneration) return;
             if (response.status === 412) {
-                await showConflictError(response);
+                await showConflictError(response, payload, editingKeyId, modalGeneration);
                 return;
             }
             if (!response.ok) {
-                await showResponseError(response, modalErrorTarget);
+                await showResponseError(response, modalErrorTarget, generation);
                 return;
             }
             const data = await response.json();
+            if (generation !== modalGeneration) return;
             if (editingKeyId === null) {
                 newKeyNotice.style.display = "block";
                 newKeyValue.textContent = data.api_key;
                 editingKeyId = data.id;
                 currentRecordEtag = response.headers.get("ETag");
-                currentRecordEtagPromise = null;
+                originalRecord = data;
                 modalTitleName = data.name;
                 modalTitle.textContent = i18n.t("api_keys:modal.editTitle", {name: modalTitleName});
                 editOnlyFields.style.display = "flex";
@@ -826,18 +872,20 @@
             } else {
                 publishStatus({key: "api_keys:status.updated", values: {name: data.name}});
                 await loadKeys();
+                if (generation !== modalGeneration) return;
                 closeModal("submit");
                 return;
             }
             await loadKeys();
         } catch (error) {
+            if (generation !== modalGeneration) return;
             if (error instanceof ApiKeysValidationError) {
                 showFieldError(error);
             } else {
                 showNetworkError(error, modalErrorTarget);
             }
         } finally {
-            saveKeyBtn.disabled = false;
+            if (generation === modalGeneration) saveKeyBtn.disabled = false;
         }
     }
 

@@ -47,6 +47,7 @@
     "master": "мастер-ключ"
   },
   "values": {
+    "noPollData": "Нет данных об опросе",
     "notAvailable": "—"
   }
 }

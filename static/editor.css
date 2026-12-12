@@ -1723,3 +1723,5 @@ select:focus {
     justify-content: flex-end;
     gap: 8px;
 }
+
+.editor-change-summary { max-width: 45vw; max-height: 4.5em; overflow: auto; overflow-wrap: anywhere; font-size: 0.8rem; }

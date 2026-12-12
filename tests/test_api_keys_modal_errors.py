@@ -208,6 +208,29 @@ def test_reveal_full_key_error_renders_inside_dialog_and_ignores_stale_key(
     expect(page.locator("#modalErrorDetail")).to_have_text("reveal failed")
     expect(page.locator("#messageArea")).to_have_text("")
 
+    # Delay JSON parsing after the GET has already returned an error.
+    page.locator("#cancelKeyBtn").click()
+    page.evaluate("""() => {
+        const original = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await original(...args);
+            if (String(args[0]).endsWith('/v1/admin/api-keys/42')) {
+                response.json = () => new Promise(resolve => {
+                    window.releaseOldError = () => resolve({detail: 'stale error'});
+                });
+            }
+            return response;
+        };
+    }""")
+    page.locator('button[data-action="edit"]').click()
+    page.wait_for_function("typeof window.releaseOldError === 'function'")
+    page.locator("#cancelKeyBtn").click()
+    page.locator("#createKeyBtn").click()
+    page.evaluate("window.releaseOldError()")
+    page.wait_for_timeout(100)
+    expect(page.locator("#modalError")).to_have_text("")
+    expect(page.locator("#keyModal")).to_be_visible()
+
 
 def test_number_and_integer_validation_rejects_non_finite_and_partial_integers(
     page: Page, server: str
