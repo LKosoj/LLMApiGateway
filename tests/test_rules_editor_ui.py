@@ -44,7 +44,7 @@ def test_editor_js_contains_provider_models_cache_logic():
     assert "upstream-key-pool-input" in content
     assert "upstream_key_pool" in content
     assert "Upstream Key Pool" in content
-    assert "Number.parseFloat(retryDelayInput.value)" in content
+    assert "Number(retryDelayInput.value)" in content
     assert "getEmbeddingsPayloadForSave(ctx.getOperationBasePayload())" in content
     assert "fetchOperationRulesPayload" not in content
     assert "'If-Match': base.etag" in content

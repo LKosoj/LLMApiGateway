@@ -466,7 +466,7 @@ async def create_embeddings(request: Request):
             clear_route_key_fingerprint(request)
             attempt_started_at = time.monotonic()
 
-            def record_attempt(success: bool, error: BaseException | None = None) -> None:
+            def record_attempt(success: bool, error: BaseException | None = None, cost_usd: float | None = None) -> None:
                 record_operation_route_attempt(
                     request,
                     operation="embeddings",
@@ -475,6 +475,7 @@ async def create_embeddings(request: Request):
                     model=route.model,  # noqa: B023  # closure is called only in this iteration
                     success=success,
                     error=error,
+                    cost_usd=cost_usd,
                     started_at=attempt_started_at,  # noqa: B023  # closure is called only in this iteration
                 )
 
@@ -543,15 +544,19 @@ async def create_embeddings(request: Request):
                     duration_ms=request_duration_ms(request_started_at),
                 )
             except (HTTPException, AccountingError) as exc:
-                record_attempt(False, exc)
+                component = None
+                if isinstance(downstream_json, Mapping):
+                    component = rejected_token_component(
+                        downstream_json, provider=route.provider, model=route.model,
+                        cost_rate_registry=owner.cost_rate_registry, input_only=True,
+                    )
+                cost_usd = (
+                    component.usage.cost if component is not None and not component.usage.cost_unavailable else None
+                )
+                record_attempt(False, exc, cost_usd)
                 if _should_try_next_route(exc, route_index, routes):
-                    if isinstance(downstream_json, Mapping):
-                        component = rejected_token_component(
-                            downstream_json, provider=route.provider, model=route.model,
-                            cost_rate_registry=owner.cost_rate_registry, input_only=True,
-                        )
-                        if component is not None:
-                            rejected_components.append(component)
+                    if component is not None:
+                        rejected_components.append(component)
                     _log_route_fallback("Embeddings", requested_model, route, route_index, routes, exc)
                     continue
                 raise
@@ -628,7 +633,7 @@ async def create_rerank(request: Request):
             clear_route_key_fingerprint(request)
             attempt_started_at = time.monotonic()
 
-            def record_attempt(success: bool, error: BaseException | None = None) -> None:
+            def record_attempt(success: bool, error: BaseException | None = None, cost_usd: float | None = None) -> None:
                 record_operation_route_attempt(
                     request,
                     operation="rerank",
@@ -637,6 +642,7 @@ async def create_rerank(request: Request):
                     model=route.model,  # noqa: B023  # closure is called only in this iteration
                     success=success,
                     error=error,
+                    cost_usd=cost_usd,
                     started_at=attempt_started_at,  # noqa: B023  # closure is called only in this iteration
                 )
 
@@ -711,15 +717,19 @@ async def create_rerank(request: Request):
                     duration_ms=request_duration_ms(request_started_at),
                 )
             except (HTTPException, AccountingError) as exc:
-                record_attempt(False, exc)
+                component = None
+                if isinstance(downstream_json, Mapping):
+                    component = rejected_token_component(
+                        downstream_json, provider=route.provider, model=route.model,
+                        cost_rate_registry=owner.cost_rate_registry, input_only=True,
+                    )
+                cost_usd = (
+                    component.usage.cost if component is not None and not component.usage.cost_unavailable else None
+                )
+                record_attempt(False, exc, cost_usd)
                 if _should_try_next_route(exc, route_index, routes):
-                    if isinstance(downstream_json, Mapping):
-                        component = rejected_token_component(
-                            downstream_json, provider=route.provider, model=route.model,
-                            cost_rate_registry=owner.cost_rate_registry, input_only=True,
-                        )
-                        if component is not None:
-                            rejected_components.append(component)
+                    if component is not None:
+                        rejected_components.append(component)
                     _log_route_fallback("Rerank", requested_model, route, route_index, routes, exc)
                     continue
                 raise

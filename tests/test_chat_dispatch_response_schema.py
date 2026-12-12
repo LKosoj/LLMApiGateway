@@ -270,7 +270,8 @@ class ResponseSchemaDispatchTests(unittest.TestCase):
 
 
 async def _attempt(
-    response_data: object, *, streaming: bool, validate: bool = True, schema: object = SCHEMA
+    response_data: object, *, streaming: bool, validate: bool = True, schema: object = SCHEMA, events_db=None,
+    use_handoff: bool = True
 ) -> tuple[object, object, ChatTerminalHandoff]:
     handoff = ChatTerminalHandoff()
     auth_material = SimpleNamespace(headers={"Authorization": "Bearer upstream-secret"}, upstream_key_fingerprint=None)
@@ -288,9 +289,11 @@ async def _attempt(
             streaming,
             proxy_http_clients={},
             upstream_routing_state=UpstreamRoutingState(),
-            chat_accounting_handoff=handoff,
+            chat_accounting_handoff=handoff if use_handoff else None,
             cost_rate_registry={("provider-a", "model-a"): ModelCostRates(1.0, 2.0)},
             stream_event_max_bytes=1024 * 1024,
+            fallback_events_db=events_db,
+            request_id="request-1",
         )
     return result, error, handoff
 
@@ -331,10 +334,22 @@ class ResponseSchemaAccountingHandoffTests(unittest.TestCase):
 
 class ResponseSchemaAttemptTests(unittest.TestCase):
     def test_rejected_non_stream_attempt_records_rejected_component(self):
+        events_db = Mock()
         with patch.object(ChatTerminalHandoff, "record_rejected_component") as record:
-            _result, error, _handoff = run_async(_attempt(_completion('{"town": "Paris"}'), streaming=False))
+            _result, error, _handoff = run_async(_attempt(_completion('{"town": "Paris"}'), streaming=False, events_db=events_db))
         self.assertIn("does not match JSON schema", str(error))
         record.assert_called_once()
+        self.assertEqual(events_db.insert_event.call_args.kwargs["cost_usd"], record.call_args.args[0].usage.cost)
+
+    def test_rejected_response_records_cost_without_handoff(self):
+        events_db = Mock()
+        response = _completion('{"town": "Paris"}')
+        response["usage"]["cost"] = 0
+        _result, error, _handoff = run_async(_attempt(
+            response, streaming=False, events_db=events_db, use_handoff=False,
+        ))
+        self.assertIsNotNone(error)
+        self.assertEqual(events_db.insert_event.call_args.kwargs["cost_usd"], 0)
 
     def test_rejected_stream_records_usage_without_upstream_cost(self):
         async def body() -> AsyncIterator[bytes]:
@@ -343,12 +358,14 @@ class ResponseSchemaAttemptTests(unittest.TestCase):
 
         upstream = _owned_test_stream(body())
         upstream.llmgateway_upstream_usage = {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}
+        events_db = Mock()
         with patch.object(ChatTerminalHandoff, "record_rejected_component") as record:
-            _result, error, _handoff = run_async(_attempt(upstream, streaming=True))
+            _result, error, _handoff = run_async(_attempt(upstream, streaming=True, events_db=events_db))
         self.assertIn("does not match JSON schema", str(error))
         record.assert_called_once()
         component = record.call_args.args[0]
         self.assertGreater(component.usage.cost, 0)
+        self.assertEqual(events_db.insert_event.call_args.kwargs["cost_usd"], component.usage.cost)
 
     def test_schema_error_after_provider_answer_is_still_accounted(self):
         def broken_validation(*_args):

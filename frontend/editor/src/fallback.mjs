@@ -1,3 +1,12 @@
+import { summarizeChanges } from './core.mjs';
+
+export function averageAttemptTime(rows, provider, model) {
+    const matching = (Array.isArray(rows) ? rows : []).filter(row => row.provider === provider && row.model === model
+        && Number.isFinite(row.avg_duration_ms) && Number.isFinite(row.attempts) && row.attempts > 0);
+    const count = matching.reduce((sum, row) => sum + row.attempts, 0);
+    return count ? Math.round(matching.reduce((sum, row) => sum + row.avg_duration_ms * row.attempts, 0) / count) : null;
+}
+
 export function registerFallback(ctx) {
     const ConfigUiError = ctx.ConfigUiError;
     const LocalizedUiError = ctx.LocalizedUiError;
@@ -91,7 +100,36 @@ export function registerFallback(ctx) {
         return `${route.provider || ''}/${route.model || ''}`;
     }
 
+    const previewFields = new Set([
+        'rules', 'fallback_models', 'context_overflow_fallback', 'gateway_model_name', 'provider', 'model',
+        'strategy', 'retry_count', 'retry_delay', 'max_total_attempts', 'rotate_models', 'dynamic_penalty',
+        'strip_think_tags', 'compress_tool_results', 'tool_call_rescue', 'validate_response_schema',
+        'use_provider_order_as_fallback', 'providers_order', 'upstream_key_pool', 'supports_vision',
+        'supports_tools', 'context_window', 'capabilities_autofilled',
+    ]);
+    function safePreview(value, key = '') {
+        if (key && !previewFields.has(key)) return '•••';
+        if (Array.isArray(value)) return value.map(item => safePreview(item));
+        if (value && typeof value === 'object') {
+            return Object.fromEntries(Object.entries(value).map(([name, item]) => [name, safePreview(item, name)]));
+        }
+        return value;
+    }
+    function previewValue(payload, path) {
+        const parts = path.replace(/\[(\d+)\]/g, (_, index) => `.${Number(index) - 1}`).split('.');
+        let current = payload;
+        for (const part of parts) {
+            if (current == null) return undefined;
+            current = current[part];
+        }
+        return current;
+    }
+
     function previewRulesChanges() {
+        if (ctx.state.originalRulesContent === null) {
+            ctx.showClientValidationError(new LocalizedUiError('editor:preview.notLoaded'));
+            return;
+        }
         let currentPayload;
         try {
             currentPayload = getRulesPayloadForSave();
@@ -101,56 +139,20 @@ export function registerFallback(ctx) {
         }
 
         const previousPayload = ctx.state.originalRulesContent ? JSON.parse(ctx.state.originalRulesContent) : { rules: [] };
-        const previousByModel = new Map((previousPayload.rules || []).map(rule => [rule.gateway_model_name, rule]));
-        const currentByModel = new Map((currentPayload.rules || []).map(rule => [rule.gateway_model_name, rule]));
-        const lines = [];
-
-        currentByModel.forEach((rule, gatewayModel) => {
-            const previousRule = previousByModel.get(gatewayModel);
-            if (!previousRule) {
-                lines.push({
-                    key: 'editor:preview.added',
-                    values: {model: gatewayModel},
-                });
-                return;
-            }
-            const previousOrder = (previousRule.fallback_models || []).map(routeKey).join(' -> ');
-            const currentOrder = (rule.fallback_models || []).map(routeKey).join(' -> ');
-            if (previousOrder !== currentOrder) {
-                lines.push({
-                    key: 'editor:preview.order',
-                    values: () => ({
-                        model: gatewayModel,
-                        previous: previousOrder || ctx.t('editor:preview.empty'),
-                        current: currentOrder || ctx.t('editor:preview.empty'),
-                    }),
-                });
-            }
-            if (Boolean(previousRule.dynamic_penalty) !== Boolean(rule.dynamic_penalty)) {
-                lines.push({
-                    key: 'editor:preview.penalty',
-                    values: () => ({
-                        model: gatewayModel,
-                        previous: ctx.t(Boolean(previousRule.dynamic_penalty)
-                            ? 'editor:preview.enabled'
-                            : 'editor:preview.disabled'),
-                        current: ctx.t(Boolean(rule.dynamic_penalty)
-                            ? 'editor:preview.enabled'
-                            : 'editor:preview.disabled'),
-                    }),
-                });
-            }
-        });
-        previousByModel.forEach((_rule, gatewayModel) => {
-            if (!currentByModel.has(gatewayModel)) {
-                lines.push({
-                    key: 'editor:preview.removed',
-                    values: {model: gatewayModel},
-                });
-            }
-        });
-
-        renderRulesPreview('editor:preview.fallbackTitle', lines, currentPayload);
+        const changes = summarizeChanges(previousPayload, currentPayload);
+        const previousPreview = safePreview(previousPayload);
+        const currentPreview = safePreview(currentPayload);
+        const lines = Object.entries(changes).flatMap(([kind, paths]) => paths.map(path => {
+            const index = Number(path.match(/^rules\[(\d+)\]/)?.[1]) - 1;
+            const model = currentPayload.rules[index]?.gateway_model_name || previousPayload.rules[index]?.gateway_model_name || '';
+            const format = value => value === undefined ? '—' : JSON.stringify(value);
+            return {
+                key: 'editor:preview.fieldChange',
+                values: () => ({kind: ctx.t(`editor:changeSummary.${kind}`), model, path,
+                    previous: format(previewValue(previousPreview, path)), current: format(previewValue(currentPreview, path))}),
+            };
+        }));
+        renderRulesPreview('editor:preview.fallbackTitle', lines, currentPreview);
     }
 
     async function renderSuggestedFallbackOrder() {
@@ -255,7 +257,7 @@ export function registerFallback(ctx) {
             fallbackModel.upstream_key_pool = upstreamKeyPool;
         }
 
-        ctx.applyRetrySettingsToPayload(fallbackModel, retryDelayInput, retryCountInput);
+        ctx.applyRetrySettingsToPayload(fallbackModel, retryDelayInput, retryCountInput, true);
         ctx.applyCapabilityFieldsToPayload(fallbackModel, supportsVisionSelect, supportsToolsSelect, contextWindowInput);
 
         return fallbackModel;
@@ -298,10 +300,11 @@ export function registerFallback(ctx) {
             fallback_models: fallbackRows.map(normalizeFallbackModelForSave),
         };
 
+        if (maxTotalAttemptsInput?.validity?.badInput) throw new LocalizedUiError('editor:errors.invalidTotalAttempts');
         if (maxTotalAttemptsInput && maxTotalAttemptsInput.value.trim() !== '') {
             const parsed = Number(maxTotalAttemptsInput.value);
             if (!Number.isSafeInteger(parsed) || parsed < 0) {
-                throw new Error(`Gateway model '${gatewayModelName}' has invalid max_total_attempts (must be a non-negative integer).`);
+                throw new LocalizedUiError('editor:errors.invalidTotalAttempts');
             }
             normalizedRule.max_total_attempts = parsed;
         }
@@ -363,7 +366,7 @@ export function registerFallback(ctx) {
             fallbackModel.upstream_key_pool = upstreamKeyPool;
         }
 
-        ctx.applyRetrySettingsToPayload(fallbackModel, retryDelayInput, retryCountInput);
+        ctx.applyRetrySettingsToPayload(fallbackModel, retryDelayInput, retryCountInput, true);
         ctx.applyCapabilityFieldsToPayload(fallbackModel, supportsVisionSelect, supportsToolsSelect, contextWindowInput);
         return fallbackModel;
     }
@@ -395,6 +398,7 @@ export function registerFallback(ctx) {
                 fallback_models: fallbackRows.map(snapshotFallbackModelState),
             };
 
+            if (maxTotalAttemptsInput?.validity?.badInput) throw new LocalizedUiError('editor:errors.invalidTotalAttempts');
             if (maxTotalAttemptsInput && maxTotalAttemptsInput.value.trim() !== '') {
                 const parsed = Number(maxTotalAttemptsInput.value);
                 normalizedRule.max_total_attempts = Number.isSafeInteger(parsed) && parsed >= 0
@@ -422,6 +426,24 @@ export function registerFallback(ctx) {
         const modelStatus = fallbackRow.querySelector('.model-status');
         modelStatus.textContent = statusText || '';
         modelStatus.dataset.state = state || 'idle';
+    }
+
+    let modelStateRequest;
+    function loadModelStates() {
+        if (!modelStateRequest) {
+            const read = async url => {
+                try {
+                    const response = await ctx.apiFetch(url);
+                    return response.ok ? await response.json() : null;
+                } catch (_error) { return null; }
+            };
+            modelStateRequest = Promise.all([
+                read('/v1/api/upstream-status'),
+                read('/v1/admin/upstream-pauses'),
+                read('/v1/api/upstream-stats/hour'),
+            ]);
+        }
+        return modelStateRequest;
     }
 
     function buildFallbackRow(initialData, options = {}) {
@@ -576,6 +598,47 @@ export function registerFallback(ctx) {
 
         fallbackRow.appendChild(fieldsGrid);
         fallbackRow.appendChild(modelStatus);
+        const runtimeStatus = document.createElement('div');
+        runtimeStatus.className = 'model-runtime-status field-hint';
+        fallbackRow.appendChild(runtimeStatus);
+        let runtimeGeneration = 0;
+        let runtimeData = null;
+        const renderRuntimeStatus = () => {
+            const unknown = ctx.t('editor:modelState.unknown');
+            if (!runtimeData) return ctx.t('editor:modelState.summary', {
+                availability: unknown, pause: unknown, penalty: unknown, latency: unknown,
+            });
+            const {rows, pauses, average, statusKnown, pausesKnown} = runtimeData;
+            const healthKeys = {healthy: 'healthy', error: 'error', invalid: 'invalid', unknown: 'unknown'};
+            const health = rows.length ? [...new Set(rows.map(row => ctx.t(`editor:modelState.${healthKeys[row.health_status] || 'unknown'}`)))].join(', ') : unknown;
+            const cooldowns = rows.map(row => row.cooldown_remaining_seconds).filter(value => typeof value === 'number');
+            const penalties = rows.map(row => row.penalty_score).filter(value => typeof value === 'number');
+            const paused = pauses.length ? pauses.map(item => ctx.t('editor:modelState.seconds', {value: item.remaining_seconds})).join(', ') : (pausesKnown ? ctx.t('editor:modelState.seconds', {value: 0}) : unknown);
+            return ctx.t('editor:modelState.summary', {
+                availability: statusKnown ? health : unknown,
+                pause: cooldowns.length ? `${paused}; ${ctx.t('editor:modelState.seconds', {value: Math.max(...cooldowns)})}` : paused,
+                penalty: penalties.length ? penalties.join(', ') : unknown,
+                latency: average == null ? unknown : ctx.t('editor:modelState.milliseconds', {value: average}),
+            });
+        };
+        ctx.bindLocalizedValue(runtimeStatus, renderRuntimeStatus);
+        async function updateRuntimeStatus() {
+            const generation = ++runtimeGeneration;
+            const provider = providerSelect.value.trim();
+            const model = modelSelect.value.trim();
+            runtimeData = null;
+            runtimeStatus.textContent = renderRuntimeStatus();
+            if (!provider || !model) return;
+            const [status, pauseData, analytics] = await loadModelStates();
+            if (generation !== runtimeGeneration) return;
+            runtimeData = {
+                rows: (status?.rows || []).filter(row => row.provider === provider && row.model === model),
+                pauses: (pauseData?.pauses || []).filter(row => row.provider === provider && (!row.model || row.model === model)),
+                average: averageAttemptTime(analytics, provider, model),
+                statusKnown: Boolean(status), pausesKnown: Boolean(pauseData),
+            };
+            runtimeStatus.textContent = renderRuntimeStatus();
+        }
         fallbackRow.appendChild(advancedDetails);
         fallbackRow.appendChild(rowActions);
 
@@ -586,6 +649,10 @@ export function registerFallback(ctx) {
             modelStatus,
             requireListedModel: true,
         });
+
+        providerSelect.addEventListener('change', updateRuntimeStatus);
+        modelSelect.addEventListener('change', updateRuntimeStatus);
+        void updateRuntimeStatus();
 
         modelSelect.addEventListener('change', () => {
             // Picking an available model clears a previous "model unavailable"
@@ -721,7 +788,12 @@ export function registerFallback(ctx) {
         }
         strategySelect.value = initialData.strategy || 'ordered';
         const strategyField = ctx.createFieldGroup('Model Selection Strategy', strategySelect, 'strategy-field');
-        ctx.appendFieldHint(strategyField, 'editor:hints.strategy');
+        const strategyDetails = document.createElement('details');
+        const strategySummary = document.createElement('summary');
+        ctx.bindLocalizedText(strategySummary, 'editor:preview.strategyHelp');
+        strategyDetails.appendChild(strategySummary);
+        ctx.appendFieldHint(strategyDetails, 'editor:hints.strategy');
+        strategyField.appendChild(strategyDetails);
         const strategyRotateHint = document.createElement('small');
         strategyRotateHint.className = 'field-hint strategy-rotate-hint';
         ctx.bindLocalizedText(strategyRotateHint, 'editor:hints.strategyRotateConflict');
@@ -929,7 +1001,26 @@ export function registerFallback(ctx) {
         }
     }
 
+    const savedRuleFields = new WeakMap();
+    function rememberRuleFields() {
+        ctx.elements.rulesList.querySelectorAll('input, select, textarea').forEach(control => {
+            savedRuleFields.set(control, control.type === 'checkbox' ? String(control.checked) : control.value);
+            control.classList.remove('editor-field-changed');
+        });
+    }
+
+    function markChangedField() {
+        ctx.elements.rulesList.querySelectorAll('input, select, textarea').forEach(control => {
+            const value = control.type === 'checkbox' ? String(control.checked) : control.value;
+            control.classList.toggle('editor-field-changed', !savedRuleFields.has(control) || value !== savedRuleFields.get(control));
+        });
+    }
+    ctx.elements?.rulesList?.addEventListener('click', () => queueMicrotask(markChangedField));
+    ctx.elements?.rulesList?.addEventListener('input', markChangedField);
+    ctx.elements?.rulesList?.addEventListener('change', markChangedField);
+
     async function loadRulesEditor() {
+        modelStateRequest = null;
         ctx.showLocalizedMessage('info', 'Loading Fallback Rules...');
         await loadCapabilityAutofillStatus();
         try {
@@ -951,6 +1042,7 @@ export function registerFallback(ctx) {
                 return false;
             }
             ctx.state.originalRulesContent = getRulesSnapshotContent();
+            rememberRuleFields();
             ctx.updateSaveButtonDisabledState();
             const unavailableFallbackModels = collectUnavailableFallbackModels(ctx.elements.rulesList);
             if (unavailableFallbackModels.length > 0) {
@@ -1732,6 +1824,7 @@ export function registerFallback(ctx) {
                 ctx.syncInteractionLock();
                 await application;
                 ctx.state.originalRulesContent = getRulesSnapshotContent();
+                rememberRuleFields();
             }
             ctx.showLocalizedMessage(
                 'success',

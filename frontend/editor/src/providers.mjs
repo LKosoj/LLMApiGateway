@@ -130,6 +130,12 @@ export function registerProviders(ctx) {
             );
         }
 
+        function restoreModelSelect() {
+            if (dataList) return;
+            modelControl.disabled = false;
+            if (!modelControl.value) ctx.setSelectOptions(modelControl, [], 'Choose a model', '');
+        }
+
         async function load() {
             const provider = providerSelect.value.trim();
             const selectedModel = modelControl.value.trim();
@@ -189,6 +195,7 @@ export function registerProviders(ctx) {
                     return [];
                 }
                 row.dataset.modelsLoadError = 'false';
+                restoreModelSelect();
                 setStatus('error', {
                     error: ctx.boundedSafeText(ctx.safeClientError(error)),
                     provider,
@@ -221,6 +228,7 @@ export function registerProviders(ctx) {
         function invalidate() {
             rowGeneration += 1;
             if (status.state === 'loading') {
+                restoreModelSelect();
                 setStatus('idle');
             }
         }

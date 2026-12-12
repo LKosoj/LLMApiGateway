@@ -20,7 +20,7 @@ ATTEMPTS = {
             "attempt_number": 1, "timestamp": "2026-07-19T10:00:00+00:00",
             "gateway_model": "llmgateway/fast", "provider": "openai", "model": "gpt-a",
             "success": False, "error_type": "http_429", "error_message": "slow down",
-            "duration_ms": 120, "operation": "chat", "upstream_key_fingerprint": "fp-abc",
+            "duration_ms": 120, "cost_usd": 0.000123, "operation": "chat", "upstream_key_fingerprint": "fp-abc",
         },
         {
             "attempt_number": 2, "timestamp": "2026-07-19T10:00:01+00:00",
@@ -77,6 +77,8 @@ def test_activity_drawer_shows_attempts_new_fields_totals_and_attempt_mark(page:
     expect(drawer.locator(".req-attempt")).to_have_count(2)
     expect(drawer.locator(".req-attempt").first).to_contain_text("http_429: slow down")
     expect(drawer.locator(".req-attempt").first).to_contain_text("fp-abc")
+    expect(drawer.locator(".req-attempt").first).to_contain_text("Attempt cost: $0.000123")
+    expect(drawer.locator(".req-attempt").nth(1)).not_to_contain_text("Attempt cost")
     expect(drawer.locator(".req-attempt").nth(1)).to_contain_text("anthropic / claude-b")
     expect(drawer).to_contain_text("850 ms")
     expect(drawer).to_contain_text("Reasoning tokens")

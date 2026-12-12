@@ -38,6 +38,16 @@
         target.textContent = `${attempt.provider} / ${attempt.model}`;
         item.appendChild(target);
 
+        if (!attempt.success) {
+            const cost = document.createElement('div');
+            cost.className = 'req-attempt-meta';
+            cost.textContent = i18n.t('common:attempts.cost', {
+                value: attempt.cost_usd == null
+                    ? i18n.t('common:attempts.notAvailable')
+                    : i18n.formatCurrency(attempt.cost_usd, 'USD', { maximumFractionDigits: 10 }),
+            });
+            item.appendChild(cost);
+        }
         if (attempt.upstream_key_fingerprint) {
             const key = document.createElement('div');
             key.className = 'req-attempt-meta';

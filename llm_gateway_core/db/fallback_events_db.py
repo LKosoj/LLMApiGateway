@@ -17,8 +17,8 @@ INSERT_EVENT_SQL = """
 INSERT INTO fallback_events
 (timestamp, request_id, gateway_model, attempt_number, provider, model,
  success, error_type, error_message, duration_ms, operation, api_key_id,
- upstream_key_fingerprint, x_title)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ upstream_key_fingerprint, x_title, cost_usd)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 """
 
 
@@ -143,7 +143,8 @@ class FallbackEventsDB:
                 operation TEXT,
                 api_key_id INTEGER,
                 upstream_key_fingerprint TEXT,
-                x_title TEXT
+                x_title TEXT,
+                cost_usd REAL
             )
             ''')
 
@@ -157,6 +158,9 @@ class FallbackEventsDB:
                 cursor.execute("ALTER TABLE fallback_events ADD COLUMN upstream_key_fingerprint TEXT")
             if "x_title" not in existing_columns:
                 cursor.execute("ALTER TABLE fallback_events ADD COLUMN x_title TEXT")
+
+            if "cost_usd" not in existing_columns:
+                cursor.execute("ALTER TABLE fallback_events ADD COLUMN cost_usd REAL")
 
             cursor.execute("DROP INDEX IF EXISTS idx_fallback_events_timestamp")
 
@@ -220,6 +224,7 @@ class FallbackEventsDB:
         api_key_id: int | None = None,
         upstream_key_fingerprint: str | None = None,
         x_title: str | None = None,
+        cost_usd: float | None = None,
     ) -> None:
         timestamp = datetime.now(UTC).isoformat()
         params = (
@@ -237,6 +242,7 @@ class FallbackEventsDB:
             api_key_id,
             upstream_key_fingerprint,
             x_title,
+            cost_usd,
         )
         if self._batcher is not None:
             self._batcher.enqueue(INSERT_EVENT_SQL, params)
@@ -337,7 +343,7 @@ class FallbackEventsDB:
                 f"""
                 SELECT attempt_number, timestamp, gateway_model, provider, model,
                        success, error_type, error_message, duration_ms, operation,
-                       upstream_key_fingerprint
+                       upstream_key_fingerprint, cost_usd
                 FROM fallback_events
                 WHERE {" AND ".join(where_parts)}
                 ORDER BY attempt_number, id
@@ -556,7 +562,7 @@ class FallbackEventsDB:
                 SELECT
                     request_id, timestamp, gateway_model, attempt_number,
                     provider, model, success, error_type, error_message, duration_ms,
-                    operation, api_key_id, upstream_key_fingerprint, x_title
+                    operation, api_key_id, upstream_key_fingerprint, x_title, cost_usd
                 FROM fallback_events
                 WHERE {" AND ".join(request_where)}
                 ORDER BY request_id, attempt_number
@@ -603,6 +609,7 @@ class FallbackEventsDB:
                                 "error_type": a["error_type"],
                                 "error_message": a["error_message"],
                                 "duration_ms": a["duration_ms"],
+                                "cost_usd": a["cost_usd"],
                                 "operation": a["operation"],
                                 "upstream_key_fingerprint": a["upstream_key_fingerprint"],
                             }
@@ -722,6 +729,8 @@ class FallbackEventsDB:
                         COUNT(*) as attempts,
                         COALESCE(SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END), 0) as successes,
                         COALESCE(SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END), 0) as errors,
+                        SUM(cost_usd) FILTER (WHERE success = 0) AS failed_cost_usd,
+                        COUNT(cost_usd) FILTER (WHERE success = 0) AS priced_errors,
                         CAST(AVG(duration_ms) AS INTEGER) as avg_duration_ms,
                         MAX(duration_ms) as max_duration_ms
                     FROM fallback_events
@@ -733,6 +742,7 @@ class FallbackEventsDB:
                 attempts = int(row["attempts"] or 0) if row else 0
                 successes = int(row["successes"] or 0) if row else 0
                 errors = int(row["errors"] or 0) if row else 0
+                failed_cost = {"usd": row["failed_cost_usd"], "known": row["priced_errors"], "total": errors}
                 summary = {
                     "attempts": attempts,
                     "successes": successes,
@@ -886,6 +896,52 @@ class FallbackEventsDB:
                     "COALESCE(provider, 'unknown') || ' / ' || COALESCE(model, 'unknown')"
                 )
 
+                # Apply target filters to the failed attempt, after finding its
+                # successor. Filtering first would hide a switch to another provider.
+                switches = {"requests": 0, "models": []}
+                if errors:
+                    scope, scope_params = _build_fallback_where(
+                        start_date=start_date, end_date=end_date, api_key_id=api_key_id,
+                        api_key_unattributed=api_key_unattributed, operation=operation,
+                        gateway_model=gateway_model,
+                    )
+                    cursor = await db.execute(
+                        f"""
+                        WITH attempts AS (
+                            SELECT timestamp, api_key_id, request_id, operation, gateway_model,
+                                   provider, model, upstream_key_fingerprint, success,
+                                   LEAD(provider) OVER chain AS next_provider,
+                                   LEAD(model) OVER chain AS next_model
+                            FROM fallback_events
+                            {scope}
+                            WINDOW chain AS (
+                                PARTITION BY api_key_id, request_id, COALESCE(operation, 'chat'), gateway_model
+                                ORDER BY attempt_number, id
+                            )
+                        ), changes AS (
+                            SELECT request_id, provider, model FROM attempts
+                            {failed_where_clause} AND (provider != next_provider OR model != next_model)
+                        )
+                        SELECT provider, model, COUNT(*) AS replacements,
+                               (SELECT COUNT(DISTINCT request_id) FROM changes) AS switched_requests
+                        FROM changes
+                        GROUP BY provider, model
+                        ORDER BY replacements DESC, provider, model
+                        LIMIT 3
+                        """,
+                        [*scope_params, *failed_params],
+                    )
+                    for change in await cursor.fetchall():
+                        switches["requests"] = change["switched_requests"]
+                        switches["models"].append({
+                            "provider": change["provider"], "model": change["model"],
+                            "replacements": change["replacements"],
+                        })
+                error_providers = sorted(
+                    (item for item in providers if item["errors"]),
+                    key=lambda item: (-item["errors"], item["label"]),
+                )[:3]
+
                 return {
                     "summary": summary,
                     "requests": requests,
@@ -894,6 +950,11 @@ class FallbackEventsDB:
                     "upstream": upstream,
                     "providers": providers,
                     "targets": targets,
+                    "switches": switches,
+                    "failed_cost": failed_cost,
+                    "error_providers": [
+                        {"label": item["label"], "errors": item["errors"]} for item in error_providers
+                    ],
                 }
         except ValueError:
             raise

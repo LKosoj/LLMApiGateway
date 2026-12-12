@@ -281,3 +281,17 @@ test('wrapCapabilityField renders an autofilled badge without a source qualifier
         assert.equal(sourceLabel, null, 'badge must omit the source qualifier when no source is known');
     });
 });
+
+test('retry and context fields validate complete numeric values', () => {
+    const ctx = buildCtx();
+    const payload = {};
+    ctx.applyRetrySettingsToPayload(payload, {value: '1.5'}, {value: '1e5'});
+    assert.deepEqual(payload, {retry_delay: 1.5, retry_count: 100000});
+    assert.throws(() => ctx.applyRetrySettingsToPayload({}, {value: '1.5'}, {value: ''}, true));
+    for (const value of ['1.5', '12x', '-1', '9007199254740992']) {
+        assert.throws(() => ctx.applyRetrySettingsToPayload({}, {value: ''}, {value}));
+    }
+    ctx.applyRetrySettingsToPayload(payload, {value: ''}, {value: '0'});
+    assert.equal(payload.retry_count, 0);
+    assert.throws(() => ctx.applyCapabilityFieldsToPayload({}, {value: ''}, {value: ''}, {value: '0'}));
+});

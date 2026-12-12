@@ -408,8 +408,12 @@ async def _proxy_image_with_fallback(
     for route_index, route in enumerate(routes):
         clear_route_key_fingerprint(request)
         attempt_started_at = time.monotonic()
+        rejected_cost = None
+        route_error_recorded = False
 
         def record_rejected_image(payload: Mapping[str, object]) -> None:
+            nonlocal rejected_cost
+            rejected_cost = None
             try:
                 observation = _parse_image_terminal_observation(
                     owner, payload, gateway_model=requested_model, route=route,  # noqa: B023  # closure is called only in this iteration
@@ -418,6 +422,8 @@ async def _proxy_image_with_fallback(
             except AccountingError:
                 return
             rejected_components.append(observation.as_component())
+            if not observation.usage.cost_unavailable:
+                rejected_cost = observation.usage.cost
 
         def record_attempt(success: bool, error: BaseException | None = None) -> None:
             record_operation_route_attempt(
@@ -428,6 +434,7 @@ async def _proxy_image_with_fallback(
                 model=route.model,  # noqa: B023  # closure is called only in this iteration
                 success=success,
                 error=error,
+                cost_usd=None if success else rejected_cost,  # noqa: B023
                 started_at=attempt_started_at,  # noqa: B023  # closure is called only in this iteration
             )
 
@@ -507,6 +514,9 @@ async def _proxy_image_with_fallback(
             effective_client = proxy_http_clients.get(route.provider, http_client)
             try:
                 for size_attempt in range(3):
+                    if size_attempt:
+                        attempt_started_at = time.monotonic()
+                    rejected_cost = None
                     downstream_json, downstream_status_code = await _execute_prepared_request(
                         prepared_request,
                         target_url=target_url,
@@ -562,6 +572,12 @@ async def _proxy_image_with_fallback(
                     ):
                         break
                     record_rejected_image(downstream_json)
+                    size_error = ImageSizeMismatchError(
+                        status_code=502,
+                        detail=f"Returned image size does not match {request_payload['size']}.",
+                    )
+                    record_attempt(False, size_error)
+                    route_error_recorded = size_attempt == 2
                     logger.warning(
                         "%s returned images with size different from %sx%s; attempt=%s/3 provider=%s model=%s",
                         operation_label, *expected_dimensions, size_attempt + 1, route.provider, route.model,
@@ -585,7 +601,8 @@ async def _proxy_image_with_fallback(
 
         if route_error is None:
             raise RuntimeError("image route ended without a response or error")
-        record_attempt(False, route_error)
+        if not route_error_recorded:
+            record_attempt(False, route_error)
         if _should_try_next_image_route(route_error, route_index, routes):
             _log_image_route_fallback(
                 operation_label,

@@ -922,7 +922,8 @@ async def dispatch_chat_request(
 
     forced_owner_model = getattr(request.state, "llmgateway_forced_fallback_owner_model", None)
     forced_start_index = getattr(request.state, "llmgateway_forced_fallback_start_index", None)
-    if model_config and forced_owner_model == routing_model and isinstance(forced_start_index, int):
+    forced_chain = bool(model_config and forced_owner_model == routing_model and isinstance(forced_start_index, int))
+    if forced_chain:
         if forced_start_index < 0 or forced_start_index >= len(model_fallbacks_sequence):
             raise HTTPException(
                 status_code=500,
@@ -977,7 +978,7 @@ async def dispatch_chat_request(
             raise HTTPException(status_code=500, detail=str(exc)) from None
 
     # Stable sort: the penalty wins, the strategy order decides equal penalties.
-    if dynamic_penalty_enabled:
+    if dynamic_penalty_enabled and not forced_chain:
         model_fallbacks_sequence = services.upstream_routing_state.order_rules_by_penalty(
             list(model_fallbacks_sequence),
             providers_config,

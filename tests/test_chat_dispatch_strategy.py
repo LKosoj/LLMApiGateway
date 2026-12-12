@@ -209,6 +209,19 @@ def test_router_forced_start_disables_the_strategy() -> None:
     assert attempted == ["expensive", "cheap"]
 
 
+def test_router_forced_start_preserves_tail_despite_dynamic_penalty() -> None:
+    rule = _rule("cheapest", dynamic_penalty=True)
+    rule["fallback_models"].insert(0, {"provider": "p", "model": "skipped"})
+    request = _request(rule, state={
+        "llmgateway_forced_fallback_owner_model": "gw",
+        "llmgateway_forced_fallback_start_index": 1,
+    })
+    with patch.object(UpstreamRoutingState, "order_rules_by_penalty", side_effect=lambda rules, _: list(reversed(rules))) as order:
+        attempted, _ = _dispatch(request)
+    order.assert_not_called()
+    assert attempted == ["expensive", "cheap"]
+
+
 def test_direct_provider_request_ignores_the_strategy() -> None:
     request = _request(_rule("cheapest"), state={"api_key_role": ROLE_MASTER})
     request.headers = {DIRECT_PROVIDER_HEADER: "p"}

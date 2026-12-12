@@ -100,14 +100,14 @@ document.addEventListener('DOMContentLoaded', () => {
         upstream_key_fingerprint: 'upstream_keys',
     };
     const FILTER_FIXED_OPTIONS = {
-        estimated: ['true', 'false'],
+        cost_source: ['upstream', 'token_registry', 'other', 'mixed', 'unknown'],
         api_key_scope: ['unattributed'],
     };
     const MASTER_FILTERS = new Set(['api_key_scope', 'upstream_key_fingerprint']);
     // Отказы хранятся без полей маршрута: сервер скрывает их, когда активен любой из этих фильтров.
-    const ROUTING_FILTERS = new Set(['operation', 'gateway_model', 'provider', 'model', 'x_title', 'estimated', 'upstream_key_fingerprint']);
+    const ROUTING_FILTERS = new Set(['operation', 'gateway_model', 'provider', 'model', 'x_title', 'cost_source', 'upstream_key_fingerprint']);
     // Попытки у провайдеров не знают клиента и источник стоимости.
-    const ATTEMPT_IGNORED_FILTERS = new Set(['x_title', 'estimated']);
+    const ATTEMPT_IGNORED_FILTERS = new Set(['x_title', 'cost_source']);
     // Почасовой шаг на длинном периоде даёт тысячи точек.
     const HOUR_BUCKET_RANGES = new Set(['24h', '7d']);
     const BREAKDOWN_PAGE_SIZE = 10;
@@ -162,7 +162,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function filterValueText(name, value) {
-        if (name === 'estimated') return i18n.t(`overview:filters.estimatedOptions.${value === 'true' ? 'yes' : 'no'}`);
+        if (name === 'cost_source') return i18n.t(`overview:filters.costSourceOptions.${value}`);
         if (name === 'api_key_scope') return i18n.t('overview:filters.keyScopeOptions.unattributed');
         return value;
     }
@@ -907,6 +907,7 @@ document.addEventListener('DOMContentLoaded', () => {
             hints.push(i18n.t('overview:breakdowns.upstreamHint'));
             if (attemptFiltersIgnored()) hints.push(i18n.t('overview:breakdowns.upstreamIgnoredFilters'));
         } else {
+            if (tab === 'providers') hints.push(i18n.t('overview:breakdowns.providerCostAttribution'));
             if (total >= SERVER_BREAKDOWN_LIMIT) hints.push(i18n.t('overview:breakdowns.serverLimit', { limit: SERVER_BREAKDOWN_LIMIT }));
             const hasAttemptColumn = BREAKDOWN_CONFIG[tab].columns.some((col) => col.key === 'overview:breakdowns.columns.successRate');
             if (hasAttemptColumn && attemptFiltersIgnored()) hints.push(i18n.t('overview:breakdowns.successRateIgnoredFilters'));
@@ -924,7 +925,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function renderProviderCost(payload) {
-        const rows = ((payload.breakdowns && payload.breakdowns.providers) || [])
+        const rows = ((payload.breakdowns && payload.breakdowns.provider_costs) || [])
             .filter((row) => numberValue(row.cost) > 0)
             .sort((a, b) => numberValue(b.cost) - numberValue(a.cost));
         // Разбивка по провайдерам ограничена 20 строками, поэтому доля считается от общих расходов периода.
@@ -959,7 +960,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (bar.provider && isMaster() && isKnownName(bar.provider)) {
                 name.append(links.link(bar.label, links.providerUrl(bar.provider), 'ov-cell-link'));
             } else {
-                name.textContent = bar.label || i18n.t('overview:values.unknownLabel');
+                name.textContent = isKnownName(bar.label) ? bar.label : i18n.t('overview:values.unknownLabel');
             }
             const track = document.createElement('div');
             track.className = 'ov-cost-track';
@@ -1131,6 +1132,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const master = isMaster();
         const nodes = [
             master ? costBanner(lastPayload) : null,
+            master && lastPayload?.totals?.historical_boundary_inexact
+                ? bannerNode('history', 'warn', textSpan(i18n.t('overview:historicalBoundary')))
+                : null,
+            master && lastPayload?.totals?.recovered_requests
+                ? bannerNode('recovered', 'warn', textSpan(i18n.t('overview:recovered', {
+                    count: formatNumber(lastPayload.totals.recovered_requests),
+                })))
+                : null,
             budgetBanner(),
             limitBanner(),
             ...errorBanners(),
@@ -1187,6 +1196,46 @@ document.addEventListener('DOMContentLoaded', () => {
         return p;
     }
 
+    function unavailableModelCount(rows, pauses) {
+        const unavailable = new Map();
+        for (const row of rows) {
+            const key = JSON.stringify([row.provider, row.model]);
+            const paused = pauses.some((pause) => pause.provider === row.provider
+                && pause.upstream_key_fingerprint === row.upstream_key_fingerprint
+                && (!pause.model || pause.model === row.model));
+            const down = paused || row.circuit_state === 'open' || row.cooldown_remaining_seconds > 0;
+            unavailable.set(key, down && unavailable.get(key) !== false);
+        }
+        return [...unavailable.values()].filter(Boolean).length;
+    }
+
+    function renderSwitchSummary(payload) {
+        const panel = document.getElementById('switchSummary');
+        const fallback = payload.reliability?.fallback;
+        panel.hidden = !isMaster() || !fallback?.switches;
+        if (panel.hidden) return;
+        const { requests, models } = fallback.switches;
+        const nodes = [statusParagraph(i18n.t('overview:switches.requests', { value: formatNumber(requests) }))];
+        if (models.length) {
+            const names = models.map((row) => `${row.provider} / ${row.model} (${formatNumber(row.replacements)})`);
+            nodes.push(statusParagraph(i18n.t('overview:switches.models', { names: names.join(', ') })));
+        }
+        if (fallback.error_providers.length) {
+            const names = fallback.error_providers.map((row) => `${row.label} (${formatNumber(row.errors)})`);
+            nodes.push(statusParagraph(i18n.t('overview:switches.errors', { names: names.join(', ') })));
+            const cost = fallback.failed_cost;
+            nodes.push(statusParagraph(cost?.known
+                ? i18n.t('overview:switches.failedCost', {
+                    amount: i18n.formatCurrency(cost.usd, 'USD', { maximumFractionDigits: 10 }),
+                    known: formatNumber(cost.known),
+                    total: formatNumber(cost.total),
+                })
+                : i18n.t('overview:switches.noCost')));
+        }
+        if (attemptFiltersIgnored()) nodes.push(statusParagraph(i18n.t('overview:filters.fallbackIgnoresShort')));
+        panel.replaceChildren(...nodes);
+    }
+
     function renderProviderStatus() {
         if (!isMaster()) return;
         const status = alerts.status;
@@ -1217,6 +1266,11 @@ document.addEventListener('DOMContentLoaded', () => {
         );
         head.dataset.providerState = summary.down > 0 ? 'down' : 'ok';
         nodes.push(head);
+        if (rows.length) {
+            nodes.push(statusParagraph(i18n.t('overview:switches.unavailable', {
+                value: formatNumber(unavailableModelCount(rows, pauses)),
+            })));
+        }
         if (summary.down > 0) {
             nodes.push(statusParagraph(i18n.t('overview:providers.breakdown', {
                 cooldown: formatNumber(summary.counts.cooldown),
@@ -1319,6 +1373,12 @@ document.addEventListener('DOMContentLoaded', () => {
         renderBanners();
         renderFilterOptions(payload);
         renderFilterState();
+        renderSwitchSummary(payload);
+        const archive = document.getElementById('retainedUsage');
+        archive.hidden = !totals.retained_requests;
+        archive.textContent = archive.hidden ? '' : i18n.t('overview:retained', {
+            count: formatNumber(totals.retained_requests),
+        });
         const isEmpty = numberValue(totals.requests) === 0;
         els.empty.hidden = !isEmpty;
         els.content.hidden = isEmpty;

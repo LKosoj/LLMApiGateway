@@ -123,6 +123,7 @@ def _build_usage_where(
     upstream_key_fingerprint: str | None = None,
     usage_source: str | None = None,
     is_estimated: bool | None = None,
+    cost_source: str | None = None,
     x_title: str | None = None,
 ) -> tuple[str, list]:
     where_parts: list[str] = []
@@ -145,6 +146,26 @@ def _build_usage_where(
     _append_optional_filter(where_parts, params, "upstream_key_fingerprint", upstream_key_fingerprint)
     _append_optional_filter(where_parts, params, "usage_source", usage_source)
     _append_optional_filter(where_parts, params, "x_title", x_title)
+    if cost_source is not None:
+        where_parts.append("""COALESCE((
+            SELECT CASE
+                WHEN tokens_usage.cost_unavailable = 1 THEN 'unknown'
+                WHEN o.cost_source = 'component_sum' THEN
+                    CASE
+                        WHEN (SELECT COUNT(DISTINCT CASE
+                            WHEN c.cost_source IN ('upstream', 'token_registry') THEN c.cost_source
+                            ELSE 'other' END)
+                            FROM accounting_event_components c WHERE c.event_id = o.event_id) > 1 THEN 'mixed'
+                        ELSE (SELECT CASE WHEN c.cost_source IN ('upstream', 'token_registry')
+                                     THEN c.cost_source ELSE 'other' END
+                              FROM accounting_event_components c WHERE c.event_id = o.event_id LIMIT 1)
+                    END
+                WHEN o.cost_source IN ('upstream', 'token_registry') THEN o.cost_source
+                WHEN o.cost_source IN ('operation_configured', 'operation_default') THEN 'other'
+                ELSE 'unknown' END
+            FROM accounting_outbox o WHERE o.event_id = tokens_usage.accounting_event_id
+        ), 'unknown') = ?""")
+        params.append(cost_source)
     if is_estimated is not None:
         where_parts.append("is_estimated = ?")
         params.append(1 if is_estimated else 0)
@@ -201,6 +222,53 @@ def _coerce_usage_summary(row) -> dict:
         "first_attempt_requests": int(row["first_attempt_requests"] or 0),
         "fallback_tracked_requests": int(row["fallback_tracked_requests"] or 0),
     }
+
+
+async def _retained_summary(db, summary, start_date, end_date):
+    cursor = await db.execute(
+        """SELECT COALESCE(SUM(requests), 0) AS requests,
+                  COALESCE(SUM(recovered_requests), 0) AS recovered_requests,
+                  COALESCE(SUM(prompt_tokens), 0) AS prompt_tokens,
+                  COALESCE(SUM(completion_tokens), 0) AS completion_tokens,
+                  COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                  COALESCE(SUM(cost), 0) AS cost,
+                  COALESCE(SUM(cost_saved), 0) AS cost_saved,
+                  COALESCE(SUM(duration_ms_sum), 0) AS duration_ms_sum,
+                  COALESCE(SUM(duration_count), 0) AS duration_count
+           FROM usage_retained_timeline WHERE timestamp >= ? AND timestamp <= ?""",
+        (_utc_isoformat(start_date), _utc_isoformat(end_date)),
+    )
+    retained = await cursor.fetchone()
+    summary["retained_requests"] = retained["requests"]
+    summary["recovered_requests"] = retained["recovered_requests"]
+    for key in ("requests", "prompt_tokens", "completion_tokens", "total_tokens", "cost", "cost_saved"):
+        summary[key] += retained[key]
+    if retained["requests"]:
+        cursor = await db.execute(
+            """SELECT COALESCE(SUM(duration_ms), 0), COUNT(duration_ms)
+               FROM tokens_usage WHERE timestamp >= ? AND timestamp <= ?""",
+            (_utc_isoformat(start_date), _utc_isoformat(end_date)),
+        )
+        raw_duration, raw_count = await cursor.fetchone()
+        count = raw_count + retained["duration_count"]
+        summary["avg_duration_ms"] = (
+            int((raw_duration + retained["duration_ms_sum"]) / count) if count else None
+        )
+    start_hour = start_date.astimezone(UTC).strftime("%Y-%m-%dT%H:00:00")
+    end_hour = end_date.astimezone(UTC).strftime("%Y-%m-%dT%H:00:00")
+    cursor = await db.execute(
+        """SELECT EXISTS(SELECT 1 FROM usage_hourly h
+           WHERE ((h.hour = ? AND julianday(?) > julianday(h.hour)) OR
+                  (h.hour = ? AND julianday(?) < julianday(h.hour, '+1 hour')))
+             AND h.requests > (SELECT COUNT(*) FROM tokens_usage u
+                  WHERE u.timestamp >= h.hour AND u.timestamp <
+                        strftime('%Y-%m-%dT%H:00:00', h.hour, '+1 hour'))
+                 + COALESCE((SELECT SUM(r.requests) FROM usage_retained_timeline r
+                  WHERE r.timestamp >= h.hour AND r.timestamp <
+                        strftime('%Y-%m-%dT%H:00:00', h.hour, '+1 hour')), 0))""",
+        (start_hour, _utc_isoformat(start_date), end_hour, _utc_isoformat(end_date)),
+    )
+    summary["historical_boundary_inexact"] = bool((await cursor.fetchone())[0])
 
 
 async def _cost_unavailable_summary(
@@ -504,6 +572,7 @@ class UsageAnalyticsMixin:
         upstream_key_fingerprint: str | None = None,
         usage_source: str | None = None,
         is_estimated: bool | None = None,
+        cost_source: str | None = None,
         x_title: str | None = None,
         recent_limit: int = 10,
     ) -> dict:
@@ -526,6 +595,7 @@ class UsageAnalyticsMixin:
             upstream_key_fingerprint=upstream_key_fingerprint,
             usage_source=usage_source,
             is_estimated=is_estimated,
+            cost_source=cost_source,
             x_title=x_title,
         )
 
@@ -624,6 +694,7 @@ class UsageAnalyticsMixin:
                         upstream_key_fingerprint,
                         usage_source,
                         is_estimated is not None,
+                        cost_source is not None,
                         x_title,
                     ]
                 )
@@ -631,26 +702,70 @@ class UsageAnalyticsMixin:
                     # usage_hourly ⊇ raw rows (transactional upsert + startup
                     # backfill), so the unscoped timeline survives the raw-row
                     # retention pruning and covers the long ranges.
+                    await _retained_summary(db, summary, start_date, end_date)
                     cursor = await db.execute(
                         f"""
-                        SELECT
-                            strftime('{date_format}', hour) as time_period,
-                            COALESCE(SUM(requests), 0) as requests,
-                            COALESCE(SUM(total_tokens), 0) as total_tokens,
-                            COALESCE(SUM(cost), 0.0) as cost,
-                            COALESCE(SUM(cost_saved), 0.0) as cost_saved,
-                            CAST(
-                                SUM(duration_ms_sum) * 1.0 / NULLIF(SUM(duration_count), 0)
-                                AS INTEGER
-                            ) as avg_duration_ms
-                        FROM usage_hourly
-                        WHERE hour >= ? AND hour <= ?
-                        GROUP BY time_period
-                        ORDER BY time_period ASC
+                        WITH boundaries AS (
+                            SELECT h.hour FROM usage_hourly h
+                            WHERE (h.hour IN (?, ?) AND h.requests = (
+                                SELECT COUNT(*) FROM tokens_usage u
+                                WHERE u.timestamp >= h.hour
+                                  AND u.timestamp < strftime('%Y-%m-%dT%H:00:00', h.hour, '+1 hour')
+                            ) + COALESCE((SELECT SUM(r.requests) FROM usage_retained_timeline r
+                                WHERE r.timestamp >= h.hour
+                                  AND r.timestamp < strftime('%Y-%m-%dT%H:00:00', h.hour, '+1 hour')), 0))
+                            OR (h.hour >= ? AND h.hour <= ? AND h.requests < (
+                                SELECT COUNT(*) FROM tokens_usage u WHERE u.timestamp >= h.hour
+                                  AND u.timestamp < strftime('%Y-%m-%dT%H:00:00', h.hour, '+1 hour')
+                            ) + COALESCE((SELECT SUM(r.requests) FROM usage_retained_timeline r
+                                WHERE r.timestamp >= h.hour
+                                  AND r.timestamp < strftime('%Y-%m-%dT%H:00:00', h.hour, '+1 hour')), 0))
+                        ), selected AS (
+                            SELECT hour AS timestamp, requests, total_tokens, cost, cost_saved,
+                                   duration_ms_sum, duration_count
+                            FROM usage_hourly
+                            WHERE hour >= ? AND hour <= ?
+                              AND hour NOT IN (SELECT hour FROM boundaries)
+                            UNION ALL
+                            SELECT u.timestamp, 1, u.total_tokens, u.cost, u.cost_saved,
+                                   COALESCE(u.duration_ms, 0), u.duration_ms IS NOT NULL
+                            FROM boundaries b JOIN tokens_usage u
+                              ON u.timestamp >= b.hour
+                             AND u.timestamp < strftime('%Y-%m-%dT%H:00:00', b.hour, '+1 hour')
+                            WHERE u.timestamp >= ? AND u.timestamp <= ?
+                            UNION ALL
+                            SELECT r.timestamp, r.requests, r.total_tokens, r.cost, r.cost_saved,
+                                   r.duration_ms_sum, r.duration_count
+                            FROM boundaries b JOIN usage_retained_timeline r
+                              ON r.timestamp >= b.hour
+                             AND r.timestamp < strftime('%Y-%m-%dT%H:00:00', b.hour, '+1 hour')
+                            WHERE r.timestamp >= ? AND r.timestamp <= ?
+                            UNION ALL
+                            SELECT r.timestamp, r.requests, r.total_tokens, r.cost, r.cost_saved,
+                                   r.duration_ms_sum, r.duration_count
+                            FROM usage_retained_timeline r
+                            WHERE r.timestamp >= ? AND r.timestamp <= ?
+                              AND NOT EXISTS (SELECT 1 FROM usage_hourly h
+                                  WHERE h.hour = strftime('%Y-%m-%dT%H:00:00', r.timestamp))
+                        )
+                        SELECT strftime('{date_format}', timestamp) AS time_period,
+                               SUM(requests) AS requests, COALESCE(SUM(total_tokens), 0) AS total_tokens,
+                               COALESCE(SUM(cost), 0.0) AS cost,
+                               COALESCE(SUM(cost_saved), 0.0) AS cost_saved,
+                               CAST(SUM(duration_ms_sum) * 1.0 / NULLIF(SUM(duration_count), 0) AS INTEGER)
+                                   AS avg_duration_ms
+                        FROM selected GROUP BY time_period ORDER BY time_period ASC
                         """,
                         (
                             start_date.astimezone(UTC).strftime("%Y-%m-%dT%H:00:00"),
                             end_date.astimezone(UTC).strftime("%Y-%m-%dT%H:00:00"),
+                            start_date.astimezone(UTC).strftime("%Y-%m-%dT%H:00:00"),
+                            end_date.astimezone(UTC).strftime("%Y-%m-%dT%H:00:00"),
+                            start_date.astimezone(UTC).strftime("%Y-%m-%dT%H:00:00"),
+                            end_date.astimezone(UTC).strftime("%Y-%m-%dT%H:00:00"),
+                            _utc_isoformat(start_date), _utc_isoformat(end_date),
+                            _utc_isoformat(start_date), _utc_isoformat(end_date),
+                            _utc_isoformat(start_date), _utc_isoformat(end_date),
                         ),
                     )
                 else:
@@ -707,6 +822,33 @@ class UsageAnalyticsMixin:
                     "upstream_keys": await grouped("COALESCE(upstream_key_fingerprint, 'unknown')"),
                     "x_titles": await grouped("COALESCE(x_title, 'unknown')"),
                 }
+
+                cursor = await db.execute(
+                    f"""
+                    WITH filtered AS (SELECT * FROM tokens_usage {where_clause}),
+                    costs AS (
+                        SELECT COALESCE(c.provider, 'unknown') AS label, c.cost_usd AS cost
+                        FROM filtered u JOIN accounting_event_components c
+                            ON c.event_id = u.accounting_event_id
+                        UNION ALL
+                        SELECT COALESCE(u.provider, 'unknown'), u.cost
+                        FROM filtered u
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM accounting_event_components c
+                            WHERE c.event_id = u.accounting_event_id
+                        )
+                    )
+                    SELECT label, COALESCE(SUM(cost), 0.0) AS cost
+                    FROM (
+                        SELECT * FROM costs
+                        UNION ALL
+                        SELECT provider, cost FROM usage_retained_provider_costs
+                        WHERE timestamp >= ? AND timestamp <= ? AND ?
+                    ) GROUP BY label ORDER BY cost DESC, label ASC LIMIT 20
+                    """,
+                    [*params, _utc_isoformat(start_date), _utc_isoformat(end_date), unfiltered],
+                )
+                breakdowns["provider_costs"] = [dict(row) for row in await cursor.fetchall()]
 
                 # Per-provider latency: TTFT average plus nearest-rank p95 of
                 # the full duration, merged into the providers breakdown rows.
@@ -818,6 +960,7 @@ class UsageAnalyticsMixin:
         upstream_key_fingerprint: str | None = None,
         usage_source: str | None = None,
         is_estimated: bool | None = None,
+        cost_source: str | None = None,
         x_title: str | None = None,
     ) -> dict:
         """Return only the usage summary row for a time window (1 SQL query)."""
@@ -833,6 +976,7 @@ class UsageAnalyticsMixin:
             upstream_key_fingerprint=upstream_key_fingerprint,
             usage_source=usage_source,
             is_estimated=is_estimated,
+            cost_source=cost_source,
             x_title=x_title,
         )
         try:
@@ -917,6 +1061,10 @@ class UsageAnalyticsMixin:
                 if native_costs:
                     summary["native_costs"] = native_costs
                 summary.update(await _cost_unavailable_summary(db, where_clause, params))
+                if not any((api_key_id is not None, api_key_unattributed, operation, gateway_model,
+                            provider, model, upstream_key_fingerprint, usage_source,
+                            is_estimated is not None, cost_source is not None, x_title)):
+                    await _retained_summary(db, summary, start_date, end_date)
                 return summary
         except Exception as e:
             logger.error("Error retrieving analytics usage summary data: %s", e)

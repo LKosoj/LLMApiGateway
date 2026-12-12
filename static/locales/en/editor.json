@@ -425,6 +425,14 @@
     "noModelApiTypes": "No model API exceptions configured. Add a model only when it needs another protocol."
   },
   "errors": {
+    "invalidRetryDelay": "Retry delay must be a non-negative number.",
+    "invalidIntegerRetryDelay": "Retry delay must be a non-negative integer.",
+    "invalidTotalAttempts": "The total attempt limit must be a non-negative integer.",
+    "invalidRetryCount": "Retry count must be a non-negative integer.",
+    "invalidContextWindow": "Context window must be a positive integer.",
+    "invalidTemperature": "Temperature must be a number between 0 and 2.",
+    "invalidPositiveInteger": "The value must be a positive integer.",
+
     "genericInvalid": "The configuration is invalid.",
     "genericRequest": "The request could not be completed.",
     "requestFailed": "Request failed (HTTP {status}).",
@@ -485,7 +493,19 @@
     "retry": "Retry",
     "selected": "Model {model} selected."
   },
+  "modelState": {
+    "milliseconds": "{value} ms",
+    "healthy": "check passed",
+    "error": "check error",
+    "invalid": "access denied",
+    "seconds": "{value} s",
+    "unknown": "no data",
+    "summary": "Status: {availability}; pause / cooldown: {pause}; penalty: {penalty}; average attempt time over 24 h: {latency}."
+  },
   "preview": {
+    "notLoaded": "Rules have not been loaded yet.",
+    "fieldChange": "{kind}: {model} — {path}: {previous} → {current}",
+    "strategyHelp": "Strategy descriptions",
     "fallbackTitle": "Fallback Rules Preview",
     "suggestedTitle": "Suggested Eval Order",
     "added": "Added gateway model {model}.",

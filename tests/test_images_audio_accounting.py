@@ -630,7 +630,7 @@ def test_audio_speech_binary_response_commits_configured_cost_before_return() ->
     run_async(scenario())
 
 
-@pytest.mark.parametrize("completed_cost", [None, 0.2])
+@pytest.mark.parametrize("completed_cost", [None, 0, 0.2])
 def test_music_fallback_includes_completed_music_when_download_fails(completed_cost: float | None) -> None:
     async def scenario() -> None:
         request, services = _request("/v1/audio/speech")
@@ -667,6 +667,7 @@ def test_music_fallback_includes_completed_music_when_download_fails(completed_c
                 "model": "sa3-medium", "input": "Jazz", "seconds": 30, "response_format": "mp3",
             }
             attempts = services.fallback_events_db.insert_event.call_args_list
+            assert [c.kwargs["cost_usd"] for c in attempts] == [completed_cost, None]
             assert [(c.kwargs["provider"], c.kwargs["success"], c.kwargs["attempt_number"]) for c in attempts] == [
                 ("neuraldeep", False, 1), ("sa3", True, 2),
             ]
@@ -965,7 +966,8 @@ def test_image_size_retries_include_rejected_results_in_total_cost(
                 assert [component.usage.cost for component in event.components] == costs
                 services.accounting_service.release.assert_not_awaited()
                 if expected_routes == 2:
-                    _assert_route_switch(services, "images_generation")
+                    attempts = services.fallback_events_db.insert_event.call_args_list
+                    assert [call.kwargs["cost_usd"] for call in attempts] == [*costs[:3], None]
             else:
                 with pytest.raises(HTTPException) as exc:
                     await images.create_images_generation(request)
@@ -973,6 +975,9 @@ def test_image_size_retries_include_rejected_results_in_total_cost(
                 assert exc.value.detail == "Returned image size does not match 32x64 after 3 attempts."
                 services.accounting_service.commit.assert_not_awaited()
                 services.accounting_service.release.assert_awaited_once()
+            attempts = services.fallback_events_db.insert_event.call_args_list
+            expected_attempt_costs = [cost if not matches else None for cost, matches in zip(costs, size_matches)]
+            assert [call.kwargs["cost_usd"] for call in attempts] == expected_attempt_costs
             assert execute.await_count == len(size_matches)
             assert prepare.await_count == expected_routes
 

@@ -33,7 +33,7 @@ test('fallback attempts are parsed as complete nonnegative integers', () => {
     }
     for (const value of ['0.5', '-1', 'Infinity', '1abc']) {
         attempts.value = value;
-        assert.throws(() => ctx.normalizeRuleCardForSave(card), /max_total_attempts/);
+        assert.throws(() => ctx.normalizeRuleCardForSave(card), /editor:errors.invalidTotalAttempts/);
         assert.equal(ctx.getRulesSnapshotPayload().rules[0].max_total_attempts, value);
     }
 });

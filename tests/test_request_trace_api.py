@@ -54,16 +54,16 @@ class RequestTraceApiTests(unittest.TestCase):
             self.events_db = FallbackEventsDB("trace_test.db")
         # req-ok: попытка 1 упала, 2 успешна (ключ 7); req-fail: все упали (ключ 7);
         # req-other: все упали (ключ 11)
-        self._event("req-ok", 1, "openai", "gpt-a", False, 7, error_type="http_429", error_message="slow down", fp="fp-1")
+        self._event("req-ok", 1, "openai", "gpt-a", False, 7, error_type="http_429", error_message="slow down", fp="fp-1", cost_usd=0.012)
         self._event("req-ok", 2, "anthropic", "claude-b", True, 7, fp="fp-2")
         self._event("req-fail", 1, "openai", "gpt-a", False, 7, error_type="http_500", error_message="boom1", fp="fp-1")
         self._event("req-fail", 2, "anthropic", "claude-b", False, 7, error_type="timeout", error_message="boom2", fp="fp-2")
         self._event("req-other", 1, "openai", "gpt-a", False, 11, error_type="http_500", error_message="x", fp="fp-3")
 
-    def _event(self, rid, n, provider, model, ok, key_id, *, error_type=None, error_message=None, fp=None):
+    def _event(self, rid, n, provider, model, ok, key_id, *, error_type=None, error_message=None, fp=None, cost_usd=None):
         self.events_db.insert_event(
             rid, "llmgateway/fast", n, provider, model, ok, error_type, error_message,
-            100 * n, operation="chat", api_key_id=key_id, upstream_key_fingerprint=fp,
+            100 * n, operation="chat", api_key_id=key_id, upstream_key_fingerprint=fp, cost_usd=cost_usd,
         )
 
     def _seed_usage(self, request_id: str, key_id: int, **extra):
@@ -120,8 +120,10 @@ class RequestTraceApiTests(unittest.TestCase):
         self.assertEqual(
             set(first),
             {"attempt_number", "timestamp", "gateway_model", "provider", "model", "success",
-             "error_type", "error_message", "duration_ms", "operation", "upstream_key_fingerprint"},
+             "error_type", "error_message", "duration_ms", "operation", "upstream_key_fingerprint", "cost_usd"},
         )
+        self.assertEqual(first["cost_usd"], 0.012)
+        self.assertIsNone(body["attempts"][1]["cost_usd"])
         self.assertFalse(first["success"])
         self.assertEqual(first["error_type"], "http_429")
         self.assertEqual(first["upstream_key_fingerprint"], "fp-1")

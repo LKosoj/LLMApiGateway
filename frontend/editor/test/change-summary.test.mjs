@@ -39,3 +39,20 @@ test('shows router and fusion field paths without model identifiers', () => {
     assert.deepEqual(changes.changed, ['rules[1].targets[1].model']);
     assert.deepEqual(changes.added, ['rules[1].panel[1]']);
 });
+
+test('fallback changes include strategy, retries, order and deletion without secret values', () => {
+    const before = {rules: [{strategy: 'ordered', fallback_models: [
+        {provider: 'p', model: 'a', retry_count: 1, custom_headers: {key: 'old-secret'}},
+        {provider: 'p', model: 'b'},
+    ]}]};
+    const after = {rules: [{strategy: 'fastest', fallback_models: [
+        {provider: 'p', model: 'b', retry_count: 2, custom_headers: {key: 'new-secret'}},
+    ]}]};
+    const result = summarizeChanges(before, after);
+    assert.ok(result.changed.includes('rules[1].strategy'));
+    assert.ok(result.changed.includes('rules[1].fallback_models[1].retry_count'));
+    assert.ok(result.changed.includes('rules[1].fallback_models[1].model'));
+    assert.ok(result.removed.includes('rules[1].fallback_models[2]'));
+    assert.doesNotMatch(JSON.stringify(result), /secret/);
+    assert.deepEqual(summarizeChanges(before, before), {added: [], changed: [], removed: []});
+});

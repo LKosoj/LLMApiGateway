@@ -425,6 +425,14 @@
     "noModelApiTypes": "Исключения API не настроены. Добавляйте модель только при необходимости другого протокола."
   },
   "errors": {
+    "invalidRetryDelay": "Задержка повтора должна быть неотрицательным числом.",
+    "invalidIntegerRetryDelay": "Задержка повтора должна быть неотрицательным целым числом.",
+    "invalidTotalAttempts": "Максимум попыток в цепочке должен быть неотрицательным целым числом.",
+    "invalidRetryCount": "Число повторов должно быть неотрицательным целым числом.",
+    "invalidContextWindow": "Размер контекста должен быть положительным целым числом.",
+    "invalidTemperature": "Температура должна быть числом от 0 до 2.",
+    "invalidPositiveInteger": "Значение должно быть положительным целым числом.",
+
     "genericInvalid": "Конфигурация некорректна.",
     "genericRequest": "Не удалось выполнить запрос.",
     "requestFailed": "Запрос завершился ошибкой HTTP {status}.",
@@ -485,7 +493,19 @@
     "retry": "Повторить",
     "selected": "Выбрана модель {model}."
   },
+  "modelState": {
+    "milliseconds": "{value} мс",
+    "healthy": "успешная проверка",
+    "error": "ошибка проверки",
+    "invalid": "отказ в доступе",
+    "seconds": "{value} с",
+    "unknown": "нет данных",
+    "summary": "Состояние: {availability}; пауза / ожидание: {pause}; штраф: {penalty}; среднее время попытки за 24 ч: {latency}."
+  },
   "preview": {
+    "notLoaded": "Правила ещё не загружены.",
+    "fieldChange": "{kind}: {model} — {path}: {previous} → {current}",
+    "strategyHelp": "Описание стратегий",
     "fallbackTitle": "Предпросмотр правил фолбэка",
     "suggestedTitle": "Предложенный порядок оценки",
     "added": "Добавлена модель шлюза {model}.",

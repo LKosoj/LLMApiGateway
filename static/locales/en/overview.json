@@ -26,18 +26,15 @@
     "provider": "Provider",
     "model": "Provider model",
     "client": "Client (X-Title)",
-    "estimated": "Cost source",
-    "estimatedOptions": {
-      "yes": "Calculated by the gateway (estimate)",
-      "no": "Reported by the provider"
-    },
+    "costSource": "Cost source",
+    "costSourceOptions": {"upstream": "Provider reported", "token_registry": "Gateway tariff calculation", "other": "Other known price", "mixed": "Mixed sources", "unknown": "Unknown"},
     "keyScope": "Virtual keys",
     "keyScopeOptions": {
       "unattributed": "Only requests without a virtual key"
     },
     "upstreamKey": "Provider key",
     "all": "All",
-    "hint": "Filters apply to the cards, chart, cost and breakdowns below. The all-time row and provider state do not depend on filters. The lists show values seen in the selected period.",
+    "hint": "Filters apply to the cards, chart, cost and breakdowns below. The all-time row and provider state do not depend on filters. The lists show values seen in the selected period. The provider filter selects requests by their final model provider; the chart shows every component of the selected requests. The cost source does not indicate whether token counts were estimated.",
     "activeLabel": "Filtered by:",
     "reset": "Reset filters",
     "removeAria": "Remove the “{name}” filter",
@@ -148,6 +145,7 @@
     "showLess": "Show less",
     "upstreamHint": "Every attempt the gateway made to send a request to a provider, including failed ones and switches to fallback models. Up to 20 of the busiest provider, model and key combinations are shown — narrow them down with filters.",
     "upstreamIgnoredFilters": "The “Client” and “Cost source” filters do not apply to attempts.",
+    "providerCostAttribution": "The table attributes request costs to the final model provider; the chart shows Fusion costs by actual provider.",
     "serverLimit": "The gateway returns at most the {limit} most frequent rows — narrow them down with filters.",
     "successRateIgnoredFilters": "“Success rate” ignores the “Client” and “Cost source” filters."
   },
@@ -203,6 +201,17 @@
       "quota": "key quota data",
       "models": "the list of gateway models (links to model cards are unavailable)"
     }
+  },
+  "recovered": "Records recovered from the accounting log: {count}. Time, cost and total tokens are available. Duration, savings and the input/output token split are missing for these records. Providers are known only where component details remain.",
+  "historicalBoundary": "Some timestamps from older records are no longer available. The chart includes a full hour at the affected edge of this period.",
+  "retained": "Totals, trends and provider costs include archived requests ({count}). Filters, detailed breakdowns and speed metrics cover only requests with retained details.",
+  "switches": {
+    "requests": "Requests switched after an error in the selected period: {value}.",
+    "models": "Most frequently replaced: {names}.",
+    "errors": "Most errors by provider: {names}.",
+    "noCost": "Failed attempt costs are unknown.",
+    "failedCost": "Failed attempt costs: {amount}. Prices known for {known} of {total}.",
+    "unavailable": "Models with all observed keys paused or temporarily blocked per provider: {value}."
   },
   "providerCost": {
     "heading": "Cost by provider",

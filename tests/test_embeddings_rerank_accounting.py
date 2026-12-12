@@ -554,12 +554,33 @@ def test_rerank_fallback_on_invalid_route_response() -> None:
         await _run_response(request, response)
         assert response.status_code == 200
         assert downstream.await_count == 2
+        calls = services.fallback_events_db.insert_event.call_args_list
+        assert [call.kwargs["cost_usd"] for call in calls] == [0, None]
         event = services.accounting_service.commit.await_args.args[1]
         assert event.provider == "provider-b"
         assert event.model == "model-b"
         services.accounting_service.commit.assert_awaited_once()
         services.accounting_service.release.assert_not_awaited()
         _assert_no_legacy_writes(services)
+
+    run_async(scenario())
+
+
+def test_rerank_final_invalid_response_records_its_cost() -> None:
+    async def scenario() -> None:
+        request, services = _request("/v1/rerank")
+        payload = {
+            "results": [{"index": 0, "relevance_score": "bad"}],
+            "usage": {"prompt_tokens": 2, "total_tokens": 2, "cost": 0.1},
+        }
+        with _endpoint_dependencies(
+            {"model": "gateway-rerank", "query": "query", "documents": ["document"]},
+            [_route()], [(payload, 200)],
+        ):
+            with pytest.raises(HTTPException):
+                await embeddings.create_rerank(request)
+        assert services.fallback_events_db.insert_event.call_args.kwargs["cost_usd"] == 0.1
+        services.accounting_service.commit.assert_not_awaited()
 
     run_async(scenario())
 

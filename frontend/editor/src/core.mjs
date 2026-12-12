@@ -1662,13 +1662,23 @@ export function registerCore(ctx) {
         return { retryDelayInput, retryCountInput };
     }
 
-    function applyRetrySettingsToPayload(payload, retryDelayInput, retryCountInput) {
-        if (retryDelayInput.value !== '') {
-            payload.retry_delay = Number.parseFloat(retryDelayInput.value);
+    function applyRetrySettingsToPayload(payload, retryDelayInput, retryCountInput, integerDelay = false) {
+        if (retryDelayInput.validity?.badInput) throw new LocalizedUiError('editor:errors.invalidRetryDelay');
+        if (retryDelayInput.value.trim() !== '') {
+            const value = Number(retryDelayInput.value);
+            if (!Number.isFinite(value) || value < 0 || (integerDelay && !Number.isSafeInteger(value))) {
+                throw new LocalizedUiError(integerDelay ? 'editor:errors.invalidIntegerRetryDelay' : 'editor:errors.invalidRetryDelay');
+            }
+            payload.retry_delay = value;
         }
 
-        if (retryCountInput.value !== '') {
-            payload.retry_count = Number.parseInt(retryCountInput.value, 10);
+        if (retryCountInput.validity?.badInput) throw new LocalizedUiError('editor:errors.invalidRetryCount');
+        if (retryCountInput.value.trim() !== '') {
+            const value = Number(retryCountInput.value);
+            if (!Number.isSafeInteger(value) || value < 0) {
+                throw new LocalizedUiError('editor:errors.invalidRetryCount');
+            }
+            payload.retry_count = value;
         }
     }
 
@@ -1689,8 +1699,13 @@ export function registerCore(ctx) {
             }
         }
 
+        if (contextWindowInput.validity?.badInput) throw new LocalizedUiError('editor:errors.invalidContextWindow');
         if (contextWindowInput.value.trim() !== '') {
-            payload.context_window = Number.parseInt(contextWindowInput.value, 10);
+            const value = Number(contextWindowInput.value);
+            if (!Number.isSafeInteger(value) || value <= 0) {
+                throw new LocalizedUiError('editor:errors.invalidContextWindow');
+            }
+            payload.context_window = value;
             if (contextWindowInput.dataset?.capabilityLocked === 'true') {
                 autofilledFields.push('context_window');
             }

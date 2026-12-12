@@ -289,6 +289,27 @@ class FallbackEventsDBTests(unittest.TestCase):
         conn.close()
 
         self.assertIn("x_title", columns)
+        self.assertIn("cost_usd", columns)
+        db._init_db()
+
+    def test_failed_attempt_cost_distinguishes_zero_from_unknown_and_respects_filters(self):
+        for number, cost in enumerate((0.012, 0.0, None, None), 1):
+            self.db.insert_event(
+                "cost", "gw", number, "p", "m", number == 4, None, None, 100,
+                api_key_id=7, cost_usd=cost,
+            )
+        self.db.insert_event("other", "gw", 1, "q", "other", False, None, None, 100,
+                             api_key_id=8, cost_usd=10.0)
+        rows = run_async(self.db.get_request_attempts("cost", api_key_id=7))
+        self.assertEqual([row["cost_usd"] for row in rows], [0.012, 0.0, None, None])
+        records, _ = run_async(self.db.get_fallback_records(api_key_id=7))
+        self.assertEqual([a["cost_usd"] for a in records[0]["attempts"]], [0.012, 0.0, None, None])
+        now = datetime.now(UTC)
+        for filters in ({"api_key_id": 7}, {"provider": "p"}):
+            result = run_async(self.db.get_dashboard_fallback(
+                "day", now - timedelta(minutes=1), now + timedelta(minutes=1), **filters,
+            ))
+            self.assertEqual(result["failed_cost"], {"usd": 0.012, "known": 2, "total": 3})
 
     def test_single_attempt_not_returned(self):
         """Requests with only 1 attempt should not appear in fallback records."""
@@ -565,6 +586,31 @@ class FallbackEventsDBTests(unittest.TestCase):
         upstream = {row["model"]: row for row in data["upstream"]}
         self.assertEqual(upstream["kimi"]["top_error_type"], "http_429")
         self.assertIsNone(upstream["gemini"]["top_error_type"])
+
+        self.assertEqual(data["switches"], {
+            "requests": 1,
+            "models": [{"provider": "openrouter", "model": "kimi", "replacements": 1}],
+        })
+        self.assertEqual(data["error_providers"], [{"label": "openrouter", "errors": 3}])
+
+    def test_switches_count_requests_once_and_filter_the_failed_target(self):
+        for number, (provider, model) in enumerate([("a", "x"), ("a", "x"), ("b", "x"), ("b", "y")]):
+            self.db.insert_event(
+                "r", "gateway", number, provider, model, number == 3, None, None, 100, api_key_id=7,
+            )
+        now = datetime.now(UTC)
+
+        def switches(**filters):
+            return run_async(self.db.get_dashboard_fallback(
+                "day", now - timedelta(minutes=1), now + timedelta(minutes=1), **filters,
+            ))["switches"]
+
+        self.assertEqual(switches(api_key_id=7)["requests"], 1)
+        self.assertEqual(len(switches()["models"]), 2)
+        self.assertEqual(switches(provider="a")["models"], [
+            {"provider": "a", "model": "x", "replacements": 1},
+        ])
+        self.assertEqual(switches(api_key_id=8), {"requests": 0, "models": []})
 
     def test_insert_event_timestamp_matches_utc_stats_window(self):
         self.db.insert_event(

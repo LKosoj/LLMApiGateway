@@ -623,3 +623,20 @@ test("destroy removes behavior and aborts pending work", async () => {
   assert.equal(event.defaultPrevented, false);
   assert.equal(tabs[0].ownerDocument.activeElement, tabs[0]);
 });
+
+test("scroll hint follows tab overflow and is disconnected on destroy", () => {
+  const { tablist, panels } = createFixture();
+  const hint = { classList: { contains: (name) => name === "tabs-scroll-hint" }, hidden: true };
+  tablist.nextElementSibling = hint;
+  tablist.scrollWidth = 400;
+  tablist.clientWidth = 100;
+  const controller = createTabs(tablist, { panels });
+  assert.equal(hint.hidden, false);
+  tablist.scrollWidth = 100;
+  tablist.dispatch("scroll");
+  assert.equal(hint.hidden, true);
+  controller.destroy();
+  tablist.scrollWidth = 400;
+  tablist.dispatch("scroll");
+  assert.equal(hint.hidden, true);
+});

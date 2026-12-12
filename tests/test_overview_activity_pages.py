@@ -81,6 +81,52 @@ def test_overview_shows_empty_state_with_reason_when_no_data(page: Page, r5_2_se
     expect(page.locator("#overviewContent")).to_be_hidden()
 
 
+def test_overview_shows_switches_even_without_billed_requests(page: Page, r5_2_server: str):
+    _login(page.context, r5_2_server, MASTER_KEY)
+    dashboard = _empty_dashboard()
+    dashboard["reliability"]["fallback"] = {
+        "switches": {"requests": 1, "models": [{"provider": "a", "model": "x", "replacements": 2}]},
+        "error_providers": [{"label": "a", "errors": 3}],
+    }
+    _route_json(page, f"{r5_2_server}/v1/api/analytics-dashboard*", dashboard)
+    _route_json(page, f"{r5_2_server}/v1/api/upstream-status", {"rows": [
+        {"provider": "a", "model": "x", "upstream_key_fingerprint": "k1", "health_status": "error"},
+        {"provider": "a", "model": "x", "upstream_key_fingerprint": "k2", "health_status": "healthy"},
+        {"provider": "a", "model": "y", "upstream_key_fingerprint": "k2", "health_status": "healthy"},
+        {"provider": "a", "model": "z", "upstream_key_fingerprint": "k1", "health_status": "error"},
+        {"provider": "b", "model": "x", "upstream_key_fingerprint": "k1", "cooldown_remaining_seconds": 30},
+    ]})
+    _route_json(page, f"{r5_2_server}/v1/admin/upstream-pauses", {"pauses": [
+        {"provider": "a", "model": "y", "upstream_key_fingerprint": "k2"},
+    ]})
+    page.goto(f"{r5_2_server}/v1/ui/overview")
+    panel = page.locator("#switchSummary")
+    expect(panel).to_contain_text("selected period: 1")
+    expect(panel).to_contain_text("a / x (2)")
+    expect(panel).to_contain_text("a (3)")
+    expect(panel).to_contain_text("Failed attempt costs are unknown")
+    expect(page.locator("#providerStatusBody")).to_contain_text("per provider: 2")
+
+
+def test_overview_reports_partial_attempt_cost_and_archived_requests(page: Page, r5_2_server: str):
+    _login(page.context, r5_2_server, MASTER_KEY)
+    dashboard = _populated_dashboard()
+    dashboard["totals"]["retained_requests"] = 2
+    dashboard["totals"]["recovered_requests"] = 1
+    dashboard["totals"]["historical_boundary_inexact"] = True
+    dashboard["reliability"]["fallback"] = {
+        "switches": {"requests": 1, "models": []},
+        "error_providers": [{"label": "a", "errors": 3}],
+        "failed_cost": {"usd": 0.000123, "known": 2, "total": 3},
+    }
+    _route_json(page, f"{r5_2_server}/v1/api/analytics-dashboard*", dashboard)
+    page.goto(f"{r5_2_server}/v1/ui/overview")
+    expect(page.locator("#switchSummary")).to_contain_text("Failed attempt costs: $0.000123. Prices known for 2 of 3.")
+    expect(page.locator("#retainedUsage")).to_contain_text("archived requests (2)")
+    expect(page.locator('[data-banner="recovered"]')).to_contain_text("accounting log: 1")
+    expect(page.locator('[data-banner="history"]')).to_contain_text("includes a full hour")
+
+
 def test_overview_renders_kpis_trend_and_top_models_from_dashboard_payload(page: Page, r5_2_server: str):
     _login(page.context, r5_2_server, MASTER_KEY)
     _route_json(page, f"{r5_2_server}/v1/api/analytics-dashboard*", _populated_dashboard())
@@ -675,6 +721,7 @@ def _filterable_dashboard() -> dict:
         {"label": "alibaba", "requests": 40, "cost": 1.0},
         {"label": "free", "requests": 5, "cost": 0},
     ]
+    payload["breakdowns"]["provider_costs"] = list(payload["breakdowns"]["providers"])
     payload["breakdowns"]["resolved_targets"] = [
         {"label": f"prov/model-{index}", "provider": "prov", "model": f"model-{index}", "requests": 100 - index, "cost": 0.1}
         for index in range(13)
@@ -850,21 +897,21 @@ def test_overview_sends_client_cost_source_and_key_scope_filters(page: Page, r5_
     _login(page.context, r5_2_server, MASTER_KEY)
     urls = _capture_dashboard_requests(page, r5_2_server, _filterable_dashboard())
     # Неизвестное значение фиксированного фильтра из ручной ссылки отбрасывается.
-    page.goto(f"{r5_2_server}/v1/ui/overview?estimated=yes&api_key_scope=foo&x_title=bot")
+    page.goto(f"{r5_2_server}/v1/ui/overview?cost_source=yes&api_key_scope=foo&x_title=bot")
     expect(page.locator("#kpiRequests")).not_to_have_text("—")
     query = parse_qs(urlparse(urls[-1]).query)
     assert query["x_title"] == ["bot"]
-    assert "estimated" not in query
+    assert "cost_source" not in query
     assert "api_key_scope" not in query
-    expect(page.locator("#estimatedFilter")).to_have_value("")
+    expect(page.locator("#costSourceFilter")).to_have_value("")
 
-    page.select_option("#estimatedFilter", "true")
+    page.select_option("#costSourceFilter", "upstream")
     page.select_option("#keyScopeFilter", "unattributed")
     page.wait_for_function("document.querySelectorAll('.ov-filter-chip').length === 3")
     query = parse_qs(urlparse(urls[-1]).query)
-    assert query["estimated"] == ["true"]
+    assert query["cost_source"] == ["upstream"]
     assert query["api_key_scope"] == ["unattributed"]
-    expect(page.locator(".ov-filter-chip", has_text="estimate")).to_be_visible()
+    expect(page.locator(".ov-filter-chip", has_text="Provider reported")).to_be_visible()
 
     # Почасовой шаг доступен только для коротких периодов и сбрасывается при длинном.
     page.select_option("#bucketSelect", "hour")

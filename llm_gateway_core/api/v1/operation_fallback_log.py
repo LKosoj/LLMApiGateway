@@ -38,6 +38,7 @@ def record_operation_route_attempt(
     started_at: float,
     upstream_key_fingerprint: str | None = None,
     use_request_fingerprint: bool = True,
+    cost_usd: float | None = None,
 ) -> None:
     """Store one attempt. Missing request id or database is a no-op.
 
@@ -86,6 +87,7 @@ def record_operation_route_attempt(
             api_key_id=api_key_id,
             upstream_key_fingerprint=fingerprint,
             x_title=extract_request_x_title(request),
+            cost_usd=cost_usd,
         )
     except Exception as exc:
         logger.debug("Failed to record operation route attempt: %s", exc)

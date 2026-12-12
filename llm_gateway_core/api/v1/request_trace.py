@@ -44,6 +44,7 @@ async def get_request_attempts(request: Request, request_id: str):
                 "error_type": row["error_type"],
                 "error_message": row["error_message"],
                 "duration_ms": row["duration_ms"],
+                "cost_usd": row["cost_usd"],
                 "operation": row["operation"],
                 "upstream_key_fingerprint": row["upstream_key_fingerprint"] if is_master else None,
             }

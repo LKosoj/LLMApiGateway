@@ -800,7 +800,7 @@ class StatsApiPaginationTests(unittest.TestCase):
                 "/v1/api/analytics-dashboard"
                 "?range=7d&bucket=day&api_key_id=7&operation=chat"
                 "&gateway_model=gateway-model&provider=openrouter&model=qwen"
-                "&upstream_key_fingerprint=fp-1&usage_source=provider&x_title=tgBot&estimated=true",
+                "&upstream_key_fingerprint=fp-1&usage_source=provider&x_title=tgBot&estimated=true&cost_source=upstream",
                 headers={"Authorization": "Bearer test-gateway-key"},
             )
 
@@ -833,6 +833,7 @@ class StatsApiPaginationTests(unittest.TestCase):
         self.assertEqual(usage_call["usage_source"], "provider")
         self.assertEqual(usage_call["x_title"], "tgBot")
         self.assertTrue(usage_call["is_estimated"])
+        self.assertEqual(usage_call["cost_source"], "upstream")
         self.assertIsNone(fake_fallback_events_db.dashboard_calls[0]["api_key_id"])
         self.assertEqual(fake_rejections_db.dashboard_calls, [])
 

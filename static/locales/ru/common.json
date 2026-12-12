@@ -63,7 +63,8 @@
     },
     "bottomLabel": "Быстрые разделы",
     "groups": {
-      "history": "История запросов",
+      "diagnostics": "Диагностика",
+      "costs": "Расходы",
       "monitoring": "Мониторинг",
       "settings": "Настройка",
       "tools": "Инструменты",
@@ -98,6 +99,7 @@
     "audioDiarization": "Диаризация"
   },
   "attempts": {
+    "cost": "Стоимость попытки — {value}",
     "heading": "Попытки (fallback)",
     "loading": "Загрузка попыток…",
     "empty": "Журнал попыток для этого запроса не найден.",

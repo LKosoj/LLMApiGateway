@@ -63,7 +63,8 @@
     },
     "bottomLabel": "Quick sections",
     "groups": {
-      "history": "Request history",
+      "diagnostics": "Diagnostics",
+      "costs": "Costs",
       "monitoring": "Monitoring",
       "settings": "Settings",
       "tools": "Tools",
@@ -98,6 +99,7 @@
     "audioDiarization": "Diarization"
   },
   "attempts": {
+    "cost": "Attempt cost: {value}",
     "heading": "Attempts (fallback)",
     "loading": "Loading attempts…",
     "empty": "No attempt log found for this request.",

@@ -177,7 +177,9 @@
         "quality": "Request effects separately for independent control. A timeline does not guarantee subsecond onset accuracy within generated fragments. Listen to check character, impact count, unwanted noise and seamless looping. Automatic quality checks and regeneration are not currently available.",
         "exampleTitle": "Example scene with events",
         "example": "Total duration 18 seconds. Quiet wind rustles the leaves throughout. Birdsong is audible from the beginning until second 6. At second 6, one distant gunshot sounds; the birds fall silent at that moment. From second 10, the birds return and sing slightly louder until the end. The wind continues without interruption. No speech or music.",
-        "guide": "Full agent instructions: all 7 rules, examples and a universal template. Open or download the Markdown file to pass it to an agent."
+        "guide": "Full agent instructions: all 7 rules, examples and a universal template. Open or download the Markdown file to pass it to an agent.",
+        "guideRussian": "Russian (Markdown)",
+        "guideEnglish": "English (Markdown)"
       }
     },
     "auth": {

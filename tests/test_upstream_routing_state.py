@@ -1336,6 +1336,19 @@ class UpstreamRoutingStateTests(unittest.TestCase):
         self.assertEqual(row["observed_limits"]["tpd"]["source"], "error_body")
         self.assertIn("observed_at", row["observed_limits"]["tpd"])
 
+    def test_success_reduces_decayed_penalty_and_clears_cooldown(self):
+        for elapsed, expected in [(0, 15), (240, 0), (400, 0)]:
+            with self.subTest(elapsed=elapsed):
+                clock = _Clock()
+                state = UpstreamRoutingState(time_func=clock.time, monotonic_func=clock.monotonic)
+                key = fingerprint_api_key("secret")
+                state.record_failure("p", "m", key, _UpstreamError(), temporary=True, apply_penalty=True)
+                clock.value += elapsed
+                state.mark_health("p", "m", key, "healthy", None)
+                row = state.get_status_rows()[0]
+                self.assertEqual(row["penalty_score"], expected)
+                self.assertEqual(row["cooldown_remaining_seconds"], 0)
+
     def test_order_rules_by_penalty_reorders_rules_by_recorded_penalty(self):
         clock = _Clock()
         state = UpstreamRoutingState(time_func=clock.time, monotonic_func=clock.monotonic)

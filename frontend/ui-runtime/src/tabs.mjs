@@ -232,6 +232,16 @@ export function createTabs(root, options = {}) {
   let pendingRepairOperation = null;
   let repairRevision = 0;
   let observer = null;
+  const scrollHint = root.nextElementSibling?.classList.contains("tabs-scroll-hint")
+    ? root.nextElementSibling : null;
+  const refreshScrollHint = () => {
+    if (scrollHint) scrollHint.hidden = root.scrollWidth <= root.clientWidth + 1;
+  };
+  const ResizeObserverClass = root.ownerDocument?.defaultView?.ResizeObserver;
+  const resizeObserver = scrollHint && ResizeObserverClass ? new ResizeObserverClass(refreshScrollHint) : null;
+  resizeObserver?.observe(root);
+  root.addEventListener("scroll", refreshScrollHint, { passive: true });
+  refreshScrollHint();
 
   function itemFor(target) {
     if (typeof target === "string") return items.find((item) => item.key === target) ?? null;
@@ -453,6 +463,8 @@ export function createTabs(root, options = {}) {
     pendingOperation?.abort();
     activeOperation?.abort();
     observer?.disconnect();
+    resizeObserver?.disconnect();
+    root.removeEventListener("scroll", refreshScrollHint);
     root.removeEventListener("click", onClick);
     root.removeEventListener("keydown", onKeydown);
   }

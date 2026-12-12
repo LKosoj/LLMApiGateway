@@ -244,6 +244,7 @@ class AttemptState:
     # Set once an upstream answered this rule with an error: a later breaker
     # skip then reports that error instead of the skip reason.
     upstream_failure_seen: bool = False
+    rejected_cost: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,9 +313,11 @@ class FallbackAttempt:
                     api_key_id=getattr(ctx.request.state, "api_key_id", None),
                     upstream_key_fingerprint=upstream_key_fingerprint,
                     x_title=ctx.x_title,
+                    cost_usd=None if success else self._state.rejected_cost,
                 )
             except Exception as exc:
                 self._hooks.logging.debug("Failed to record fallback event: %s", exc)
+        self._state.rejected_cost = None
         if advance:
             self._state.attempt_number += 1
 
@@ -454,8 +457,6 @@ class FallbackAttempt:
 
     def _record_rejected_response(self, response: object, error: object, *, stream_fully_read: bool = False) -> None:
         ctx = self._context
-        if ctx.chat_accounting_handoff is None:
-            return
         if not isinstance(response, Mapping):
             usage = getattr(error, "upstream_usage", None)
             if usage is None:
@@ -471,7 +472,9 @@ class FallbackAttempt:
         if not isinstance(response, Mapping):
             return
         if not isinstance(ctx.cost_rate_registry, Mapping):
-            raise AccountingValidationError
+            if ctx.chat_accounting_handoff is not None:
+                raise AccountingValidationError
+            return
         component = rejected_token_component(
             response,
             provider=ctx.provider_name,
@@ -479,7 +482,9 @@ class FallbackAttempt:
             cost_rate_registry=ctx.cost_rate_registry,
         )
         if component is not None:
-            ctx.chat_accounting_handoff.record_rejected_component(component)
+            self._state.rejected_cost = None if component.usage.cost_unavailable else component.usage.cost
+            if ctx.chat_accounting_handoff is not None:
+                ctx.chat_accounting_handoff.record_rejected_component(component)
 
     async def _apply_selected_key(self, selected: SelectedUpstreamKey) -> None:
         """Re-resolve auth for a mid-attempt upstream key switch.

@@ -502,6 +502,7 @@ async def get_analytics_dashboard(
     usage_source: str | None = None,
     x_title: str | None = None,
     estimated: str | None = None,
+    cost_source: str | None = None,
     rejection_category: str | None = None,
     rejection_status_code: int | None = None,
     compare: str | None = None,
@@ -531,6 +532,9 @@ async def get_analytics_dashboard(
         raise HTTPException(status_code=403, detail="upstream_key_fingerprint filter is available only to the master API key.")
     upstream_key_filter = _optional_query_value(upstream_key_fingerprint) if is_master else None
     estimated_filter = _parse_bool_query(estimated)
+    cost_source_filter = _optional_query_value(cost_source)
+    if cost_source_filter not in (None, "upstream", "token_registry", "other", "mixed", "unknown"):
+        raise HTTPException(status_code=400, detail="Invalid cost_source.")
     rejection_category_filter = _optional_query_value(rejection_category)
     if rejection_category_filter is not None and rejection_category_filter not in VALID_CATEGORIES:
         raise HTTPException(
@@ -558,6 +562,7 @@ async def get_analytics_dashboard(
         usage_source_filter,
         x_title_filter,
         estimated_filter,
+        cost_source_filter,
         rejection_category_filter,
         rejection_status_code,
         compare_filter,
@@ -575,6 +580,7 @@ async def get_analytics_dashboard(
                 usage_source_filter,
                 x_title_filter,
                 estimated_filter is not None,
+                cost_source_filter is not None,
             ]
         )
         include_rejections = not routing_filters_active
@@ -604,6 +610,7 @@ async def get_analytics_dashboard(
             usage_source=usage_source_filter,
             x_title=x_title_filter,
             is_estimated=estimated_filter,
+            cost_source=cost_source_filter,
             recent_limit=10,
         )
         options_task = tokens_usage_db.get_dashboard_filter_options(
@@ -659,6 +666,7 @@ async def get_analytics_dashboard(
                     usage_source=usage_source_filter,
                     x_title=x_title_filter,
                     is_estimated=estimated_filter,
+                    cost_source=cost_source_filter,
                 )
             )
             gather_tasks.append(
@@ -722,6 +730,8 @@ async def get_analytics_dashboard(
             active_records = [row for row in active_records if row.get("usage_source") == usage_source_filter]
         if x_title_filter:
             active_records = [row for row in active_records if row.get("x_title") == x_title_filter]
+        if cost_source_filter is not None:
+            active_records = []
         if estimated_filter is not None:
             active_records = [
                 row for row in active_records
@@ -797,6 +807,7 @@ async def get_analytics_dashboard(
                 "usage_source": usage_source_filter,
                 "x_title": x_title_filter,
                 "estimated": estimated_filter,
+                "cost_source": cost_source_filter,
                 "rejection_category": rejection_category_filter,
                 "rejection_status_code": rejection_status_code,
             },

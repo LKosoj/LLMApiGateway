@@ -83,8 +83,8 @@
                     <select id="xTitleFilter" data-filter="x_title"></select>
                 </div>
                 <div class="ov-field">
-                    <label for="estimatedFilter" data-i18n="overview:filters.estimated">Cost source</label>
-                    <select id="estimatedFilter" data-filter="estimated"></select>
+                    <label for="costSourceFilter" data-i18n="overview:filters.costSource">Cost source</label>
+                    <select id="costSourceFilter" data-filter="cost_source"></select>
                 </div>
                 <div class="ov-field" data-master-only hidden>
                     <label for="keyScopeFilter" data-i18n="overview:filters.keyScope">Virtual keys</label>
@@ -118,6 +118,7 @@
                 <a class="ov-link" href="/v1/ui/failures" data-i18n="overview:providers.openFailures">Model failures</a>
             </div>
             <div id="providerStatusBody" class="ov-provider-status"></div>
+            <div id="switchSummary" class="ov-provider-status" hidden></div>
         </section>
 
         <div id="overviewEmpty" class="ov-empty" hidden>
@@ -126,6 +127,7 @@
         </div>
 
         <div id="overviewContent">
+            <p id="retainedUsage" hidden></p>
             <div id="overviewKpis" class="ov-kpis">
                 <div class="ov-kpi">
                     <span class="ov-kpi-label" data-i18n="overview:kpis.requests">Requests</span>

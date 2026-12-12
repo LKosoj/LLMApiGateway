@@ -167,6 +167,72 @@ class TokensUsageDB(UsageAnalyticsMixin):
         self._batcher = write_batcher
         self._init_db()
         accounting_schema.migrate_accounting_source(self.db_path)
+        self._init_retained_analytics()
+
+    def _init_retained_analytics(self) -> None:
+        conn = sqlite3.connect(self.db_path, timeout=30.0)
+        try:
+            apply_runtime_pragmas(conn)
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.cursor()
+            exists = cursor.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage_retained_timeline'"
+            ).fetchone()
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS usage_retained_timeline (
+                timestamp TEXT PRIMARY KEY,
+                requests INTEGER NOT NULL,
+                recovered_requests INTEGER NOT NULL,
+                prompt_tokens INTEGER NOT NULL,
+                completion_tokens INTEGER NOT NULL,
+                total_tokens INTEGER NOT NULL,
+                cost REAL NOT NULL,
+                cost_saved REAL NOT NULL,
+                duration_ms_sum INTEGER NOT NULL,
+                duration_count INTEGER NOT NULL
+            ) WITHOUT ROWID
+            """)
+            cursor.execute("""
+            CREATE TABLE IF NOT EXISTS usage_retained_provider_costs (
+                timestamp TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                cost REAL NOT NULL,
+                PRIMARY KEY (timestamp, provider)
+            ) WITHOUT ROWID
+            """)
+
+            if not exists:
+                cursor.execute("""
+                    CREATE TEMP TABLE recovered_usage AS
+                    SELECT o.event_id, o.occurred_at AS timestamp, o.total_tokens, o.usage_cost_usd
+                    FROM accounting_outbox o LEFT JOIN tokens_usage u
+                      ON u.accounting_event_id = o.event_id
+                    WHERE o.projected_at IS NOT NULL AND u.id IS NULL
+                """)
+                cursor.execute("""
+                    INSERT INTO usage_retained_timeline
+                    SELECT timestamp, COUNT(*), COUNT(*), 0, 0, SUM(total_tokens),
+                           SUM(usage_cost_usd), 0, 0, 0
+                    FROM recovered_usage GROUP BY timestamp
+                """)
+                cursor.execute("""
+                    INSERT INTO usage_retained_provider_costs
+                    SELECT timestamp, provider, SUM(cost) FROM (
+                        SELECT r.timestamp, COALESCE(c.provider, 'unknown') AS provider, c.cost_usd AS cost
+                        FROM recovered_usage r JOIN accounting_event_components c ON c.event_id = r.event_id
+                        UNION ALL
+                        SELECT r.timestamp, 'unknown', r.usage_cost_usd
+                        FROM recovered_usage r WHERE NOT EXISTS (
+                            SELECT 1 FROM accounting_event_components c WHERE c.event_id = r.event_id
+                        )
+                    ) GROUP BY timestamp, provider
+                """)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def set_batcher(self, batcher: WriteBatcher) -> None:
         self._batcher = batcher
@@ -1213,26 +1279,55 @@ class TokensUsageDB(UsageAnalyticsMixin):
             cutoff_date = (datetime.now(UTC) - timedelta(days=retention_days)).isoformat()
             deleted_count = 0
             while True:
+                cursor.execute("BEGIN IMMEDIATE")
+                cursor.execute("CREATE TEMP TABLE IF NOT EXISTS cleanup_usage_ids (id INTEGER PRIMARY KEY)")
+                cursor.execute("DELETE FROM cleanup_usage_ids")
                 cursor.execute(
                     """
-                    DELETE FROM tokens_usage
-                    WHERE id IN (
-                        SELECT id FROM tokens_usage
-                        WHERE timestamp < ?
-                          AND (
-                            accounting_event_id IS NULL
-                            OR EXISTS (
-                                SELECT 1
-                                FROM accounting_outbox
-                                WHERE event_id = tokens_usage.accounting_event_id
-                                  AND projected_at IS NOT NULL
-                            )
-                          )
-                        LIMIT ?
-                    )
-                    """,
-                    (cutoff_date, _CLEANUP_BATCH_SIZE),
+                    INSERT INTO cleanup_usage_ids
+                    SELECT id FROM tokens_usage
+                    WHERE timestamp < ?
+                      AND (accounting_event_id IS NULL OR EXISTS (
+                          SELECT 1 FROM accounting_outbox
+                          WHERE event_id = tokens_usage.accounting_event_id
+                            AND projected_at IS NOT NULL
+                      ))
+                    LIMIT ?
+                    """, (cutoff_date, _CLEANUP_BATCH_SIZE),
                 )
+                cursor.execute("""
+                    INSERT INTO usage_retained_timeline
+                    SELECT u.timestamp, COUNT(*), 0, COALESCE(SUM(u.prompt_tokens), 0),
+                           COALESCE(SUM(u.completion_tokens), 0), COALESCE(SUM(u.total_tokens), 0),
+                           COALESCE(SUM(u.cost), 0), COALESCE(SUM(u.cost_saved), 0),
+                           COALESCE(SUM(u.duration_ms), 0), COUNT(u.duration_ms)
+                    FROM tokens_usage u WHERE u.id IN (SELECT id FROM cleanup_usage_ids)
+                    GROUP BY u.timestamp
+                    ON CONFLICT(timestamp) DO UPDATE SET
+                        requests = requests + excluded.requests,
+                        prompt_tokens = prompt_tokens + excluded.prompt_tokens,
+                        completion_tokens = completion_tokens + excluded.completion_tokens,
+                        total_tokens = total_tokens + excluded.total_tokens,
+                        cost = cost + excluded.cost,
+                        cost_saved = cost_saved + excluded.cost_saved,
+                        duration_ms_sum = duration_ms_sum + excluded.duration_ms_sum,
+                        duration_count = duration_count + excluded.duration_count
+                """)
+                cursor.execute("""
+                    INSERT INTO usage_retained_provider_costs
+                    SELECT timestamp, provider, SUM(cost) FROM (
+                        SELECT u.timestamp, COALESCE(c.provider, 'unknown') AS provider, c.cost_usd AS cost
+                        FROM tokens_usage u JOIN accounting_event_components c ON c.event_id = u.accounting_event_id
+                        WHERE u.id IN (SELECT id FROM cleanup_usage_ids)
+                        UNION ALL
+                        SELECT u.timestamp, COALESCE(u.provider, 'unknown'), COALESCE(u.cost, 0)
+                        FROM tokens_usage u
+                        WHERE u.id IN (SELECT id FROM cleanup_usage_ids) AND NOT EXISTS (SELECT 1 FROM accounting_event_components c
+                                          WHERE c.event_id = u.accounting_event_id)
+                    ) GROUP BY timestamp, provider
+                    ON CONFLICT(timestamp, provider) DO UPDATE SET cost = cost + excluded.cost
+                """)
+                cursor.execute("DELETE FROM tokens_usage WHERE id IN (SELECT id FROM cleanup_usage_ids)")
                 batch_deleted = cursor.rowcount
                 conn.commit()
                 if batch_deleted <= 0:

@@ -5,6 +5,7 @@
     "productVersionAria": "Product version"
   },
   "tabs": {
+    "scrollHint": "Scroll for more tabs →",
     "analytics": "Analytics Dashboard",
     "statistics": "Usage Statistics",
     "records": "Usage Records",

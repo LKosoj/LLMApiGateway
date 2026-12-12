@@ -505,7 +505,15 @@ tr:hover {
     padding: 4px;
     border-radius: var(--radius-md);
     width: fit-content;
+    max-width: 100%;
+    overflow-x: auto;
     margin: 0 auto 20px auto;
+}
+
+.tabs-scroll-hint {
+    margin: -10px 0 12px;
+    color: var(--text-muted);
+    font-size: 0.85em;
 }
 
 .fallback-sub-tab {

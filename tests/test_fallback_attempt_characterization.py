@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 from starlette.requests import Request
 
 from llm_gateway_core.chat import attempt as attempt_module
+from llm_gateway_core.chat.accounting import ChatTerminalHandoff
 from llm_gateway_core.services.request_handler import RequestErrorDetail
 from llm_gateway_core.services.upstream_routing_state import (
     SelectedUpstreamKey,
@@ -83,6 +84,7 @@ class _Run:
     result: tuple
     events: list[tuple]
     journal: list[tuple]
+    costs: list[float | None]
     attempts: list[dict]
     payloads: list[dict]
     auth_headers: list[str | None]
@@ -151,6 +153,7 @@ def _run(
         result=result,
         events=events,
         journal=journal,
+        costs=[c.kwargs["cost_usd"] for c in events_db.insert_event.call_args_list],
         attempts=list(getattr(request.state, "llmgateway_fallback_attempts", [])),
         payloads=payloads,
         auth_headers=auth_headers,
@@ -422,3 +425,14 @@ def test_thinking_budget_that_would_not_fit_under_the_cap_is_detected() -> None:
     assert conflicts({"thinking": {"type": "enabled", "budget_tokens": 2000}}, 4096) is None
     assert conflicts({"thinking": {"type": "disabled"}}, 4096) is None
     assert conflicts({"max_tokens": 100}, 4096) is None
+
+
+def test_retry_records_each_failure_cost_without_carrying_it_forward() -> None:
+    first = _err("failure", 500)
+    first.upstream_usage = {"cost": 0}
+    second = _err("failure", 500)
+    run = _run(
+        {"retry_count": 1}, [(None, first), (None, second)],
+        chat_accounting_handoff=ChatTerminalHandoff(), cost_rate_registry={},
+    )
+    assert run.costs == [0, None]

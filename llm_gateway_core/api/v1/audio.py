@@ -1175,6 +1175,16 @@ async def _proxy_audio_speech(
                 )
             )
         except HTTPException as exc:
+            rejected = None
+            if completed_usage:
+                try:
+                    rejected = _parse_audio_terminal_observation(
+                        owner, completed_usage, gateway_model=requested_model, route=route,
+                        duration_ms=request_duration_ms(attempt_started_at), synthesized=False,
+                    )
+                except AccountingError:
+                    logger.warning("Could not determine the cost of rejected music from %s/%s.", route.provider, route.model)
+            cost_usd = rejected.usage.cost if rejected is not None and not rejected.usage.cost_unavailable else None
             record_operation_route_attempt(
                 request,
                 operation=AUDIO_SPEECH_OPERATION,
@@ -1186,18 +1196,11 @@ async def _proxy_audio_speech(
                 started_at=attempt_started_at,
                 upstream_key_fingerprint=route_fingerprint,
                 use_request_fingerprint=False,
+                cost_usd=cost_usd,
             )
             if route_index + 1 < len(routes) and exc.status_code in {502, 503, 504}:
-                if completed_usage:
-                    try:
-                        rejected = _parse_audio_terminal_observation(
-                            owner, completed_usage, gateway_model=requested_model, route=route,
-                            duration_ms=request_duration_ms(attempt_started_at), synthesized=False,
-                        )
-                    except AccountingError:
-                        logger.warning("Could not determine the cost of rejected music from %s/%s.", route.provider, route.model)
-                    else:
-                        rejected_components.append(rejected.as_component())
+                if rejected is not None:
+                    rejected_components.append(rejected.as_component())
                 logger.warning(
                     "Music route %s/%s failed with HTTP %s; trying the next configured route.",
                     route.provider, route.model, exc.status_code,

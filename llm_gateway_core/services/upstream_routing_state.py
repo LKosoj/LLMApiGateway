@@ -891,8 +891,9 @@ class UpstreamRoutingState:
                 # episode: the next 429 starts the ladder from scratch.
                 self._rate_limit_hit_windows.pop(ref, None)
                 self._exhaustion_windows.pop(ref, None)
-                state.penalty_score = max(0.0, state.penalty_score - 10.0)
-                state.penalty_updated_at = self._monotonic_func()
+                now = self._monotonic_func()
+                state.penalty_score = max(0.0, self._decayed_penalty(state, now) - 10.0)
+                state.penalty_updated_at = now
 
     def order_rules_by_penalty(
         self,

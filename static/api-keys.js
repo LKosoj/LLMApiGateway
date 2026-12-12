@@ -858,7 +858,7 @@
                     body: JSON.stringify(payload),
                 });
             }
-            if (generation !== modalGeneration && !(creating && response.ok)) return;
+            if (generation !== modalGeneration && !response.ok) return;
             if (response.status === 412) {
                 await showConflictError(response, payload, editingKeyId, modalGeneration);
                 return;
@@ -869,9 +869,8 @@
             }
             const data = await response.json();
             if (generation !== modalGeneration) {
-                if (!creating) return;
                 await loadKeys();
-                publishStatus({key: "api_keys:status.created", values: {name: data.name}});
+                publishStatus({key: creating ? "api_keys:status.created" : "api_keys:status.updated", values: {name: data.name}});
                 return;
             }
             if (editingKeyId === null) {

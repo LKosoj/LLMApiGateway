@@ -882,7 +882,12 @@ h1 {
     color: var(--text);
 }
 
+.ov-provider-status[hidden] {
+    display: none;
+}
+
 .ov-provider-status p {
+    overflow-wrap: anywhere;
     margin: 0;
 }
 

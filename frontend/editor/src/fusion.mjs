@@ -315,18 +315,20 @@ export function registerFusion(ctx) {
 
         const member = { provider, model };
         const temperatureRaw = temperatureInput.value.trim();
+        if (temperatureInput.validity?.badInput) throw new ctx.LocalizedUiError('editor:errors.invalidTemperature');
         if (temperatureRaw !== '') {
             const temperature = Number(temperatureRaw);
-            if (Number.isNaN(temperature)) {
-                throw new Error(`${roleLabel} has an invalid temperature.`);
+            if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
+                throw new ctx.LocalizedUiError('editor:errors.invalidTemperature');
             }
             member.temperature = temperature;
         }
         const maxTokensRaw = maxTokensInput.value.trim();
+        if (maxTokensInput.validity?.badInput) throw new ctx.LocalizedUiError('editor:errors.invalidPositiveInteger');
         if (maxTokensRaw !== '') {
-            const maxTokens = parseInt(maxTokensRaw, 10);
-            if (Number.isNaN(maxTokens)) {
-                throw new Error(`${roleLabel} has invalid max completion tokens.`);
+            const maxTokens = Number(maxTokensRaw);
+            if (!Number.isSafeInteger(maxTokens) || maxTokens <= 0) {
+                throw new ctx.LocalizedUiError('editor:errors.invalidPositiveInteger');
             }
             member.max_completion_tokens = maxTokens;
         }
@@ -413,13 +415,15 @@ export function registerFusion(ctx) {
                 ['.fusion-web-max-results', 'max_results', 'max results'],
             ];
             numericFields.forEach(([selector, key, label]) => {
-                const raw = card.querySelector(selector).value.trim();
+                const input = card.querySelector(selector);
+                if (input.validity?.badInput) throw new ctx.LocalizedUiError('editor:errors.invalidPositiveInteger');
+                const raw = input.value.trim();
                 if (raw === '') {
                     return;
                 }
-                const value = parseInt(raw, 10);
-                if (Number.isNaN(value) || value <= 0) {
-                    throw new Error(`Fusion model '${gatewayModelName}' ${label} must be a positive integer.`);
+                const value = Number(raw);
+                if (!Number.isSafeInteger(value) || value <= 0) {
+                    throw new ctx.LocalizedUiError('editor:errors.invalidPositiveInteger');
                 }
                 webTools[key] = value;
             });

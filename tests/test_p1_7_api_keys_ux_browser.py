@@ -583,3 +583,83 @@ def test_create_finishes_after_modal_reopened(page: Page, server: str) -> None:
     page.evaluate('window.releaseCreate()')
     expect(page.locator('#fieldName')).to_have_value('second')
     expect(page.locator('tr[data-key-id="101"]')).to_be_visible()
+
+
+def test_edit_finishes_after_modal_reopened(page: Page, server: str) -> None:
+    record = {"id": 13, "name": "original", "api_key": "secret", "budget_usd": None,
+              "budget_period": "none", "rpm": None, "tpm": None,
+              "allowed_models": [], "disabled": False, "metadata": None}
+
+    def handle(route):
+        if route.request.method == 'PATCH':
+            record.update(route.request.post_data_json)
+            route.fulfill(json=record, headers={'ETag': '"v2"'})
+        elif route.request.url.endswith('/13'):
+            route.fulfill(json=record, headers={'ETag': '"v1"'})
+        else:
+            route.fulfill(json={"keys": [record]})
+
+    _setup_session(page, server)
+    page.route(f'{server}/v1/admin/api-keys**', handle)
+    page.route(f'{server}/v1/models', lambda route: route.fulfill(json={"data": []}))
+    page.goto(f'{server}/v1/ui/api-keys')
+    page.evaluate('''() => {
+        const original = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await original(...args);
+            if (args[1]?.method === 'PATCH') await new Promise(resolve => { window.releasePatch = resolve; });
+            return response;
+        };
+    }''')
+    page.locator('button[data-action="edit"]').click()
+    expect(page.locator('#fieldName')).to_have_value('original')
+    page.locator('#fieldName').fill('updated')
+    page.locator('#saveKeyBtn').click()
+    expect(page.locator('#saveKeyBtn')).to_be_disabled()
+    page.locator('#keyModal').press('Escape')
+    page.locator('#createKeyBtn').click()
+    page.locator('#fieldName').fill('draft')
+    page.wait_for_function('typeof window.releasePatch === "function"')
+    page.evaluate('window.releasePatch()')
+    expect(page.locator('tr[data-key-id="13"]')).to_contain_text('updated')
+    expect(page.locator('#fieldName')).to_have_value('draft')
+
+
+def test_failed_edit_after_modal_reopened_keeps_new_draft(page: Page, server: str) -> None:
+    record = {"id": 13, "name": "original", "api_key": "secret", "budget_usd": None,
+              "budget_period": "none", "rpm": None, "tpm": None,
+              "allowed_models": [], "disabled": False, "metadata": None}
+
+    def handle(route):
+        if route.request.method == 'PATCH':
+            route.fulfill(status=500, json={"detail": "failed"})
+        elif route.request.url.endswith('/13'):
+            route.fulfill(json=record, headers={'ETag': '"v1"'})
+        else:
+            route.fulfill(json={"keys": [record]})
+
+    _setup_session(page, server)
+    page.route(f'{server}/v1/admin/api-keys**', handle)
+    page.route(f'{server}/v1/models', lambda route: route.fulfill(json={"data": []}))
+    page.goto(f'{server}/v1/ui/api-keys')
+    page.evaluate('''() => {
+        const original = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await original(...args);
+            if (args[1]?.method === 'PATCH') await new Promise(resolve => { window.releasePatch = resolve; });
+            return response;
+        };
+    }''')
+    page.locator('button[data-action="edit"]').click()
+    expect(page.locator('#fieldName')).to_have_value('original')
+    page.locator('#fieldName').fill('failed')
+    page.locator('#saveKeyBtn').click()
+    expect(page.locator('#saveKeyBtn')).to_be_disabled()
+    page.locator('#keyModal').press('Escape')
+    page.locator('#createKeyBtn').click()
+    page.locator('#fieldName').fill('draft')
+    page.wait_for_function('typeof window.releasePatch === "function"')
+    page.evaluate('window.releasePatch()')
+    expect(page.locator('#fieldName')).to_have_value('draft')
+    expect(page.locator('tr[data-key-id="13"]')).to_contain_text('original')
+    expect(page.locator('#modalErrorDetail')).not_to_be_visible()

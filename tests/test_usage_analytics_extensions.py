@@ -22,6 +22,8 @@ from llm_gateway_core.services.accounting import (
     AccountingEvent,
     AccountingEventKind,
     AccountingUsage,
+    BillingComponent,
+    build_component_sum_usage,
     CostSource,
     SourceStatus,
 )
@@ -495,3 +497,161 @@ def test_dashboard_cost_unavailable_is_zero_when_all_models_priced(
     summary = _dashboard(source_db)["summary"]
     assert summary["cost_unavailable_requests"] == 0
     assert summary["cost_unavailable_models"] == []
+
+
+def test_dashboard_provider_costs_use_components_without_extra_requests(source_db):
+    components = (
+        BillingComponent("provider-a", "model-a", _usage(cost=0.1), CostSource.UPSTREAM),
+        BillingComponent("provider-b", "model-b", _usage(cost=0.2), CostSource.TOKEN_REGISTRY),
+        BillingComponent("provider-b", "model-b", _usage(cost=0.3), CostSource.UPSTREAM),
+    )
+    event = replace(_charge("fusion"), components=components,
+                    usage=build_component_sum_usage(components), cost_source=CostSource.COMPONENT_SUM)
+    source_db.accept_accounting_event(event)
+    source_db.accept_accounting_event(_charge("ordinary", usage=_usage(cost=0.4)))
+    result = _dashboard(source_db)
+    assert result["summary"]["requests"] == 2
+    costs = {row["label"]: row["cost"] for row in result["breakdowns"]["provider_costs"]}
+    assert costs == pytest.approx({"provider-a": 0.5, "provider-b": 0.5})
+    filtered = _dashboard(source_db, provider="provider-a")
+    assert len(filtered["breakdowns"]["provider_costs"]) == 2
+
+
+def test_dashboard_series_respects_partial_hour_boundaries(source_db):
+    for minute in (5, 15, 25, 35, 45, 55):
+        source_db.accept_accounting_event(_charge(str(minute), occurred_at=datetime(2026, 7, 13, 10, minute, tzinfo=UTC)))
+    start = datetime(2026, 7, 13, 10, 15, tzinfo=UTC)
+    end = datetime(2026, 7, 13, 10, 45, tzinfo=UTC)
+    result = run_async(source_db.get_dashboard_usage("hour", start, end))
+    assert result["summary"]["requests"] == 4
+    assert result["series"][0]["requests"] == 4
+    filtered = run_async(source_db.get_dashboard_usage("hour", start, end, provider="provider-a"))
+    assert filtered["series"][0]["requests"] == 4
+
+
+def test_dashboard_cost_source_distinguishes_components_and_unknown(source_db):
+    source_db.accept_accounting_event(_charge("upstream"))
+    source_db.accept_accounting_event(replace(_charge("registry"), cost_source=CostSource.TOKEN_REGISTRY))
+    components = (
+        BillingComponent("a", "a", _usage(cost=0.1), CostSource.UPSTREAM),
+        BillingComponent("b", "b", _usage(cost=0.2), CostSource.TOKEN_REGISTRY),
+    )
+    source_db.accept_accounting_event(replace(
+        _charge("mixed"), components=components,
+        usage=build_component_sum_usage(components), cost_source=CostSource.COMPONENT_SUM,
+    ))
+    for source in ("upstream", "token_registry", "mixed"):
+        assert _dashboard(source_db, cost_source=source)["summary"]["requests"] == 1
+    with sqlite3.connect(source_db.db_path) as conn:
+        conn.execute("DELETE FROM accounting_event_components WHERE event_id = 'mixed'")
+        conn.execute("DELETE FROM accounting_outbox WHERE event_id = 'mixed'")
+    assert _dashboard(source_db, cost_source="unknown")["summary"]["requests"] == 1
+
+
+def test_dashboard_partial_pruned_hour_preserves_hourly_total(source_db):
+    for minute in (10, 20, 40):
+        source_db.accept_accounting_event(_charge(str(minute), occurred_at=datetime(2026, 7, 13, 10, minute, tzinfo=UTC)))
+    with sqlite3.connect(source_db.db_path) as conn:
+        conn.execute("DELETE FROM tokens_usage WHERE accounting_event_id = '10'")
+    start = datetime(2026, 7, 13, 10, 15, tzinfo=UTC)
+    end = datetime(2026, 7, 13, 10, 45, tzinfo=UTC)
+    result = run_async(source_db.get_dashboard_usage("hour", start, end))
+    assert result["series"][0]["requests"] == 3
+
+
+def test_unavailable_cost_source_is_unknown_even_when_components_exist(source_db):
+    component = BillingComponent("a", "a", replace(_usage(cost=0), cost_unavailable=True), CostSource.OPERATION_DEFAULT)
+    event = replace(_charge("unavailable"), components=(component,),
+                    usage=build_component_sum_usage((component,)),
+                    cost_source=CostSource.COMPONENT_SUM)
+    source_db.accept_accounting_event(event)
+    source_db.accept_accounting_event(replace(
+        _charge("unavailable-single"), usage=replace(_usage(cost=0), cost_unavailable=True),
+        cost_source=CostSource.OPERATION_DEFAULT,
+    ))
+    assert _dashboard(source_db, cost_source="unknown")["summary"]["requests"] == 2
+    assert _dashboard(source_db, cost_source="other")["summary"]["requests"] == 0
+
+
+def test_cleanup_preserves_partial_hour_and_fusion_costs(source_db):
+    components = (
+        BillingComponent("provider-a", "a", _usage(cost=0.1), CostSource.UPSTREAM),
+        BillingComponent("provider-b", "b", _usage(cost=0.2), CostSource.UPSTREAM),
+    )
+    for minute in (5, 15, 25):
+        event = replace(
+            _charge(str(minute), occurred_at=datetime(2020, 1, 1, 10, minute, tzinfo=UTC)),
+            components=components, usage=build_component_sum_usage(components),
+            cost_source=CostSource.COMPONENT_SUM,
+        )
+        source_db.accept_accounting_event(event)
+        source_db.mark_accounting_event_projected(event.event_id, event.billing_fingerprint,
+                                                  datetime(2020, 1, 2, tzinfo=UTC))
+    start = datetime(2020, 1, 1, 10, 10, tzinfo=UTC)
+    end = datetime(2020, 1, 1, 10, 20, tzinfo=UTC)
+    before = run_async(source_db.get_dashboard_usage("hour", start, end))
+    source_db.cleanup_old_records(retention_days=180)
+    source_db.cleanup_old_records(retention_days=180)
+    with sqlite3.connect(source_db.db_path) as conn:
+        conn.execute("UPDATE accounting_outbox SET created_at = '2020-01-02T00:00:00+00:00'")
+    assert source_db.cleanup_accounting_records(cutoff=datetime(2021, 1, 1, tzinfo=UTC)) == 3
+    after = run_async(source_db.get_dashboard_usage("hour", start, end))
+    assert after["series"] == before["series"]
+    assert after["breakdowns"]["provider_costs"] == before["breakdowns"]["provider_costs"]
+    for key in ("requests", "prompt_tokens", "completion_tokens", "total_tokens", "cost", "cost_saved"):
+        assert after["summary"][key] == pytest.approx(before["summary"][key])
+    assert after["summary"]["retained_requests"] == 1
+    assert after["summary"]["avg_duration_ms"] == before["summary"]["avg_duration_ms"]
+    previous = run_async(source_db.get_dashboard_usage_summary(start, end))
+    assert previous["requests"] == 1
+    assert previous["cost"] == pytest.approx(0.3)
+    filtered = run_async(source_db.get_dashboard_usage("hour", start, end, api_key_id=7))
+    assert filtered["summary"]["requests"] == 0
+    assert filtered["series"] == []
+    assert filtered["breakdowns"]["provider_costs"] == []
+
+
+def test_old_partial_hour_is_marked_inexact(source_db):
+    event = _charge("legacy", occurred_at=datetime(2020, 1, 1, 10, 5, tzinfo=UTC))
+    source_db.accept_accounting_event(event)
+    with sqlite3.connect(source_db.db_path) as conn:
+        conn.execute("DELETE FROM tokens_usage")
+    start = datetime(2020, 1, 1, 10, 10, tzinfo=UTC)
+    end = datetime(2020, 1, 1, 10, 20, tzinfo=UTC)
+    result = run_async(source_db.get_dashboard_usage("hour", start, end))
+    assert result["summary"]["historical_boundary_inexact"] is True
+    assert result["series"][0]["requests"] == 1
+    filtered = run_async(source_db.get_dashboard_usage("hour", start, end, api_key_id=7))
+    assert filtered["summary"]["requests"] == 0
+    assert filtered["series"] == []
+
+
+def test_first_archive_migration_recovers_projected_outbox_once(source_db):
+    components = (
+        BillingComponent("a", "a", _usage(cost=0.1), CostSource.UPSTREAM),
+        BillingComponent("b", "b", _usage(cost=0.2), CostSource.UPSTREAM),
+    )
+    event = replace(_charge("recovered", occurred_at=datetime(2020, 1, 1, 10, 5, tzinfo=UTC)),
+                    components=components, usage=build_component_sum_usage(components),
+                    cost_source=CostSource.COMPONENT_SUM)
+    source_db.accept_accounting_event(event)
+    source_db.mark_accounting_event_projected(event.event_id, event.billing_fingerprint,
+                                              datetime(2020, 1, 2, tzinfo=UTC))
+    with sqlite3.connect(source_db.db_path) as conn:
+        conn.execute("DELETE FROM tokens_usage")
+        conn.execute("DELETE FROM usage_hourly")
+        conn.execute("DROP TABLE usage_retained_timeline")
+        conn.execute("DROP TABLE usage_retained_provider_costs")
+    source_db._init_retained_analytics()
+    source_db._init_retained_analytics()
+    start = datetime(2020, 1, 1, 10, 0, tzinfo=UTC)
+    end = datetime(2020, 1, 1, 10, 10, tzinfo=UTC)
+    result = run_async(source_db.get_dashboard_usage("hour", start, end))
+    assert result["summary"]["requests"] == 1
+    assert result["series"][0]["requests"] == 1
+    assert result["summary"]["recovered_requests"] == 1
+    assert result["summary"]["cost"] == pytest.approx(0.3)
+    assert result["summary"]["avg_duration_ms"] is None
+    assert {r["label"]: r["cost"] for r in result["breakdowns"]["provider_costs"]} == pytest.approx(
+        {"a": 0.1, "b": 0.2}
+    )

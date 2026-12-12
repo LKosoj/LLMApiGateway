@@ -87,6 +87,11 @@ def test_docs_catalogs_and_html_cover_page_prose() -> None:
     assert "<code>llm_enhance</code>" in speech_section
     assert 'data-i18n="docs:sections.audio.llmEnhance"' in speech_section
 
+    for language, translations in (("ru", russian), ("en", english)):
+        for key in ("guideRussian", "guideEnglish"):
+            assert f'data-i18n="docs:sections.audio.sfx.{key}"' in html
+            assert translations["sections"]["audio"]["sfx"][key], language
+
 
 def test_docs_locale_rerender_uses_snapshot_without_refetching_or_rebuilding() -> None:
     source = (ROOT / "static/gateway-docs.js").read_text(encoding="utf-8")
