@@ -22,9 +22,14 @@
     "autofillBadge": "Автозаполнено из OpenRouter",
     "setManualPrice": "Задать цену вручную",
     "status": {
-      "operationDefault": "По умолчанию {amount} за запрос (операционная модель)",
+      "operationDefault": "Цена провайдера имеет приоритет; без неё и токенного тарифа используется {amount} за запрос",
       "upstreamOnly": "Стоимость учитывается только апстримом",
-      "awaitingCatalog": "Ожидание синхронизации каталога OpenRouter"
+      "awaitingCatalog": "Ожидание синхронизации каталога OpenRouter",
+      "operationPrice": "{model} ({section}): {amount} за операцию, {source}; цена провайдера имеет приоритет",
+      "editOperation": "Изменить правило операции",
+      "videoPrice": "{model} ({section}): стоимость за операцию сообщает провайдер; если стоимость отсутствует, она неизвестна",
+      "defaultSource": "значение по умолчанию",
+      "configuredSource": "правило операции"
     }
   },
   "calculator": {
@@ -45,7 +50,8 @@
     "providerRequired": "Строка {row}: провайдер не должен быть пустым",
     "modelRequired": "Строка {row}: модель не должна быть пустой",
     "inputRateInvalid": "Строка {row}: input_rate должен быть >= 0",
-    "outputRateInvalid": "Строка {row}: output_rate должен быть >= 0"
+    "outputRateInvalid": "Строка {row}: output_rate должен быть >= 0",
+    "tokensInvalid": "Введите целое неотрицательное количество токенов"
   },
   "status": {
     "mustLoad": "Перед сохранением необходимо загрузить тарифы",

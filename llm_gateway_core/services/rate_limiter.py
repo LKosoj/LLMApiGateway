@@ -149,6 +149,7 @@ class RateLimiter:
         *,
         rpm_limit: int | None,
         tpm_limit: int | None,
+        protected: bool = False,
     ) -> str | None:
         """Atomically admit and record one request identifier."""
         if key_id is None:
@@ -173,7 +174,8 @@ class RateLimiter:
             event = _RateEvent(timestamp=now, tokens=0, rpm=1)
             state.events.append(event)
             state.request_events[request_id] = None
-            state.in_flight_since[request_id] = now
+            if not protected:
+                state.in_flight_since[request_id] = now
             state.rpm_count += 1
             self._by_key[key_id] = state
         return None
@@ -273,6 +275,17 @@ class RateLimiter:
                 return 0, 0, None
             oldest_age = now - state.events[0].timestamp if state.events else None
             return state.rpm_count, state.tpm_tokens, oldest_age
+
+    def get_metric_ages(self, key_id: int) -> tuple[int, int, float | None, float | None]:
+        """Return current counts and the ages of their oldest contributing events."""
+        with self._lock:
+            now = self._time()
+            state = self._by_key.get(key_id)
+            if state is None or self._purge(key_id, state, now):
+                return 0, 0, None, None
+            rpm_age = next((now - event.timestamp for event in state.events if event.rpm), None)
+            tpm_age = next((now - event.timestamp for event in state.events if event.tokens), None)
+            return state.rpm_count, state.tpm_tokens, rpm_age, tpm_age
 
     def reset(self, key_id: int | None = None) -> None:
         with self._lock:

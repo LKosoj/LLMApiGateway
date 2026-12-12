@@ -411,19 +411,10 @@
       "page": "pricing",
       "file": "static/pricing.js",
       "kind": "js-sink",
-      "line": 562,
+      "line": 615,
       "column": 13,
       "text": "USD",
       "classification": "protocol"
-    },
-    {
-      "page": "pricing",
-      "file": "static/pricing.js",
-      "kind": "js-sink",
-      "line": 583,
-      "column": 33,
-      "text": "data-pricing-default-cost",
-      "classification": "code"
     },
     {
       "page": "docs",

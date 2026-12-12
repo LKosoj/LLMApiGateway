@@ -39,8 +39,7 @@
       "edit": "Edit",
       "delete": "Delete"
     },
-    "fullKeyTitle": "Open Edit to see the full key",
-    "scrollHint": "Scroll horizontally"
+    "fullKeyTitle": "Open Edit to see the full key"
   },
   "modal": {
     "createTitle": "Create API Key",
@@ -61,7 +60,8 @@
       "resetSpent": "Reset spent_usd to 0"
     },
     "hints": {
-      "budget": "(leave empty for no limit)",
+      "rate": "(empty or zero: no limit)",
+      "budget": "(empty: no limit; zero: blocks requests)",
       "budgetPeriod": "(periodic reset of spent_usd at UTC boundary)",
       "metadata": "(JSON object, optional)"
     },

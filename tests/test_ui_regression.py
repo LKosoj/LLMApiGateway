@@ -1289,7 +1289,7 @@ def test_api_keys_page_masks_list_but_shows_full_key_in_edit(page: Page, server)
                         {
                             "id": 12,
                             "name": "team-key",
-                            "api_key": "lgk_test",
+                            "api_key": "••••",
                             "budget_usd": 10.0,
                             "spent_usd": 0.0123,
                             "rpm": None,
@@ -1303,6 +1303,16 @@ def test_api_keys_page_masks_list_but_shows_full_key_in_edit(page: Page, server)
                     ]
                 }
             ),
+        ),
+    )
+
+    page.route(
+        f"{server}/v1/admin/api-keys/12",
+        lambda route: route.fulfill(
+            status=200,
+            json={"id": 12, "name": "team-key", "api_key": "lgk_test", "budget_usd": 10.0,
+                  "rpm": None, "tpm": None, "allowed_models": [], "disabled": False, "metadata": {}},
+            headers={"ETag": '"etag-12"'},
         ),
     )
 
@@ -1558,7 +1568,7 @@ def test_api_keys_slow_edit_then_create_does_not_leak_selection(page: Page, serv
     missing_checkbox.evaluate("element => element.remove()")
     page.locator("#saveKeyBtn").click()
     expect(page.locator("#keyModal")).to_be_hidden()
-    assert saved_payloads[0]["allowed_models"] == ["catalog-model", "saved-only-model"]
+    assert "allowed_models" not in saved_payloads[0]
 
 
 def test_fallback_chains_show_detailed_error_message(page: Page, server):

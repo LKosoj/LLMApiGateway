@@ -3321,8 +3321,9 @@ def test_admission_exception_releases_ledger_without_creating_session(
             *,
             rpm_limit: int | None,
             tpm_limit: int | None,
+            protected: bool = False,
         ) -> str | None:
-            del request_id, key_id, rpm_limit, tpm_limit
+            del request_id, key_id, rpm_limit, tpm_limit, protected
             raise failure
 
     async def scenario() -> None:
@@ -4528,8 +4529,8 @@ def test_reserve_cleanup_terminal_error_wins_over_ordinary_admission_error(
     expected: str,
 ) -> None:
     class FailingAdmissionLimiter(RateLimiter):
-        def admit_request(self, request_id, key_id, *, rpm_limit, tpm_limit) -> str | None:
-            del request_id, key_id, rpm_limit, tpm_limit
+        def admit_request(self, request_id, key_id, *, rpm_limit, tpm_limit, protected=False) -> str | None:
+            del request_id, key_id, rpm_limit, tpm_limit, protected
             raise admission
 
     class FailingReleaseLedger(UsdBudgetLedger):
@@ -4654,6 +4655,31 @@ def test_delete_key_sink_error_clears_fence_and_allows_retry(failure: BaseExcept
         assert 7 not in service._key_fences
         assert await service.delete_key(7) is True
         assert service.health_snapshot().state.value == "running"
+        await service.stop()
+
+    run_async(scenario())
+
+
+def test_active_request_survives_limiter_cleanup_after_one_hour() -> None:
+    async def scenario() -> None:
+        now = [0.0]
+        limiter = RateLimiter(time_func=lambda: now[0])
+        source = FakeSource()
+        sink = FakeSink()
+        service = _service(source, sink, rate_limiter=limiter)
+        await service.start()
+        reservation = await _reserve(service, "long-request")
+        assert limiter.admit_request("abandoned", 7, rpm_limit=10, tpm_limit=100) is None
+        now[0] = 3601.0
+        assert limiter.get_window_snapshot(7) == (0, 0, None)
+        assert "abandoned" not in limiter._by_key[7].request_events
+        event = replace(_charge("event-long-request"), request_id=reservation.request_id)
+        assert await service.commit(reservation, event) is not None
+        assert await service.commit(reservation, event) is None
+        assert source.accept_calls.count(event.event_id) == 1
+        assert limiter.get_window_snapshot(7)[:2] == (0, 3)
+        next_reservation = await _reserve(service, "next-request")
+        assert await service.release(next_reservation) is True
         await service.stop()
 
     run_async(scenario())

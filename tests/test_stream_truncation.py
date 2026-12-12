@@ -402,3 +402,24 @@ def test_openai_to_responses_length_emits_incomplete_with_usage() -> None:
     assert terminal["response"]["incomplete_details"] == {"reason": "max_output_tokens"}
     assert terminal["response"]["usage"]["input_tokens"] == 3
     assert terminal["response"]["output"][0]["content"][0]["text"] == "Hi"
+
+
+def test_responses_finish_reasons_in_stream_and_regular_response() -> None:
+    from llm_gateway_core.chat.dialects import _openai_response_to_responses
+
+    for reason, status, detail in (
+        ("content_filter", "incomplete", "content_filter"),
+        ("length", "incomplete", "max_output_tokens"),
+        ("stop", "completed", None),
+    ):
+        regular = _openai_response_to_responses(
+            {"choices": [{"message": {"role": "assistant", "content": "Hi"}, "finish_reason": reason}]},
+            "gateway-model",
+        )
+        source = _response(_openai_sse({"choices": [{"index": 0, "delta": {"content": "Hi"}, "finish_reason": reason}]}))
+        terminal = _responses_events(_read(_openai_stream_to_responses(source, "gateway-model")))[-2]
+        assert regular["status"] == terminal["response"]["status"] == status
+        assert terminal["type"] == f"response.{status}"
+        assert regular.get("incomplete_details") == terminal["response"].get("incomplete_details") == (
+            {"reason": detail} if detail else None
+        )

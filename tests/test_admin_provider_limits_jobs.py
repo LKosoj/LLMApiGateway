@@ -276,3 +276,17 @@ def test_jobs_page_is_served_for_master_and_redirects_user(tmp_path):
         _user_client(client)
         denied = client.get("/v1/ui/jobs", headers={"Accept": "text/html"}, follow_redirects=False)
         assert denied.status_code == 303
+
+
+def test_empty_model_limit_is_ignored_like_routing() -> None:
+    from llm_gateway_core.api.v1.admin_provider_limits import _limits_dict, _model_limits
+    from llm_gateway_core.services.upstream_routing_state import UpstreamQuotaLimits
+
+    raw = {"rpm": "", "rpd": "5", "tpm": None, "tpd": 7, "max_concurrency": 2}
+    parsed = UpstreamQuotaLimits.from_mapping(raw)
+    assert parsed is not None
+    assert _limits_dict(raw) == {"rpd": 5, "tpd": 7, "max_concurrency": 2}
+    assert _limits_dict(raw) == _limits_dict(parsed.__dict__)
+    assert _model_limits(SimpleNamespace(models={"m": {"upstream_limits": raw}})) == {
+        "m": {"rpd": 5, "tpd": 7, "max_concurrency": 2}
+    }

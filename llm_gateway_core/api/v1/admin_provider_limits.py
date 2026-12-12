@@ -36,7 +36,7 @@ def _limits_dict(value: Any) -> dict[str, int]:
     raw = value.model_dump(exclude_none=True) if hasattr(value, "model_dump") else value
     if not isinstance(raw, Mapping):
         return {}
-    return {name: int(raw[name]) for name in _LIMIT_FIELDS if raw.get(name) is not None}
+    return {name: int(raw[name]) for name in _LIMIT_FIELDS if raw.get(name) is not None and raw.get(name) != ""}
 
 
 def _model_limits(provider_config: Any) -> dict[str, dict[str, int]]:

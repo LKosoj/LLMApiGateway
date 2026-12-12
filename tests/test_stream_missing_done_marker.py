@@ -46,14 +46,14 @@ def _finish_chunk(text: str = "", finish_reason: str = "stop") -> bytes:
     )
 
 
-async def _collect(chunks):
+async def _collect(chunks, payload=None):
     client = _FakeStreamingClient(chunks)
     capacity = StreamObservationCapacity(max_items=16, max_bytes=65536)
     response, error_detail = await _make_streaming_request(
         client,
         "https://upstream.example/v1/chat/completions",
         {},
-        {},
+        payload or {},
         stream_observation_capacity=capacity,
         stream_event_max_bytes=4096,
     )
@@ -76,6 +76,46 @@ class MissingDoneMarkerTests(unittest.TestCase):
             # The upstream text is still delivered ahead of the marker.
             self.assertIn(b"\\u041f\\u0440\\u0438\\u0432\\u0435\\u0442", body)
             self.assertEqual(capacity.snapshot.active_bytes, 0)
+
+        run_async(scenario())
+
+    def test_multiple_choices_require_all_finished(self):
+        async def scenario():
+            first = _sse({"choices": [{"index": 0, "finish_reason": "stop"}]})
+            second = _sse({"choices": [{"index": 1, "finish_reason": "stop"}]})
+            unfinished = _sse({"choices": [{"index": 1, "finish_reason": None}]})
+            body, _, _ = await _collect([_content_chunk("text"), first, unfinished])
+            self.assertNotIn(b"[DONE]", body)
+            body, _, _ = await _collect([_content_chunk("text"), first], {"n": 2})
+            self.assertNotIn(b"[DONE]", body)
+            body, _, _ = await _collect([_content_chunk("text"), first, second], {"n": 2})
+            self.assertTrue(body.endswith(b"data: [DONE]\n\n"))
+            body, _, _ = await _collect([_content_chunk("text"), first, second, b"data: [DONE]\n\n"], {"n": 2})
+            self.assertEqual(body.count(b"[DONE]"), 1)
+
+        run_async(scenario())
+
+    def test_missing_index_keeps_single_choice_support(self):
+        async def scenario():
+            finish = _sse({"choices": [{"finish_reason": "stop"}]})
+            body, _, _ = await _collect([_content_chunk("text"), finish])
+            self.assertTrue(body.endswith(b"data: [DONE]\n\n"))
+            body, _, _ = await _collect([_content_chunk("text"), finish], {"n": 2})
+            self.assertNotIn(b"[DONE]", body)
+
+        run_async(scenario())
+
+    def test_invalid_choice_index_does_not_synthesize_done(self):
+        async def scenario():
+            finished = _sse({"choices": [
+                {"index": 0, "finish_reason": "stop"},
+                {"index": 1, "finish_reason": "stop"},
+            ]})
+            for choice in ({}, {"index": "2"}, {"index": True}, {"index": -1}):
+                body, _, _ = await _collect(
+                    [_content_chunk("text"), finished, _sse({"choices": [choice]})], {"n": 2}
+                )
+                self.assertNotIn(b"[DONE]", body)
 
         run_async(scenario())
 

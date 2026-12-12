@@ -203,3 +203,12 @@ def test_classify_pricing_rows_ignores_provider_currency_entries():
     )
     assert classification_without_models.rows == []
     assert classification_without_models.autofill_additions == []
+
+
+def test_awaiting_catalog_retains_token_operation_default():
+    result = classify_pricing_rows(
+        used_models={("openrouter", "m")}, configured_registry={},
+        operation_model_pairs={("openrouter", "m")}, openrouter_catalog=None,
+    )
+    assert result.rows[0].source is PricingSource.AWAITING_OPENROUTER_CATALOG
+    assert result.rows[0].default_cost_per_request == DEFAULT_OPERATION_COST_USD

@@ -62,7 +62,6 @@ def test_api_keys_catalogs_and_html_cover_the_complete_page() -> None:
         "table.status.disabled",
         "table.actions.edit",
         "table.actions.delete",
-        "table.scrollHint",
         "modal.createTitle",
         "modal.editTitle",
         "modal.fields.name",
@@ -126,7 +125,7 @@ def test_locale_update_is_in_place_and_preserves_r5_4_state_contracts() -> None:
     assert "modelCatalogPromise" in source
 
 
-def test_api_keys_use_runtime_formatting_safe_errors_and_localized_scroll_hint() -> None:
+def test_api_keys_use_runtime_formatting_safe_errors_and_localized_card_labels() -> None:
     source = (ROOT / "static/api-keys.js").read_text(encoding="utf-8")
     css = (ROOT / "static/api-keys.css").read_text(encoding="utf-8")
 
@@ -137,7 +136,7 @@ def test_api_keys_use_runtime_formatting_safe_errors_and_localized_scroll_hint()
     assert ".toLocaleString(" not in source
     assert "rawDetailElement: messageDetail" in source
     assert "window.gatewayUi.describeApiError" in source
-    assert 'content: attr(data-scroll-hint)' in css
-    assert 'content: "Scroll horizontally"' not in css
+    assert 'content: attr(data-label)' in css
+    assert "dataset.label = i18n.t(`api_keys:table.columns.${column}`)" in source
     assert ".keys-table th {\n    color: var(--text);\n}" in css
     assert ".badge-active {\n    color: var(--text);" in css

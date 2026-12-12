@@ -1442,7 +1442,8 @@ def _openai_response_to_responses(response_data: dict, requested_model: str) -> 
                 }
             )
 
-    response_status = "completed" if finish_reason != "length" else "incomplete"
+    incomplete_reason = {"length": "max_output_tokens", "content_filter": "content_filter"}.get(finish_reason)
+    response_status = "incomplete" if incomplete_reason else "completed"
     responses_response = {
         "id": response_data.get("id", f"resp_{uuid4().hex}"),
         "object": "response",
@@ -1452,6 +1453,6 @@ def _openai_response_to_responses(response_data: dict, requested_model: str) -> 
         "output": output,
         "usage": usage,
     }
-    if finish_reason == "length":
-        responses_response["incomplete_details"] = {"reason": "max_output_tokens"}
+    if incomplete_reason:
+        responses_response["incomplete_details"] = {"reason": incomplete_reason}
     return responses_response

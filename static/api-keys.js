@@ -269,6 +269,8 @@
         };
     }
 
+    const keyColumns = ["name", "key", "status", "spentBudget", "reset", "rateLimits", "allowedModels", "lastUsed"];
+
     function updateRowLocale(row, record) {
         const values = localizedRowValues(record);
         row.querySelector('[data-key-field="id"]').textContent = i18n.t("api_keys:table.values.keyId", {
@@ -279,6 +281,9 @@
         for (const [field, value] of Object.entries(values)) {
             row.querySelector(`[data-key-field="${field}"]`).textContent = value;
         }
+        keyColumns.forEach((column, index) => {
+            row.cells[index].dataset.label = i18n.t(`api_keys:table.columns.${column}`);
+        });
         row.querySelector('[data-action="edit"]').textContent = i18n.t("api_keys:table.actions.edit");
         row.querySelector('[data-action="delete"]').textContent = i18n.t("api_keys:table.actions.delete");
     }
@@ -286,11 +291,6 @@
     function updateKeysTableLocale() {
         const emptyState = keysArea.querySelector(".api-keys-empty");
         if (emptyState) emptyState.textContent = i18n.t("api_keys:table.empty");
-
-        const tableWrap = keysArea.querySelector(".keys-table-wrap");
-        if (tableWrap) {
-            tableWrap.setAttribute("data-scroll-hint", i18n.t("api_keys:table.scrollHint"));
-        }
 
         keysArea.querySelectorAll("[data-key-column]").forEach((heading) => {
             heading.textContent = i18n.t(`api_keys:table.columns.${heading.dataset.keyColumn}`);
@@ -313,21 +313,11 @@
 
         const tableWrap = document.createElement("div");
         tableWrap.className = "keys-table-wrap";
-        tableWrap.setAttribute("data-scroll-hint", i18n.t("api_keys:table.scrollHint"));
         const table = document.createElement("table");
         table.className = "keys-table";
         const head = document.createElement("thead");
         const headingRow = document.createElement("tr");
-        for (const column of [
-            "name",
-            "key",
-            "status",
-            "spentBudget",
-            "reset",
-            "rateLimits",
-            "allowedModels",
-            "lastUsed",
-        ]) {
+        for (const column of keyColumns) {
             const heading = document.createElement("th");
             heading.dataset.keyColumn = column;
             heading.textContent = i18n.t(`api_keys:table.columns.${column}`);
@@ -713,12 +703,13 @@
         allowedModelsMode = "all";
         updateAllowedModelsModeUI();
         dialogController.open();
+        const initialFocus = document.activeElement;
         renderModelCatalog();
         void loadAvailableModels();
-        void revealFullApiKey(record.id, generation);
+        void revealFullApiKey(record.id, generation, initialFocus);
     }
 
-    async function revealFullApiKey(keyId, generation) {
+    async function revealFullApiKey(keyId, generation, initialFocus) {
         // The list response only carries a masked api_key; fetch the single
         // record to reveal the real value on demand while the modal is open.
         // The response also carries the ETag used as the If-Match precondition
@@ -750,6 +741,7 @@
             updateAllowedModelsModeUI();
             renderModelCatalog();
             setFormLoading(false);
+            if (document.activeElement === initialFocus) fieldName.focus();
         } catch (error) {
             if (generation !== modalGeneration || editingKeyId !== keyId) return;
             console.error(error);
@@ -813,6 +805,15 @@
         try {
             const name = fieldName.value.trim();
             if (!name) throw new ApiKeysValidationError("api_keys:validation.nameRequired", "name");
+            for (const [input, field, errorKey] of [
+                [fieldBudget, "budget", "invalidNumber"],
+                [fieldRpm, "rpm", "invalidInteger"],
+                [fieldTpm, "tpm", "invalidInteger"],
+            ]) {
+                if (input.validity.badInput || (input.value !== "" && Number(input.value) < 0)) {
+                    throw new ApiKeysValidationError(`api_keys:validation.${errorKey}`, field, input.value || null);
+                }
+            }
             const payload = {
                 name,
                 budget_usd: parseOptionalNumber(fieldBudget.value, "budget"),

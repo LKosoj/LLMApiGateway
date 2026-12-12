@@ -1245,20 +1245,6 @@ def _clip_trailing_and_log(
     return _clip_terminal_trailing(data, trailing_bytes)
 
 
-def _stream_chunk_has_finish_reason(chunk_json: object) -> bool:
-    """Report whether an OpenAI-shaped chunk carries a terminal finish_reason."""
-    if not isinstance(chunk_json, dict):
-        return False
-
-    choices = chunk_json.get("choices")
-    if not isinstance(choices, list):
-        return False
-    for choice in choices:
-        if isinstance(choice, dict) and choice.get("finish_reason"):
-            return True
-    return False
-
-
 def _stream_chunk_has_response_content(chunk_json: object) -> bool:
     if not isinstance(chunk_json, dict):
         return False
@@ -1339,14 +1325,16 @@ async def _make_streaming_request(
     error_detail = None
     observed_usage: dict = {}
     upstream_done = False
-    saw_finish_reason = False
+    observed_indices: set[int] = set()
+    finished_indices: set[int] = set()
+    invalid_choice_index = False
+    requested_n = request_payload.get("n", 1)
     framer = SSEFramer(max_event_bytes=stream_event_max_bytes)
     framer_retention = _StreamObservationRetention(stream_observation_capacity)
 
     def inspect_events(events: tuple[SSEEvent, ...]) -> bool:
         nonlocal error_detail, error_in_stream, saw_real_data_chunk
-        nonlocal upstream_done, first_content_at
-        nonlocal saw_finish_reason
+        nonlocal upstream_done, first_content_at, invalid_choice_index
 
         for event in events:
             try:
@@ -1401,8 +1389,16 @@ async def _make_streaming_request(
                 "response.completed", "response.incomplete",
             }:
                 upstream_done = True
-            if _stream_chunk_has_finish_reason(chunk_json):
-                saw_finish_reason = True
+            if isinstance(chunk_json, dict) and isinstance(chunk_json.get("choices"), list):
+                for choice in chunk_json["choices"]:
+                    if isinstance(choice, dict):
+                        index = choice.get("index", 0 if requested_n == 1 else None)
+                        if isinstance(index, int) and not isinstance(index, bool) and index >= 0:
+                            observed_indices.add(index)
+                            if choice.get("finish_reason"):
+                                finished_indices.add(index)
+                        else:
+                            invalid_choice_index = True
             if _stream_chunk_has_response_content(chunk_json):
                 saw_real_data_chunk = True
                 if first_content_at is None:
@@ -1748,7 +1744,12 @@ async def _make_streaming_request(
                 # upstream really did finish: without a finish_reason the stream
                 # still fails, so a genuinely truncated response is never masked
                 # as a complete one.
-                if not error_in_stream and not upstream_done and saw_finish_reason:
+                if (
+                    not error_in_stream and not upstream_done
+                    and isinstance(requested_n, int) and not isinstance(requested_n, bool)
+                    and requested_n > 0 and all(i in finished_indices for i in range(requested_n))
+                    and observed_indices <= finished_indices and not invalid_choice_index
+                ):
                     logging.warning(
                         "Upstream stream ended after a terminal finish_reason "
                         "chunk without sending [DONE]; synthesizing the marker."

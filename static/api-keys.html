@@ -76,7 +76,7 @@
                 <p id="fieldNameError" class="field-error" hidden></p>
             </div>
             <div class="modal-field">
-                <label for="fieldBudget"><span data-i18n="api_keys:modal.fields.budget">Budget, USD</span> <span class="hint" data-i18n="api_keys:modal.hints.budget">(leave empty for no limit)</span></label>
+                <label for="fieldBudget"><span data-i18n="api_keys:modal.fields.budget">Budget, USD</span> <span class="hint" data-i18n="api_keys:modal.hints.budget">(empty: no limit; zero: blocks requests)</span></label>
                 <input type="number" id="fieldBudget" step="0.0001" placeholder="e.g. 10.00" data-i18n-placeholder="api_keys:modal.placeholders.budget">
                 <p id="fieldBudgetError" class="field-error" hidden></p>
             </div>
@@ -90,12 +90,12 @@
             </div>
             <div class="modal-field" style="display:flex; flex-direction:row; gap:12px;">
                 <div style="flex:1;">
-                    <label for="fieldRpm" data-i18n="api_keys:modal.fields.rpm">RPM</label>
+                    <label for="fieldRpm"><span data-i18n="api_keys:modal.fields.rpm">RPM</span> <span class="hint" data-i18n="api_keys:modal.hints.rate">(empty or zero: no limit)</span></label>
                     <input type="number" id="fieldRpm" min="0" placeholder="requests/min" data-i18n-placeholder="api_keys:modal.placeholders.rpm">
                     <p id="fieldRpmError" class="field-error" hidden></p>
                 </div>
                 <div style="flex:1;">
-                    <label for="fieldTpm" data-i18n="api_keys:modal.fields.tpm">TPM</label>
+                    <label for="fieldTpm"><span data-i18n="api_keys:modal.fields.tpm">TPM</span> <span class="hint" data-i18n="api_keys:modal.hints.rate">(empty or zero: no limit)</span></label>
                     <input type="number" id="fieldTpm" min="0" placeholder="tokens/min" data-i18n-placeholder="api_keys:modal.placeholders.tpm">
                     <p id="fieldTpmError" class="field-error" hidden></p>
                 </div>

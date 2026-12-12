@@ -144,6 +144,15 @@ def _write_config_with_used_models(root: Path) -> Path:
         "models_model_rules.json": "{}\n",
         "models_operation_rules.json": json.dumps(
             {
+                "images_generations": [{
+                    "gateway_model_name": "llmgateway/mixed-image",
+                    "cost_calculator": {"unit": "operation", "rate_usd": 0.23},
+                    "routes": [{"provider": "cohere", "model": "rerank-v3", "target_path": "/images/generations"}],
+                }, {
+                    "gateway_model_name": "llmgateway/image",
+                    "cost_calculator": {"unit": "operation", "rate_usd": 0.4},
+                    "routes": [{"provider": "secondary", "model": "image", "target_path": "/images/generations"}],
+                }],
                 "rerank": [
                     {
                         "gateway_model_name": "llmgateway/rerank",
@@ -709,7 +718,7 @@ def test_pricing_used_but_unpriced_models_render_readonly_and_set_manual_price_c
         page.goto(f"{base_url}/v1/ui/pricing")
 
         rows = page.locator("#pricingTableBody tr")
-        expect(rows).to_have_count(3)
+        expect(rows).to_have_count(4)
 
         # Rows render sorted by (provider, model): "cohere" < "primary" <
         # "secondary", so the read-only operation_default row is first, the
@@ -719,10 +728,15 @@ def test_pricing_used_but_unpriced_models_render_readonly_and_set_manual_price_c
         # content), so rows are addressed by index rather than by text.
         operation_default_row = rows.nth(0)
         configured_row = rows.nth(1)
-        upstream_only_row = rows.nth(2)
+        image_row = rows.nth(2)
+        upstream_only_row = rows.nth(3)
 
         expect(operation_default_row).to_contain_text("rerank-v3")
         expect(operation_default_row).to_contain_text("0.10")
+        expect(operation_default_row).to_contain_text("0.23")
+        expect(image_row).to_contain_text("0.40")
+        expect(image_row.locator("input")).to_have_count(0)
+        expect(image_row.locator("button")).to_have_count(0)
         expect(operation_default_row.locator("input")).to_have_count(0)
         operation_default_button = operation_default_row.get_by_role(
             "button", name="Set manual price"
@@ -755,6 +769,12 @@ def test_pricing_used_but_unpriced_models_render_readonly_and_set_manual_price_c
         expect(rate_inputs.nth(2)).to_have_value("0")
         expect(rate_inputs.nth(3)).to_have_value("0")
         expect(page.locator("#calcModel option")).to_have_count(3)
+        with page.expect_response(lambda response: response.url.endswith("/v1/admin/pricing") and response.request.method == "PUT") as saved:
+            page.locator("#saveBtn").click()
+        assert saved.value.status == 200
+        expect(page.locator("#pricingTableBody tr.dirty")).to_have_count(0)
+        expect(page.locator("#pricingTableBody tr")).to_have_count(4)
+        expect(page.locator("#pricingTableBody tr").nth(2)).to_contain_text("0.40")
     finally:
         context.close()
 
@@ -786,5 +806,28 @@ def test_pricing_cards_show_rates_and_actions(browser: Browser, pricing_server: 
             expect(row.locator('input[type="number"]').first).to_have_value('7')
         row.locator('.btn-delete').click()
         expect(page.locator('#pricingTableBody tr')).to_have_count(0)
+    finally:
+        context.close()
+
+
+def test_calculator_accepts_exponent_and_rejects_invalid_tokens(browser: Browser, pricing_server: tuple[str, Path]) -> None:
+    base_url, _ = pricing_server
+    context = browser.new_context()
+    try:
+        page = _open_pricing(context, base_url)
+        page.locator('#calcModel').select_option('primary::chat')
+        page.locator('#calcPromptTokens').fill('1e6')
+        page.locator('#calcCompletionTokens').fill('0')
+        page.locator('#calcBtn').click()
+        expect(page.locator('#calcCostValue')).to_contain_text('1.000000')
+        page.locator('#calcPromptTokens').fill('1.5')
+        page.locator('#calcBtn').click()
+        expect(page.locator('#calcResult')).to_be_hidden()
+        page.locator('#calcPromptTokens').fill('0')
+        page.locator('#calcBtn').click()
+        expect(page.locator('#calcCostValue')).to_contain_text('0.000000')
+        page.locator('#calcPromptTokens').fill('')
+        page.locator('#calcBtn').click()
+        expect(page.locator('#calcResult')).to_be_hidden()
     finally:
         context.close()

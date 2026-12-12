@@ -296,6 +296,7 @@ def test_get_pricing_surfaces_used_models_awaiting_catalog(
 
     or_embed = _item(items, "openrouter", "vendor/or-embed-model")
     assert or_embed["source"] == "awaiting_openrouter_catalog"
+    assert or_embed["default_cost_per_request"] == DEFAULT_OPERATION_COST_USD
 
     rerank = _item(items, "cohere", "rerank-v3")
     assert rerank["source"] == "operation_default"
@@ -358,3 +359,56 @@ def test_get_pricing_autofills_openrouter_model_and_persists_then_reclassifies_a
         assert reclassified["source"] == "configured"
         assert reclassified["input_rate"] == pytest.approx(5.0)
         assert reclassified["output_rate"] == pytest.approx(15.0)
+
+        configured = [item for item in second_items if item["provider"] == "primary"]
+        saved = client.put(
+            "/v1/admin/pricing", headers={**_master_headers(), "If-Match": second.headers["etag"]},
+            json={"items": configured},
+        )
+        assert saved.status_code == 200
+        assert _item(saved.json()["items"], "openrouter", "vendor/or-embed-model")["source"] == "operation_default"
+        assert _item(saved.json()["items"], "openrouter", "vendor/or-chat-model")["source"] == "upstream_only"
+
+
+def test_put_keeps_unpriced_used_models_in_response(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    app = _build_app(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        initial = client.get('/v1/admin/pricing', headers=_master_headers())
+        configured = [item for item in initial.json()['items'] if item['source'] == 'configured']
+        response = client.put('/v1/admin/pricing', headers={**_master_headers(), 'If-Match': initial.headers['etag']}, json={'items': configured})
+    assert response.status_code == 200
+    assert {(item['provider'], item['model']) for item in response.json()['items']} == {
+        (item['provider'], item['model']) for item in initial.json()['items']
+    }
+
+
+def test_operation_prices_preserve_separate_rules_and_mixed_token_usage() -> None:
+    from types import SimpleNamespace
+    from llm_gateway_core.api.v1.admin_pricing import _pricing_operation_details, _pricing_response_rows
+    from llm_gateway_core.services.pricing_autofill import PricingClassification, PricingRow, PricingSource
+    from llm_gateway_core.services.pricing_autofill import collect_used_models
+
+    loader = SimpleNamespace(
+        operation_rules={'images_generations': {
+            'image/a': {'routes': [{'provider': 'p', 'model': 'm'}], 'cost_calculator': {'unit': 'operation', 'rate_usd': 0.25}},
+            'image/b': {'routes': [{'provider': 'p', 'model': 'm'}]},
+        }, 'videos_generations': {'video/a': {'routes': [{'provider': 'p', 'model': 'v'}]}},
+        'embeddings': {'embed/a': {'routes': [{'provider': 'p', 'model': 'v'}]}}},
+        fallback_rules={'chat': {'fallback_models': [{'provider': 'p', 'model': 'm'}]}},
+        fusion_rules={}, router_rules={}, model_rules={},
+    )
+    details = _pricing_operation_details(loader)
+    assert [(row['rate_usd'], row['configured']) for row in details['p', 'm']] == [(0.25, True), (0.1, False)]
+    assert details['p', 'v'][0]['editable'] is False
+    assert details['p', 'v'][0]['rate_usd'] is None
+    video = PricingRow('p', 'v', PricingSource.OPERATION_DEFAULT, default_cost_per_request=0.1)
+    assert _pricing_response_rows(PricingClassification([video], []), details, set())[0].default_cost_per_request is None
+    mixed = _pricing_response_rows(PricingClassification([video], []), details, {('p', 'v')})[0]
+    assert mixed.token_usage and mixed.default_cost_per_request == 0.1
+    awaiting = PricingRow('p', 'v', PricingSource.AWAITING_OPENROUTER_CATALOG, default_cost_per_request=0.1)
+    mixed_awaiting = _pricing_response_rows(PricingClassification([awaiting], []), details, {('p', 'v')})[0]
+    assert mixed_awaiting.source is PricingSource.AWAITING_OPENROUTER_CATALOG
+    assert mixed_awaiting.default_cost_per_request == 0.1
+    from llm_gateway_core.services.pricing_autofill import collect_operation_used_models
+    assert collect_operation_used_models(loader, exclude_flat_operations=True) == {('p', 'v')}
+    assert collect_used_models(loader, exclude_flat_operations=True) == {('p', 'm'), ('p', 'v')}

@@ -474,3 +474,73 @@ def test_two_tabs_report_conflict_and_keep_both_changes(page: Page, server: str)
     expect(other.locator('#modalErrorDetail')).to_contain_text('budget_usd: 10 → 20')
     expect(other.locator('#fieldName')).to_have_value('draft')
     other.close()
+
+
+def test_invalid_number_cannot_clear_budget_and_zero_and_empty_are_preserved(page: Page, server: str) -> None:
+    record = {"id": 9, "name": "fresh", "api_key": "secret", "budget_usd": 10,
+              "budget_period": "none", "rpm": 12, "tpm": 34,
+              "allowed_models": [], "disabled": False, "metadata": None}
+    patches = []
+
+    def route_handler(route) -> None:
+        if route.request.method == "PATCH":
+            patches.append(route.request.post_data_json)
+            route.fulfill(json={**record, **patches[-1]})
+        elif route.request.url.endswith("/9"):
+            route.fulfill(json=record, headers={"ETag": '"fresh"'})
+        else:
+            route.fulfill(json={"keys": [record]})
+
+    _setup_session(page, server)
+    page.route(f"{server}/v1/admin/api-keys**", route_handler)
+    page.route(f"{server}/v1/models", lambda route: route.fulfill(json={"data": []}))
+    page.goto(f"{server}/v1/ui/api-keys")
+    page.locator('button[data-action="edit"]').click()
+    expect(page.locator("#fieldBudget")).to_have_value("10")
+    for field in ("Budget", "Rpm", "Tpm"):
+        inp = page.locator(f"#field{field}")
+        inp.fill("")
+        inp.press_sequentially("1e")
+        page.locator("#saveKeyBtn").click()
+        expect(page.locator(f"#field{field}Error")).to_be_visible()
+        assert "()" not in page.locator(f"#field{field}Error").inner_text()
+        assert not patches
+        inp.fill("-1")
+        page.locator("#saveKeyBtn").click()
+        expect(page.locator(f"#field{field}Error")).to_be_visible()
+        assert "()" not in page.locator(f"#field{field}Error").inner_text()
+        assert not patches
+        inp.fill("0")
+    page.locator("#saveKeyBtn").click()
+    expect(page.locator("#keyModal")).to_be_hidden()
+    assert patches[-1] == {"budget_usd": 0, "rpm": 0, "tpm": 0}
+    page.locator('button[data-action="edit"]').click()
+    expect(page.locator("#fieldBudget")).to_have_value("10")
+    for field in ("Budget", "Rpm", "Tpm"):
+        page.locator(f"#field{field}").fill("")
+    page.locator("#saveKeyBtn").click()
+    expect(page.locator("#keyModal")).to_be_hidden()
+    assert patches[-1] == {"budget_usd": None, "rpm": None, "tpm": None}
+
+
+@pytest.mark.parametrize("locale", ["en", "ru"])
+def test_mobile_key_cards_keep_data_and_actions(page: Page, server: str, locale: str) -> None:
+    _setup_session(page, server)
+    page.add_init_script(f"localStorage.setItem('llmgateway:locale', '{locale}');")
+    record = {"id": 9, "name": "long" * 100, "api_key": "secret-long-value", "budget_usd": 10,
+              "spent_usd": 2, "budget_period": "monthly", "rpm": 12, "tpm": 34,
+              "allowed_models": ["model-" * 80], "disabled": False, "metadata": None}
+    page.route(f"{server}/v1/admin/api-keys**", lambda route: route.fulfill(json={"keys": [record]}))
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(f"{server}/v1/ui/api-keys")
+    row = page.locator('tr[data-key-id="9"]')
+    expect(row.locator('button[data-action="edit"]')).to_be_visible()
+    expect(row.locator('button[data-action="delete"]')).to_be_visible()
+    assert row.locator("td").count() == 9
+    assert row.locator("td").nth(6).inner_text() == record["allowed_models"][0]
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert row.locator("td").nth(0).evaluate("el => el.scrollWidth <= el.clientWidth")
+    assert row.locator("td").nth(6).evaluate("el => el.scrollWidth <= el.clientWidth")
+    assert row.locator("td").nth(6).get_attribute("data-label") == ("Allowed Models" if locale == "en" else "Разрешённые модели")
+    page.set_viewport_size({"width": 1280, "height": 844})
+    assert page.locator(".keys-table").evaluate("el => getComputedStyle(el).display") == "table"

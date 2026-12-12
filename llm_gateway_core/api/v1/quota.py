@@ -94,20 +94,9 @@ async def _build_quota_snapshot(
 
     result: list[dict] = []
     for key in all_keys:
-        # --- Rate-limiter snapshot ---
-        rpm_current = 0
-        tpm_current = 0
-        reset_in_seconds: int = int(WINDOW_SECONDS)  # default: full window remaining
-
-        rpm_count, tpm_tokens, oldest_age = rate_limiter.get_window_snapshot(key.id)
-        rpm_current = rpm_count
-        tpm_current = tpm_tokens
-        if oldest_age is None:
-            # No events in window — full window duration remains
-            reset_in_seconds = int(WINDOW_SECONDS)
-        else:
-            # reset_in_seconds = how long until the oldest event leaves the window
-            reset_in_seconds = max(0, int(WINDOW_SECONDS - oldest_age))
+        rpm_current, tpm_current, rpm_age, tpm_age = rate_limiter.get_metric_ages(key.id)
+        rpm_reset = int(WINDOW_SECONDS) if rpm_age is None else max(0, int(WINDOW_SECONDS - rpm_age))
+        tpm_reset = int(WINDOW_SECONDS) if tpm_age is None else max(0, int(WINDOW_SECONDS - tpm_age))
 
         reserved_usd = usd_budget_ledger.reserved_for(key.id)
         limit_usd = key.budget_usd
@@ -125,12 +114,12 @@ async def _build_quota_snapshot(
                 "rpm": {
                     "current": rpm_current,
                     "limit": key.rpm,
-                    "reset_in_seconds": reset_in_seconds,
+                    "reset_in_seconds": rpm_reset,
                 },
                 "tpm": {
                     "current": tpm_current,
                     "limit": key.tpm,
-                    "reset_in_seconds": reset_in_seconds,
+                    "reset_in_seconds": tpm_reset,
                 },
                 "budget": {
                     "spent_usd": round(key.spent_usd, 6),

@@ -298,3 +298,21 @@ class RequestRateLimitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_metric_ages_ignore_zero_events_and_use_oldest_contributor():
+    now = [0.0]
+    limiter = RateLimiter(time_func=lambda: now[0])
+    assert limiter.admit_request("one", 1, rpm_limit=None, tpm_limit=None) is None
+    now[0] = 10.0
+    assert limiter.attribute_request_tokens("one", 1, 0)
+    assert limiter.get_metric_ages(1) == (1, 0, 10.0, None)
+    assert limiter.admit_request("two", 1, rpm_limit=None, tpm_limit=None) is None
+    now[0] = 20.0
+    assert limiter.attribute_request_tokens("two", 1, 5)
+    assert limiter.admit_request("three", 1, rpm_limit=None, tpm_limit=None) is None
+    now[0] = 30.0
+    assert limiter.attribute_request_tokens("three", 1, 7)
+    assert limiter.get_metric_ages(1) == (3, 12, 30.0, 10.0)
+    now[0] = 81.0
+    assert limiter.get_metric_ages(1) == (0, 7, None, 51.0)

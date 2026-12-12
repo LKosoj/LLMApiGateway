@@ -135,6 +135,21 @@ class QuotaEndpointTests(unittest.TestCase):
         ids = [d["key_id"] for d in data]
         self.assertNotIn(rec_b.id, ids)
 
+    def test_each_metric_counts_down_from_its_own_nonzero_event(self):
+        rec = self.db.create(name="timed-metrics", rpm=60, tpm=1000)
+        now = [0.0]
+        limiter = RateLimiter(time_func=lambda: now[0])
+        assert limiter.admit_request("first", rec.id, rpm_limit=60, tpm_limit=1000) is None
+        now[0] = 10.0
+        assert limiter.admit_request("second", rec.id, rpm_limit=60, tpm_limit=1000) is None
+        assert limiter.attribute_request_tokens("second", rec.id, 0)
+        now[0] = 50.0
+        assert limiter.attribute_request_tokens("first", rec.id, 5)
+        client = TestClient(_build_app(self.db, rate_limiter=limiter))
+        card = client.get("/v1/api/quota/keys", headers=self._master_headers()).json()[0]
+        self.assertEqual(card["rpm"]["reset_in_seconds"], 10)
+        self.assertEqual(card["tpm"]["reset_in_seconds"], 60)
+
     def test_countdown_rpm_calculation(self):
         """oldest_event 20 s ago → reset_in_seconds = 40."""
         rec = self.db.create(name="timed-key", rpm=60, tpm=None)
@@ -326,8 +341,8 @@ class QuotaEndpointTests(unittest.TestCase):
 
         with patch.object(
             rate_limiter,
-            "get_window_snapshot",
-            return_value=(0, 0, None),
+            "get_metric_ages",
+            return_value=(0, 0, None, None),
         ) as get_window_snapshot:
             response = TestClient(app).get(
                 "/v1/api/quota/keys",

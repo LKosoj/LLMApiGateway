@@ -201,6 +201,8 @@ def test_get_and_calculate_use_one_request_snapshot_and_exact_headers(
             "input_rate": 1.0,
             "output_rate": 2.0,
             "default_cost_per_request": None,
+            "operations": [],
+            "token_usage": True,
         },
         {
             "provider": "primary",
@@ -209,6 +211,8 @@ def test_get_and_calculate_use_one_request_snapshot_and_exact_headers(
             "input_rate": 3.0,
             "output_rate": 4.0,
             "default_cost_per_request": None,
+            "operations": [],
+            "token_usage": True,
         },
         {
             "provider": "primary",
@@ -217,6 +221,8 @@ def test_get_and_calculate_use_one_request_snapshot_and_exact_headers(
             "input_rate": 5.0,
             "output_rate": 6.0,
             "default_cost_per_request": None,
+            "operations": [],
+            "token_usage": True,
         },
     ]
     digest = hashlib.sha256(_provider_source().encode()).hexdigest()
@@ -313,6 +319,8 @@ def test_put_publishes_n_plus_one_and_preserves_metadata_and_backup(
                 "input_rate": 10.0,
                 "output_rate": 20.0,
                 "default_cost_per_request": None,
+                "operations": [],
+                "token_usage": True,
             },
             {
                 "provider": "primary",
@@ -321,6 +329,8 @@ def test_put_publishes_n_plus_one_and_preserves_metadata_and_backup(
                 "input_rate": 0.0,
                 "output_rate": 7.5,
                 "default_cost_per_request": None,
+                "operations": [],
+                "token_usage": True,
             },
         ]
     }
@@ -562,7 +572,7 @@ def test_deeply_nested_pricing_envelope_is_safe_400(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app, _observed = _build_app(tmp_path, monkeypatch)
-    content = ("[" * 10_000 + "]" * 10_000).encode()
+    content = ("[" * 100_000 + "]" * 100_000).encode()
     with TestClient(app, raise_server_exceptions=False) as client:
         response = client.put(
             "/v1/admin/pricing",

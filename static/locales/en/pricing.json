@@ -22,9 +22,14 @@
     "autofillBadge": "Auto-filled from OpenRouter",
     "setManualPrice": "Set manual price",
     "status": {
-      "operationDefault": "Default {amount} per request (operation model)",
+      "operationDefault": "Provider cost takes precedence; without it or token rates, {amount} per request is used",
       "upstreamOnly": "Cost tracked by upstream only",
-      "awaitingCatalog": "Awaiting OpenRouter catalog sync"
+      "awaitingCatalog": "Awaiting OpenRouter catalog sync",
+      "operationPrice": "{model} ({section}): {amount} per operation, {source}; provider cost takes precedence",
+      "editOperation": "Edit operation rule",
+      "videoPrice": "{model} ({section}): operation cost is reported by the provider; if absent, it is unknown",
+      "defaultSource": "default rate",
+      "configuredSource": "operation rule"
     }
   },
   "calculator": {
@@ -45,7 +50,8 @@
     "providerRequired": "Row {row}: provider must not be empty",
     "modelRequired": "Row {row}: model must not be empty",
     "inputRateInvalid": "Row {row}: input_rate must be >= 0",
-    "outputRateInvalid": "Row {row}: output_rate must be >= 0"
+    "outputRateInvalid": "Row {row}: output_rate must be >= 0",
+    "tokensInvalid": "Enter a non-negative whole number of tokens"
   },
   "status": {
     "mustLoad": "Pricing must be loaded before it can be saved",

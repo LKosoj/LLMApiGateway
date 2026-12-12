@@ -25,7 +25,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from ..utils.usage_tracking import iter_model_cost_rates
-from .accounting import DEFAULT_OPERATION_COST_USD
+from .accounting import DEFAULT_OPERATION_COST_USD, _OPERATION_RULE_SECTIONS
 from .model_policy import is_model_excluded
 
 if TYPE_CHECKING:
@@ -83,10 +83,13 @@ def _as_mapping(value: Any) -> Mapping[str, Any]:
 def _operation_route_pairs(
     config_loader: "ConfigLoader",
     model_rules: Mapping[str, Any],
+    *, exclude_flat_operations: bool = False,
 ) -> set[tuple[str, str]]:
     pairs: set[tuple[str, str]] = set()
     operation_rules = _as_mapping(getattr(config_loader, "operation_rules", None))
-    for section in operation_rules.values():
+    for section_name, section in operation_rules.items():
+        if exclude_flat_operations and section_name in (*_OPERATION_RULE_SECTIONS, "videos_generations"):
+            continue
         # ``ConfigLoader`` parses each operation section into a mapping keyed
         # by gateway_model_name (not the on-disk list shape), so this is a
         # mapping of entries, not a list.
@@ -104,17 +107,23 @@ def _operation_route_pairs(
     return pairs
 
 
-def collect_operation_used_models(config_loader: "ConfigLoader") -> set[tuple[str, str]]:
+def collect_operation_used_models(
+    config_loader: "ConfigLoader", *, exclude_flat_operations: bool = False,
+) -> set[tuple[str, str]]:
     """Return only the (provider, model) pairs used by operation_rules routes.
 
     Used to tell an "operation" model (embeddings/rerank/images/audio/pdf/
     web) apart from a plain chat model when classifying pricing rows.
     """
     model_rules = _as_mapping(getattr(config_loader, "model_rules", None))
-    return _operation_route_pairs(config_loader, model_rules)
+    return _operation_route_pairs(
+        config_loader, model_rules, exclude_flat_operations=exclude_flat_operations,
+    )
 
 
-def collect_used_models(config_loader: "ConfigLoader") -> set[tuple[str, str]]:
+def collect_used_models(
+    config_loader: "ConfigLoader", *, exclude_flat_operations: bool = False,
+) -> set[tuple[str, str]]:
     """Return every (provider, model) pair the runtime config can dispatch to.
 
     Scans ``fallback_rules``, ``operation_rules`` (embeddings/rerank/images/
@@ -157,7 +166,9 @@ def collect_used_models(config_loader: "ConfigLoader") -> set[tuple[str, str]]:
             _record(gw_name, overflow.get("provider"), overflow.get("model"))
 
     operation_rules = _as_mapping(getattr(config_loader, "operation_rules", None))
-    for section in operation_rules.values():
+    for section_name, section in operation_rules.items():
+        if exclude_flat_operations and section_name in (*_OPERATION_RULE_SECTIONS, "videos_generations"):
+            continue
         for gw_name, entry in _as_mapping(section).items():
             if not isinstance(entry, Mapping):
                 continue
@@ -247,6 +258,7 @@ def classify_pricing_rows(
     configured_registry: Mapping[tuple[str, str | None], Any],
     operation_model_pairs: set[tuple[str, str]],
     openrouter_catalog: Mapping[str, Mapping[str, Any]] | None,
+    flat_operation_only: set[tuple[str, str]] | None = None,
 ) -> PricingClassification:
     """Classify every configured or used (provider, model) pair.
 
@@ -275,6 +287,10 @@ def classify_pricing_rows(
             )
             continue
 
+        if flat_operation_only and (provider, model) in flat_operation_only:
+            rows.append(_default_row(provider, model, PricingSource.OPERATION_DEFAULT))
+            continue
+
         is_operation = (provider, model) in operation_model_pairs
         fallback_source = PricingSource.OPERATION_DEFAULT if is_operation else PricingSource.UPSTREAM_ONLY
 
@@ -283,7 +299,10 @@ def classify_pricing_rows(
             continue
 
         if openrouter_catalog is None:
-            rows.append(_default_row(provider, model, PricingSource.AWAITING_OPENROUTER_CATALOG))
+            rows.append(PricingRow(
+                provider=provider, model=model, source=PricingSource.AWAITING_OPENROUTER_CATALOG,
+                default_cost_per_request=DEFAULT_OPERATION_COST_USD if is_operation else None,
+            ))
             continue
 
         catalog_entry = openrouter_catalog.get(_normalize_openrouter_lookup_id(model))

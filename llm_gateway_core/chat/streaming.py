@@ -2675,10 +2675,11 @@ def _openai_stream_to_responses(
             "output": completed_output,
             "usage": usage,
         }
-        if finish_reason == "length":
+        incomplete_reason = {"length": "max_output_tokens", "content_filter": "content_filter"}.get(finish_reason)
+        if incomplete_reason:
             completed_response["status"] = "incomplete"
-            completed_response["incomplete_details"] = {"reason": "max_output_tokens"}
-        event_type = "response.incomplete" if finish_reason == "length" else "response.completed"
+            completed_response["incomplete_details"] = {"reason": incomplete_reason}
+        event_type = "response.incomplete" if incomplete_reason else "response.completed"
         yield _format_responses_sse_event({"type": event_type, "response": completed_response})
         yield b"data: [DONE]\n\n"
 

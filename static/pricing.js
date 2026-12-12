@@ -214,6 +214,42 @@
         td.appendChild(anchor);
     }
 
+    function appendOperationNotes(container, item) {
+        container.replaceChildren();
+        item.operations.forEach(op => {
+            const line = document.createElement('div');
+            if (op.rate_usd === null) {
+                line.textContent = i18n.t('pricing:editor.status.videoPrice', {model: op.gateway_model, section: op.section});
+                container.appendChild(line);
+                return;
+            }
+            line.textContent = i18n.t('pricing:editor.status.operationPrice', {
+                model: op.gateway_model, section: op.section,
+                amount: i18n.formatCurrency(Number(op.rate_usd), 'USD', {
+                    minimumFractionDigits: 2, maximumFractionDigits: 6,
+                }),
+                source: i18n.t(op.configured ? 'pricing:editor.status.configuredSource' : 'pricing:editor.status.defaultSource'),
+            });
+            container.appendChild(line);
+        });
+        if (item.token_usage && !item._manual && item.default_cost_per_request !== null && item.default_cost_per_request !== undefined) {
+            const tokenNote = document.createElement('div');
+            tokenNote.textContent = formatOperationDefaultNote(item.default_cost_per_request);
+            container.appendChild(tokenNote);
+        }
+        if (item.source === 'awaiting_openrouter_catalog') {
+            const status = document.createElement('div');
+            status.textContent = i18n.t('pricing:editor.status.awaitingCatalog');
+            container.appendChild(status);
+        }
+        if (item.operations.some(op => op.editable)) {
+            const link = document.createElement('a');
+            link.href = '/v1/ui/rules-editor';
+            link.textContent = i18n.t('pricing:editor.status.editOperation');
+            container.appendChild(link);
+        }
+    }
+
     function renderTable() {
         const fragment = document.createDocumentFragment();
         const hasRows = state.length > 0;
@@ -223,7 +259,7 @@
             const tr = document.createElement('tr');
             if (item._dirty) { tr.classList.add('dirty'); }
 
-            if (!isEditableRow(item)) {
+            if (!isEditableRow(item) || (item.operations?.length && !item.token_usage)) {
                 tr.classList.add('pricing-row-readonly');
 
                 const providerTd = document.createElement('td');
@@ -238,12 +274,23 @@
                 const noteTd = document.createElement('td');
                 noteTd.colSpan = 2;
                 noteTd.className = 'pricing-source-note';
-                if (item.source === 'operation_default') {
+                if (item.operations?.length) {
+                    noteTd.dataset.operationIndex = String(idx);
+                    appendOperationNotes(noteTd, item);
+                } else if (item.source === 'operation_default') {
                     noteTd.setAttribute('data-pricing-default-cost', String(item.default_cost_per_request));
                     noteTd.textContent = formatOperationDefaultNote(item.default_cost_per_request);
                 } else if (item.source === 'awaiting_openrouter_catalog') {
-                    noteTd.setAttribute('data-i18n', 'pricing:editor.status.awaitingCatalog');
-                    noteTd.textContent = i18n.t('pricing:editor.status.awaitingCatalog');
+                    const status = document.createElement('span');
+                    status.setAttribute('data-i18n', 'pricing:editor.status.awaitingCatalog');
+                    status.textContent = i18n.t('pricing:editor.status.awaitingCatalog');
+                    noteTd.appendChild(status);
+                    if (item.default_cost_per_request !== null && item.default_cost_per_request !== undefined) {
+                        const note = document.createElement('div');
+                        note.dataset.pricingDefaultCost = String(item.default_cost_per_request);
+                        note.textContent = formatOperationDefaultNote(item.default_cost_per_request);
+                        noteTd.appendChild(note);
+                    }
                 } else {
                     noteTd.setAttribute('data-i18n', 'pricing:editor.status.upstreamOnly');
                     noteTd.textContent = i18n.t('pricing:editor.status.upstreamOnly');
@@ -269,7 +316,7 @@
                     renderTable();
                     rebuildCalcSelect();
                 });
-                actionTd.appendChild(manualBtn);
+                if (!item.operations?.length || item.token_usage) { actionTd.appendChild(manualBtn); }
                 tr.appendChild(actionTd);
 
                 fragment.appendChild(tr);
@@ -309,6 +356,12 @@
             appendProviderLink(providerCell, item);
             tr.appendChild(providerCell);
             const modelTd = makeCell('model', 'pricing:editor.table.model');
+            if (item.operations?.length) {
+                const notes = document.createElement('div');
+                notes.dataset.operationIndex = String(idx);
+                appendOperationNotes(notes, item);
+                modelTd.appendChild(notes);
+            }
             if (item.source === 'openrouter_autofill') {
                 const badge = document.createElement('span');
                 badge.className = 'pricing-badge';
@@ -367,7 +420,7 @@
         placeholder.setAttribute('data-i18n', 'pricing:calculator.selectModel');
         placeholder.textContent = i18n.t('pricing:calculator.selectModel');
         calcModelSel.appendChild(placeholder);
-        state.filter(isEditableRow).forEach((item) => {
+        state.filter(item => isEditableRow(item) && (!item.operations?.length || item.token_usage)).forEach((item) => {
             const opt = document.createElement('option');
             const key = `${item.provider}::${item.model}`;
             opt.value = key;
@@ -575,13 +628,11 @@
         const windowY = window.scrollY;
         toastStatus.rerender();
         renderCalculationResult();
-        // operation_default rows interpolate a formatted currency amount into
-        // their status note; the global data-i18n rebind only re-applies
-        // static per-root text, so the interpolated copy is re-rendered here.
-        tableBody.querySelectorAll('[data-pricing-default-cost]').forEach((td) => {
-            td.textContent = formatOperationDefaultNote(
-                td.getAttribute('data-pricing-default-cost'),
-            );
+        tableBody.querySelectorAll('[data-operation-index]').forEach((node) => {
+            appendOperationNotes(node, state[Number(node.dataset.operationIndex)]);
+        });
+        tableBody.querySelectorAll('[data-pricing-default-cost]').forEach((node) => {
+            node.textContent = formatOperationDefaultNote(node.dataset.pricingDefaultCost);
         });
         window.requestAnimationFrame(() => window.scrollTo(windowX, windowY));
     }
@@ -593,8 +644,14 @@
             return;
         }
         const [provider, model] = key.split('::');
-        const promptTokens = parseInt(calcPromptInput.value, 10) || 0;
-        const completionTokens = parseInt(calcCompletionInput.value, 10) || 0;
+        const promptTokens = calcPromptInput.valueAsNumber;
+        const completionTokens = calcCompletionInput.valueAsNumber;
+        if (![promptTokens, completionTokens].every(value => Number.isSafeInteger(value) && value >= 0)) {
+            calculationSnapshot = null;
+            renderCalculationResult();
+            publishStatus({key: 'pricing:validation.tokensInvalid'}, true);
+            return;
+        }
 
         try {
             calcBtn.disabled = true;

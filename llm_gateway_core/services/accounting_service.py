@@ -1409,6 +1409,7 @@ class AccountingService:
                         key_id,
                         rpm_limit=rpm,
                         tpm_limit=tpm,
+                        protected=True,
                     )
                 except BaseException as admission_error:
                     cleanup_error: BaseException | None = None

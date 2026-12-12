@@ -28,6 +28,9 @@ from ...services.config_updates import (
     ConfigUpdateError,
     ConfigUpdateErrorCode,
 )
+from ...config.loader import ConfigLoader
+from ...services.accounting import DEFAULT_OPERATION_COST_USD, _OPERATION_RULE_SECTIONS
+from ...services.model_policy import is_model_excluded
 from ...services.pricing_autofill import (
     PricingClassification,
     PricingRow,
@@ -41,7 +44,6 @@ from ...utils.html_cache import get_template
 from ...utils.usage_tracking import (
     ModelCostRates,
     calculate_model_cost_usd,
-    iter_model_cost_rates,
 )
 from .config_update_http import (
     ConfigRequestInvalid,
@@ -97,7 +99,7 @@ class PricingListItem(BaseModel):
     for a model the runtime config actually uses. ``input_rate``/
     ``output_rate`` are only populated for ``configured``/
     ``openrouter_autofill`` rows; ``default_cost_per_request`` is only
-    populated for ``operation_default`` rows.
+    populated for operation defaults and token operations awaiting the catalog.
     """
 
     provider: str
@@ -106,6 +108,8 @@ class PricingListItem(BaseModel):
     input_rate: float | None = None
     output_rate: float | None = None
     default_cost_per_request: float | None = None
+    operations: list[dict[str, Any]] = Field(default_factory=list)
+    token_usage: bool = True
 
 
 class PricingListResponse(BaseModel):
@@ -181,21 +185,6 @@ def _require_master(request: Request) -> None:
         )
 
 
-def _pricing_items_from_registry(
-    registry: Mapping[tuple[str, str | None], Any],
-) -> list[PricingListItem]:
-    return [
-        PricingListItem(
-            provider=provider,
-            model=model,
-            source=PricingSource.CONFIGURED,
-            input_rate=rates.input_rate,
-            output_rate=rates.output_rate,
-        )
-        for (provider, model), rates in sorted(iter_model_cost_rates(registry))
-    ]
-
-
 def _row_to_item(row: PricingRow) -> PricingListItem:
     return PricingListItem(
         provider=row.provider,
@@ -205,6 +194,55 @@ def _row_to_item(row: PricingRow) -> PricingListItem:
         output_rate=row.output_rate,
         default_cost_per_request=row.default_cost_per_request,
     )
+
+
+def _pricing_operation_details(loader: ConfigLoader) -> dict[tuple[str, str], list[dict[str, Any]]]:
+    details: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for section, entries in getattr(loader, "operation_rules", {}).items():
+        if section not in (*_OPERATION_RULE_SECTIONS, "videos_generations"):
+            continue
+        for name, entry in entries.items():
+            if is_model_excluded(name, getattr(loader, "model_rules", {})):
+                continue
+            calculator = entry.get("cost_calculator")
+            for route in entry.get("routes", []):
+                pair = (route.get("provider"), route.get("model"))
+                details.setdefault(pair, []).append({
+                    "section": section, "gateway_model": name,
+                    "rate_usd": (None if section == "videos_generations" else
+                                 calculator["rate_usd"] if calculator else DEFAULT_OPERATION_COST_USD),
+                    "configured": bool(calculator), "editable": section != "videos_generations",
+                })
+    return details
+
+
+def _pricing_response_rows(
+    classification: PricingClassification, details: dict[tuple[str, str], list[dict[str, Any]]],
+    token_pairs: set[tuple[str, str]],
+) -> list[PricingListItem]:
+    items = []
+    for row in classification.rows:
+        item = _row_to_item(row)
+        item.operations = details.get((row.provider, row.model), [])
+        item.token_usage = not item.operations or (row.provider, row.model) in token_pairs
+        if item.operations and not item.token_usage and all(op["section"] == "videos_generations" for op in item.operations):
+            item.default_cost_per_request = None
+        items.append(item)
+    return items
+
+
+def _classify_snapshot(
+    snapshot: RuntimeSnapshot, catalog: Mapping[str, Mapping[str, Any]] | None,
+) -> tuple[PricingClassification, dict[tuple[str, str], list[dict[str, Any]]], set[tuple[str, str]]]:
+    loader = snapshot.config_loader
+    details = _pricing_operation_details(loader)
+    token_pairs = collect_used_models(loader, exclude_flat_operations=True)
+    classification = classify_pricing_rows(
+        used_models=token_pairs | set(details), configured_registry=snapshot.cost_rate_registry,
+        operation_model_pairs=collect_operation_used_models(loader, exclude_flat_operations=True), openrouter_catalog=catalog,
+        flat_operation_only=set(details) - token_pairs,
+    )
+    return classification, details, token_pairs
 
 
 async def _apply_pricing_autofill(
@@ -449,19 +487,12 @@ async def get_pricing(request: Request) -> JSONResponse:
     _require_master(request)
     try:
         services, snapshot = capture_config_update_runtime(request)
-        used_models = collect_used_models(snapshot.config_loader)
-        operation_model_pairs = collect_operation_used_models(snapshot.config_loader)
         openrouter_catalog = await services.openrouter_free_models_service.get_pricing_catalog()
-        classification = classify_pricing_rows(
-            used_models=used_models,
-            configured_registry=snapshot.cost_rate_registry,
-            operation_model_pairs=operation_model_pairs,
-            openrouter_catalog=openrouter_catalog,
-        )
+        classification, details, token_pairs = _classify_snapshot(snapshot, openrouter_catalog)
         if classification.autofill_additions:
             snapshot = await _apply_pricing_autofill(services, snapshot, classification)
         payload = PricingListResponse(
-            items=[_row_to_item(row) for row in classification.rows]
+            items=_pricing_response_rows(classification, details, token_pairs)
         )
         return _pricing_json_response(snapshot, payload)
     except ConfigUpdateError as exc:
@@ -496,6 +527,7 @@ async def update_pricing(
         except (PricingPatchError, ValidationError):
             raise _validation_failed() from None
 
+        catalog = await _services.openrouter_free_models_service.get_pricing_catalog()
         result = await coordinator.update(
             base_snapshot=snapshot,
             config_file=ConfigFile.PROVIDERS,
@@ -503,10 +535,11 @@ async def update_pricing(
             expected_revision=expected_revision,
             comments_backup=True,
         )
+        classification, details, token_pairs = _classify_snapshot(
+            result.snapshot, {} if catalog is not None else None,
+        )
         response_payload = PricingListResponse(
-            items=_pricing_items_from_registry(
-                result.snapshot.cost_rate_registry,
-            )
+            items=_pricing_response_rows(classification, details, token_pairs)
         )
         return _pricing_json_response(result.snapshot, response_payload)
     except (ConfigRequestInvalid, ConfigUpdateError) as exc:

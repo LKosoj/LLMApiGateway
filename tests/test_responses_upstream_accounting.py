@@ -175,3 +175,22 @@ def test_chat_partial_cache_usage_persists_actual_tokens_and_cost(tmp_path, monk
         ).fetchone()
     assert row[:4] == (2060, 806, 2866, 92)
     assert row[4] == pytest.approx(upstream_cost if upstream_cost is not None else (2060 * 2 + 806 * 10) / 1_000_000)
+
+
+def test_responses_upstream_content_filter_survives_stream_translation():
+    async def scenario():
+        async def body():
+            terminal = {"type": "response.incomplete", "response": {
+                "status": "incomplete", "output": [],
+                "incomplete_details": {"reason": "content_filter"},
+            }}
+            yield ("data: " + json.dumps(terminal) + "\n\n").encode()
+
+        converted = responses_stream_to_chat(StreamingResponse(body()), "model")
+        result = _openai_stream_to_responses(converted, "gateway/model")
+        data = b"".join([chunk async for chunk in result.body_iterator]).decode()
+        assert '"type":"response.incomplete"' in data
+        assert '"reason":"content_filter"' in data
+        assert '"type":"response.completed"' not in data
+
+    run_async(scenario())
