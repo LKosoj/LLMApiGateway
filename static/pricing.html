@@ -64,6 +64,11 @@
                     data-i18n="pricing:conflict.reload"
                 ></button>
             </div>
+            <div class="pricing-filters">
+                <input id="pricingSearch" type="search" data-i18n-placeholder="pricing:editor.search" data-i18n-aria-label="pricing:editor.search" placeholder="Search provider or model">
+                <label><input id="pricingUnpriced" type="checkbox"> <span data-i18n="pricing:editor.unpriced">Without price</span></label>
+                <span id="pricingChanged" aria-live="polite"></span>
+            </div>
             <div class="pricing-table-wrap">
                 <table class="pricing-table" id="pricingTable">
                     <thead>
@@ -87,6 +92,7 @@
         <!-- Section 2: Calculator -->
         <section class="pricing-section">
             <h2 data-i18n="pricing:calculator.title">Calculator</h2>
+            <p class="pricing-hint" data-i18n="pricing:calculator.savedRates">Calculation uses saved rates.</p>
             <div class="pricing-calc-grid">
                 <div class="pricing-calc-field">
                     <label for="calcModel" data-i18n="pricing:calculator.model">Model</label>
@@ -140,10 +146,12 @@
             <div class="pricing-sheet-field">
                 <label for="pricingDetailInputRate" data-i18n="pricing:editor.table.inputRate">Input rate ($/1M)</label>
                 <input type="number" id="pricingDetailInputRate" min="0" step="any">
+                <span id="pricingDetailOldInput" class="pricing-old-rate" hidden></span>
             </div>
             <div class="pricing-sheet-field">
                 <label for="pricingDetailOutputRate" data-i18n="pricing:editor.table.outputRate">Output rate ($/1M)</label>
                 <input type="number" id="pricingDetailOutputRate" min="0" step="any">
+                <span id="pricingDetailOldOutput" class="pricing-old-rate" hidden></span>
             </div>
         </div>
     </div>

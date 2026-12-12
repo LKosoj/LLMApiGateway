@@ -27,11 +27,14 @@ def _change_locale(page: Page, locale: str) -> None:
         }""",
         locale,
     )
-    page.wait_for_function(
-        "value => document.querySelector('#localeSelect').dataset.localeState === 'ready' "
-        "&& window.gatewayI18n.currentLocale === value",
-        arg=locale,
-    )
+    # Locale loading schedules timers even while the quota clock is paused.
+    selector = page.locator("#localeSelect")
+    for _ in range(100):
+        if selector.get_attribute("data-locale-state") != "changing":
+            break
+        page.clock.run_for(1)
+    expect(selector).to_have_attribute("data-locale-state", "ready")
+    assert page.evaluate("window.gatewayI18n.currentLocale") == locale
 
 
 def test_api_keys_and_quota_locale_switch_is_snapshot_only(
@@ -184,6 +187,8 @@ def test_api_keys_and_quota_locale_switch_is_snapshot_only(
         "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
     )
 
+    # Only run_for() should advance the countdown during the locale changes.
+    page.clock.pause_at(page.evaluate("Date.now() / 1000 + 5"))
     page.goto(f"{server}/v1/ui/quota")
     expect(page.locator("#quota-grid")).to_have_attribute(
         "data-quota-state", "ready"

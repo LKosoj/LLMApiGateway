@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
 from ..services.request_handler import replace_streaming_response_body
-from ..services.stream_observation import SSEFramer, parse_sse_json
+from ..services.stream_observation import STREAM_EVENT_MAX_BYTES, SSEFramer, parse_sse_json
 
 
 def chat_request_to_responses(payload: dict) -> dict:
@@ -124,16 +124,33 @@ def responses_response_to_chat(payload: dict) -> dict:
         return {"error": payload["error"]}
     if payload.get("status") not in {"completed", "incomplete"}:
         return {"error": {"message": "Responses upstream did not complete the response."}}
+    incomplete_error = {"error": {"message": "Responses upstream returned incomplete output."}}
     message = {"role": "assistant", "content": ""}
     tools = []
-    for item in payload.get("output", []):
+    output = payload.get("output")
+    if not isinstance(output, list):
+        return incomplete_error
+    for item in output:
+        if not isinstance(item, dict):
+            return incomplete_error
         if item.get("type") == "message":
-            for part in item.get("content", []):
+            content = item.get("content")
+            if not isinstance(content, list):
+                return incomplete_error
+            for part in content:
+                if not isinstance(part, dict):
+                    return incomplete_error
                 if part.get("type") == "output_text":
+                    if not isinstance(part.get("text"), str):
+                        return incomplete_error
                     message["content"] += part["text"]
                 elif part.get("type") == "refusal":
+                    if not isinstance(part.get("refusal"), str):
+                        return incomplete_error
                     message["refusal"] = message.get("refusal", "") + part["refusal"]
         elif item.get("type") == "function_call":
+            if any(not isinstance(item.get(key), str) or not item[key] for key in ("call_id", "name", "arguments")):
+                return incomplete_error
             tools.append(
                 {
                     "id": item["call_id"],
@@ -142,7 +159,12 @@ def responses_response_to_chat(payload: dict) -> dict:
                 }
             )
         elif item.get("type") == "reasoning":
-            summary = "".join(part.get("text", "") for part in item.get("summary", []))
+            parts = item.get("summary", [])
+            if not isinstance(parts, list) or any(not isinstance(part, dict) for part in parts):
+                return incomplete_error
+            if any(not isinstance(part.get("text", ""), str) for part in parts):
+                return incomplete_error
+            summary = "".join(part.get("text", "") for part in parts)
             if summary:
                 message["reasoning_content"] = message.get("reasoning_content", "") + summary
     if tools:
@@ -165,11 +187,13 @@ def responses_response_to_chat(payload: dict) -> dict:
     return result
 
 
-def responses_stream_to_chat(response: StreamingResponse, model: str) -> StreamingResponse:
+def responses_stream_to_chat(
+    response: StreamingResponse, model: str, *, max_event_bytes: int = STREAM_EVENT_MAX_BYTES,
+) -> StreamingResponse:
     source = response.body_iterator
 
     async def generate():
-        framer = SSEFramer()
+        framer = SSEFramer(max_event_bytes=max_event_bytes)
         metadata = {
             "id": f"chatcmpl-{uuid4().hex}",
             "object": "chat.completion.chunk",

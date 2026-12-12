@@ -36,7 +36,8 @@ async def _run_callback_fixture(
     ipc = DeepResearchIpcClient(sock, job_id=job.job_id)
     await ipc.start()
     try:
-        search, article, images = await asyncio.gather(
+        # Drain all three replies before closing the socket on the first failure.
+        results = await asyncio.gather(
             ipc.search("callback search", 2),
             ipc.read("https://example.com/article"),
             ipc.image(
@@ -47,7 +48,12 @@ async def _run_callback_fixture(
                 num_images=1,
                 style="dark",
             ),
+            return_exceptions=True,
         )
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+        search, article, images = results
     finally:
         await ipc.aclose()
         sock.setblocking(True)

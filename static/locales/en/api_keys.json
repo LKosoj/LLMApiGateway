@@ -79,7 +79,8 @@
     },
     "actions": {
       "close": "Close",
-      "save": "Save"
+      "save": "Save",
+      "saving": "Saving…"
     }
   },
   "confirm": {

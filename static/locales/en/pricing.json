@@ -10,7 +10,7 @@
     "hintUnit": "USD per 1 million tokens",
     "hintMiddle": ". Changes are written to",
     "providersFile": "providers.json",
-    "hintSuffix": " atomically.",
+    "hintSuffix": ".",
     "empty": "No pricing configured. Add rows to define per-model rates.",
     "table": {
       "provider": "Provider",
@@ -30,7 +30,11 @@
       "videoPrice": "{model} ({section}): operation cost is reported by the provider; if absent, it is unknown",
       "defaultSource": "default rate",
       "configuredSource": "operation rule"
-    }
+    },
+    "search": "Search provider or model",
+    "unpriced": "Without price",
+    "changed": "Changed rows: {count}",
+    "previousRate": "Previous: {rate}"
   },
   "calculator": {
     "title": "Calculator",
@@ -44,7 +48,8 @@
       "input": "Input:",
       "output": "Output:",
       "ratePerMillion": "{amount}/1M"
-    }
+    },
+    "savedRates": "Calculation uses saved rates."
   },
   "validation": {
     "providerRequired": "Row {row}: provider must not be empty",

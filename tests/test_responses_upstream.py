@@ -684,3 +684,61 @@ def test_responses_adapter_yields_small_delta_before_reading_completion():
         assert terminal_read and b"data: [DONE]" in rest
 
     run_async(scenario())
+
+
+def test_missing_response_output_becomes_attempt_error():
+    assert "error" in responses_response_to_chat({"status": "completed"})
+
+
+@pytest.mark.parametrize("item", [
+    {"type": "message"},
+    {"type": "message", "content": [{"type": "output_text"}]},
+    {"type": "message", "content": [{"type": "refusal"}]},
+    {"type": "function_call", "name": "f", "arguments": "{}"},
+    {"type": "function_call", "call_id": "c", "arguments": "{}"},
+    {"type": "function_call", "call_id": "c", "name": "f"},
+])
+def test_incomplete_response_output_becomes_attempt_error(item):
+    assert "error" in responses_response_to_chat({"status": "completed", "output": [item]})
+
+
+@pytest.mark.parametrize("output", [None, [None], [{"type": "message", "content": None}],
+                                  [{"type": "message", "content": [None]}],
+                                  [{"type": "function_call", "call_id": "", "name": "f", "arguments": "{}"}],
+                                  [{"type": "reasoning", "summary": None}],
+                                  [{"type": "reasoning", "summary": [None]}]])
+def test_malformed_response_output_becomes_attempt_error(output):
+    assert "error" in responses_response_to_chat({"status": "completed", "output": output})
+
+
+def test_incomplete_response_advances_to_next_model():
+    async def scenario():
+        request = _request()
+        providers = {"p": ProviderDetails(baseUrl="https://provider.example/v1", apikey="key",
+                    models={"responses-model": {"api_type": "responses"}})}
+        request.state.runtime_snapshot = SimpleNamespace(
+            config_loader=SimpleNamespace(providers_config=providers, model_rules={},
+                fallback_rules={"gateway": {"fallback_models": [
+                    {"provider": "p", "model": "responses-model"},
+                    {"provider": "p", "model": "chat-model"}], "rotate_models": False}}),
+            proxy_http_clients={}, cost_rate_registry={},
+        )
+        request.app.state.services = SimpleNamespace(
+            http_client=object(), active_requests_registry=ActiveRequestsRegistry(),
+            fallback_events_db=Mock(), upstream_routing_state=UpstreamRoutingState(),
+            upstream_latency_stats=UpstreamLatencyStats(),
+            stream_observation_capacity=StreamObservationCapacity(max_items=8, max_bytes=65536),
+            stream_event_max_bytes=4096,
+        )
+        bad = {"status": "completed", "output": [{"type": "message",
+               "content": [{"type": "output_text"}]}]}
+        good = {"choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}
+        make_request = AsyncMock(side_effect=[(bad, None), (good, None)])
+        with patch("llm_gateway_core.chat.entrypoints.make_llm_request", new=make_request):
+            result = await chat_entrypoints._dispatch_chat_request(
+                request, {"model": "gateway", "messages": [{"role": "user", "content": "hi"}]},
+                enforce_model_access=False,
+            )
+        assert result["choices"][0]["message"]["content"] == "ok"
+        assert make_request.await_count == 2
+    run_async(scenario())

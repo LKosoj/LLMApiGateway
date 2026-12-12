@@ -648,8 +648,14 @@
         saveKeyBtn.disabled = loading;
     }
 
+    function setSaveLabel(saving) {
+        saveKeyBtn.dataset.i18n = saving ? "api_keys:modal.actions.saving" : "api_keys:modal.actions.save";
+        saveKeyBtn.textContent = i18n.t(saveKeyBtn.dataset.i18n);
+    }
+
     function openCreateModal() {
         modalGeneration++;
+        setSaveLabel(false);
         originalRecord = null;
         setFormLoading(false);
         modalFocusOrigin = {kind: "create", keyId: null};
@@ -679,6 +685,7 @@
 
     function openEditModal(record) {
         const generation = ++modalGeneration;
+        setSaveLabel(false);
         originalRecord = null;
         modalFocusOrigin = {kind: "edit", keyId: record.id};
         editingKeyId = record.id;
@@ -800,6 +807,7 @@
     async function saveKey() {
         saveKeyBtn.disabled = true;
         const generation = modalGeneration;
+        const creating = editingKeyId === null;
         clearFieldError();
         modalErrorStatus.clear();
         try {
@@ -824,6 +832,7 @@
                 metadata: parseMetadata(fieldMetadata.value, "metadata"),
             };
             let response;
+            setSaveLabel(true);
             if (editingKeyId === null) {
                 response = await apiFetch("/v1/admin/api-keys", {
                     method: "POST",
@@ -849,7 +858,7 @@
                     body: JSON.stringify(payload),
                 });
             }
-            if (generation !== modalGeneration) return;
+            if (generation !== modalGeneration && !(creating && response.ok)) return;
             if (response.status === 412) {
                 await showConflictError(response, payload, editingKeyId, modalGeneration);
                 return;
@@ -859,7 +868,12 @@
                 return;
             }
             const data = await response.json();
-            if (generation !== modalGeneration) return;
+            if (generation !== modalGeneration) {
+                if (!creating) return;
+                await loadKeys();
+                publishStatus({key: "api_keys:status.created", values: {name: data.name}});
+                return;
+            }
             if (editingKeyId === null) {
                 newKeyNotice.style.display = "block";
                 newKeyValue.textContent = data.api_key;
@@ -886,7 +900,10 @@
                 showNetworkError(error, modalErrorTarget);
             }
         } finally {
-            if (generation === modalGeneration) saveKeyBtn.disabled = false;
+            if (generation === modalGeneration) {
+                saveKeyBtn.disabled = false;
+                setSaveLabel(false);
+            }
         }
     }
 

@@ -1324,8 +1324,9 @@ def _build_openai_usage_to_responses_usage(usage: object) -> dict:
         },
         "total_tokens": usage.get("total_tokens", 0),
     }
-    if "cost" in usage:
-        result["cost"] = usage["cost"]
+    for key in ("cost", "cost_saved", "saved_cost"):
+        if key in usage:
+            result[key] = usage[key]
     return result
 
 

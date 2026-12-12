@@ -280,7 +280,12 @@ def test_orphan_sink_quarantines_only_the_offending_key() -> None:
         other_receipt = await service.record(
             _service_charge("event-other-key", api_key_id=8)
         )
-        assert other_receipt.projection_status is ProjectionStatus.APPLIED
+        # The background projector can apply the healthy key before record() does.
+        assert other_receipt.projection_status in (
+            ProjectionStatus.APPLIED,
+            ProjectionStatus.ALREADY_APPLIED,
+        )
+        assert "event-other-key" in sink.applied
 
     run_async(scenario())
 

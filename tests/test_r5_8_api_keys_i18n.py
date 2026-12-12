@@ -71,6 +71,7 @@ def test_api_keys_catalogs_and_html_cover_the_complete_page() -> None:
         "modal.fields.metadata",
         "modal.actions.close",
         "modal.actions.save",
+        "modal.actions.saving",
         "confirm.delete",
         "validation.nameRequired",
         "validation.invalidNumber",

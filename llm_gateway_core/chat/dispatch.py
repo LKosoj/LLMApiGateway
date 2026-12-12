@@ -317,6 +317,7 @@ async def _apply_leading_ideograph_check(
     is_streaming: bool,
     is_anthropic_provider: bool,
     close_stream,
+    max_event_bytes,
 ) -> tuple[object, object]:
     """When the provider asked for it, reject an ideograph or a mixed-alphabet word."""
     if error_detail is not None or response_data is None:
@@ -331,6 +332,7 @@ async def _apply_leading_ideograph_check(
             checked_response, checked_error = await detect_leading_ideograph_stream(
                 stream_response,
                 is_anthropic_provider=is_anthropic_provider,
+                max_event_bytes=max_event_bytes,
             )
         except BaseException:
             await close_stream(stream_response)

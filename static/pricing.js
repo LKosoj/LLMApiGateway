@@ -11,11 +11,16 @@
     let loading = true;
     let saving = false;
     let calculationSnapshot = null;
+    let calculationVersion = 0;
+    let deletedRows = 0;
     let unsubscribeLocale = null;
     let detailIdx = null;
     let conflictMode = 'revision';
 
     // ---------- DOM references ----------
+    const searchInput = document.getElementById('pricingSearch');
+    const unpricedFilter = document.getElementById('pricingUnpriced');
+    const changedCount = document.getElementById('pricingChanged');
     const tableBody = document.getElementById('pricingTableBody');
     const emptyState = document.getElementById('pricingEmptyState');
     const addRowBtn = document.getElementById('addRowBtn');
@@ -42,6 +47,8 @@
     const detailModel = document.getElementById('pricingDetailModel');
     const detailInputRate = document.getElementById('pricingDetailInputRate');
     const detailOutputRate = document.getElementById('pricingDetailOutputRate');
+    const detailOldInput = document.getElementById('pricingDetailOldInput');
+    const detailOldOutput = document.getElementById('pricingDetailOldOutput');
     const { apiFetch } = window.gatewayAuth;
     const i18n = window.gatewayI18n;
 
@@ -96,9 +103,34 @@
         }
     }
 
-    function markDirty() {
-        dirty = true;
+    function markDirty(item) {
+        if (item) {
+            item._dirty = !item._original || item._manual ||
+                ['provider', 'model', 'input_rate', 'output_rate'].some(key => item[key] !== item._original[key]);
+        }
         editVersion += 1;
+        updateChangedCount();
+    }
+
+    function updateChangedCount() {
+        const count = state.filter(item => item._dirty).length + deletedRows;
+        dirty = count > 0;
+        changedCount.textContent = i18n.t('pricing:editor.changed', {count});
+    }
+
+    function showPreviousRate(node, item, field) {
+        const previous = item._original?.[field];
+        node.hidden = previous == null || item[field] === previous;
+        if (!node.hidden) {
+            node.dataset.rate = String(previous);
+            node.textContent = i18n.t('pricing:editor.previousRate', {rate: node.dataset.rate});
+        }
+    }
+
+    function invalidateCalculation() {
+        calculationVersion += 1;
+        calculationSnapshot = null;
+        renderCalculationResult();
     }
 
     function syncEditorDisabled() {
@@ -255,7 +287,11 @@
         const hasRows = state.length > 0;
         emptyState.classList.toggle('visible', !hasRows);
 
+        updateChangedCount();
+        const query = searchInput.value.trim().toLowerCase();
         state.forEach((item, idx) => {
+            if (query && !`${item.provider} ${item.model}`.toLowerCase().includes(query)) return;
+            if (unpricedFilter.checked && (isEditableRow(item) || item.default_cost_per_request != null || item.operations?.some(op => op.rate_usd != null))) return;
             const tr = document.createElement('tr');
             if (item._dirty) { tr.classList.add('dirty'); }
 
@@ -308,11 +344,11 @@
                     manualBtn.disabled = true;
                 }
                 manualBtn.addEventListener('click', () => {
+                    unpricedFilter.checked = false;
                     state[idx]._manual = true;
                     state[idx].input_rate = 0;
                     state[idx].output_rate = 0;
-                    state[idx]._dirty = true;
-                    markDirty();
+                    markDirty(item);
                     renderTable();
                     rebuildCalcSelect();
                 });
@@ -339,16 +375,19 @@
                     input.min = '0';
                     input.step = 'any';
                 }
-                input.addEventListener('input', () => {
-                    const val = type === 'number'
-                        ? (input.value === '' ? Number.NaN : Number(input.value))
-                        : input.value;
-                    state[idx][field] = val;
-                    state[idx]._dirty = true;
-                    tr.classList.add('dirty');
-                    markDirty();
-                });
                 td.appendChild(input);
+                const previousRate = type === 'number' ? document.createElement('span') : null;
+                if (previousRate) {
+                    previousRate.className = 'pricing-old-rate';
+                    td.appendChild(previousRate);
+                    showPreviousRate(previousRate, item, field);
+                }
+                input.addEventListener('input', () => {
+                    item[field] = type === 'number' ? input.valueAsNumber : input.value;
+                    markDirty(item);
+                    tr.classList.toggle('dirty', item._dirty);
+                    if (previousRate) showPreviousRate(previousRate, item, field);
+                });
                 return td;
             };
 
@@ -388,6 +427,7 @@
             delBtn.setAttribute('data-i18n', 'pricing:editor.table.delete');
             delBtn.textContent = i18n.t('pricing:editor.table.delete');
             delBtn.addEventListener('click', () => {
+                if (item._original) deletedRows += 1;
                 state.splice(idx, 1);
                 markDirty();
                 renderTable();
@@ -428,10 +468,12 @@
             calcModelSel.appendChild(opt);
         });
         if (prev) { calcModelSel.value = prev; }
+        if (prev !== calcModelSel.value) invalidateCalculation();
     }
 
     // ---------- Load pricing ----------
     async function loadPricing() {
+        invalidateCalculation();
         const requestEditVersion = editVersion;
         loading = true;
         syncEditorDisabled();
@@ -445,7 +487,9 @@
             if (editVersion !== requestEditVersion) {
                 return;
             }
-            state = loaded.items.map(item => Object.assign({}, item, { _dirty: false }));
+            invalidateCalculation();
+            state = loaded.items.map(item => Object.assign({}, item, { _dirty: false, _original: {...item} }));
+            deletedRows = 0;
             baseEtag = loaded.etag;
             dirty = false;
             editVersion += 1;
@@ -517,6 +561,7 @@
         };
 
         try {
+            invalidateCalculation();
             saving = true;
             syncEditorDisabled();
             const submittedVersion = editVersion;
@@ -538,10 +583,12 @@
                 return;
             }
             const saved = await parsePricingResponse(resp);
+            invalidateCalculation();
             baseEtag = saved.etag;
             clearConflict();
             if (editVersion === submittedVersion) {
-                state = saved.items.map(item => Object.assign({}, item, { _dirty: false }));
+                state = saved.items.map(item => Object.assign({}, item, { _dirty: false, _original: {...item} }));
+                deletedRows = 0;
                 dirty = false;
                 editVersion += 1;
                 renderTable();
@@ -562,6 +609,8 @@
 
     // ---------- Add row ----------
     addRowBtn.addEventListener('click', () => {
+        searchInput.value = '';
+        unpricedFilter.checked = false;
         state.push({ provider: '', model: '', input_rate: 0, output_rate: 0, _dirty: true });
         markDirty();
         renderTable();
@@ -627,6 +676,10 @@
         const windowX = window.scrollX;
         const windowY = window.scrollY;
         toastStatus.rerender();
+        updateChangedCount();
+        document.querySelectorAll('.pricing-old-rate[data-rate]').forEach(node => {
+            node.textContent = i18n.t('pricing:editor.previousRate', {rate: node.dataset.rate});
+        });
         renderCalculationResult();
         tableBody.querySelectorAll('[data-operation-index]').forEach((node) => {
             appendOperationNotes(node, state[Number(node.dataset.operationIndex)]);
@@ -637,7 +690,13 @@
         window.requestAnimationFrame(() => window.scrollTo(windowX, windowY));
     }
 
+    [calcModelSel, calcPromptInput, calcCompletionInput].forEach(input => input.addEventListener('input', invalidateCalculation));
+    searchInput.addEventListener('input', renderTable);
+    unpricedFilter.addEventListener('change', renderTable);
+
     calcBtn.addEventListener('click', async () => {
+        invalidateCalculation();
+        const requestVersion = calculationVersion;
         const key = calcModelSel.value;
         if (!key) {
             publishStatus({key: 'pricing:status.selectModel'}, true);
@@ -665,6 +724,7 @@
                     completion_tokens: completionTokens,
                 }),
             });
+            if (requestVersion !== calculationVersion) return;
             if (!resp.ok) {
                 await showResponseError(resp);
                 calculationSnapshot = null;
@@ -672,6 +732,7 @@
                 return;
             }
             const data = await resp.json();
+            if (requestVersion !== calculationVersion) return;
             calculationSnapshot = {
                 provider,
                 model,
@@ -681,6 +742,7 @@
             };
             renderCalculationResult();
         } catch (err) {
+            if (requestVersion !== calculationVersion) return;
             showNetworkError(err);
             calculationSnapshot = null;
             renderCalculationResult();
@@ -697,6 +759,12 @@
         detailModel.textContent = item.model || '—';
         detailInputRate.value = item.input_rate !== undefined ? item.input_rate : '';
         detailOutputRate.value = item.output_rate !== undefined ? item.output_rate : '';
+        updateDetailOldRates(item);
+    }
+
+    function updateDetailOldRates(item) {
+        showPreviousRate(detailOldInput, item, 'input_rate');
+        showPreviousRate(detailOldOutput, item, 'output_rate');
     }
 
     function openDetailSheet(idx) {
@@ -712,10 +780,10 @@
     }
 
     function applyDetailRate(field, input) {
-        const val = input.value === '' ? Number.NaN : Number(input.value);
-        state[detailIdx][field] = val;
-        state[detailIdx]._dirty = true;
-        markDirty();
+        const item = state[detailIdx];
+        item[field] = input.valueAsNumber;
+        markDirty(item);
+        updateDetailOldRates(item);
         renderTable();
     }
 

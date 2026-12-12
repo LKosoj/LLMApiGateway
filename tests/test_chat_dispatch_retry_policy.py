@@ -218,3 +218,38 @@ def test_sleep_unless_client_disconnected_slices_and_reports() -> None:
     sleep = AsyncMock()
     assert run_async(_sleep_unless_client_disconnected(request, 1.2, sleep=sleep)) is True
     sleep.assert_awaited_once_with(0.5)
+
+
+def test_sub_provider_retry_skips_non_retryable_and_respects_budget() -> None:
+    scenario, calls, _ = _run_rule(
+        [(None, RequestErrorDetail("missing", status_code=404)),
+         (None, RequestErrorDetail("busy", status_code=503)), (_SUCCESS, None)],
+        {"providers_order": ["sub1", "sub2"], "use_provider_order_as_fallback": True, "retry_count": 1},
+        total_attempts_budget=3,
+    )
+    response, error, _ = run_async(scenario())
+    assert error is None and response is not None
+    assert [call["provider"]["order"] for call in calls] == [["sub1"], ["sub2"], ["sub2"]]
+
+
+def test_provider_order_without_fallback_keeps_full_order_on_retry() -> None:
+    scenario, calls, _ = _run_rule(
+        [(None, RequestErrorDetail("busy", status_code=503)), (_SUCCESS, None)],
+        {"providers_order": ["sub1", "sub2"], "use_provider_order_as_fallback": False, "retry_count": 1},
+        total_attempts_budget=3,
+    )
+    response, error, _ = run_async(scenario())
+    assert error is None and response is not None
+    assert [call["provider"]["order"] for call in calls] == [["sub1", "sub2"]] * 2
+
+
+def test_sub_provider_retry_respects_exhausted_budget() -> None:
+    scenario, calls, _ = _run_rule(
+        [(None, RequestErrorDetail("missing", status_code=404)),
+         (None, RequestErrorDetail("busy", status_code=503))],
+        {"providers_order": ["sub1", "sub2"], "use_provider_order_as_fallback": True, "retry_count": 1},
+        total_attempts_budget=2,
+    )
+    response, error, _ = run_async(scenario())
+    assert response is None and error
+    assert [call["provider"]["order"] for call in calls] == [["sub1"], ["sub2"]]

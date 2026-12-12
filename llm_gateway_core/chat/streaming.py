@@ -14,11 +14,12 @@ from ..services.chat_accounting import (
     ChatTerminalObservation,
     build_direct_chat_terminal_observation,
 )
+from ..services.operation_accounting import _strict_token
 from ..services.request_handler import (
     LocalStreamObservationError,
     replace_streaming_response_body,
 )
-from ..services.stream_observation import SSEEvent, SSEFramer, parse_sse_json
+from ..services.stream_observation import STREAM_EVENT_MAX_BYTES, SSEEvent, SSEEventTooLarge, SSEFramer, parse_sse_json
 from ..utils.text_sanitize import sanitize_payload
 from ..utils.usage_tracking import ModelCostRates, estimate_token_count, extract_tokens_usage
 from .accounting import (
@@ -100,7 +101,7 @@ async def detect_upstream_provider_error_stream(
         raise LocalStreamObservationError("stream_event_limit_required")
     source_iterator = response.body_iterator
     buffered_chunks: list[object] = []
-    framer = SSEFramer()
+    framer = SSEFramer(max_event_bytes=max_buffered_bytes)
     text_parts: list[str] = []
     completion_tokens: object = None
     incompatible_output = False
@@ -156,6 +157,17 @@ async def detect_upstream_provider_error_stream(
                 if isinstance(content, str):
                     text_parts.append(content)
 
+    def overflow():
+        logger.warning(
+            "Upstream-error probe buffer exceeded %s bytes for model '%s'; failing the attempt.",
+            max_buffered_bytes,
+            provider_model,
+        )
+        return response, ModelBehaviorFailureDetail(
+            "Upstream stream stayed ambiguous beyond the probe buffer limit.",
+            behavior_class="stream_probe_overflow",
+        )
+
     async def replay_buffered_and_source():
         for chunk in buffered_chunks:
             yield chunk
@@ -170,7 +182,10 @@ async def detect_upstream_provider_error_stream(
                 replay_buffered_and_source(),
             ), None
         buffered_bytes += len(chunk)
-        inspect_events(framer.feed(chunk).events)
+        try:
+            inspect_events(framer.feed(chunk).events)
+        except SSEEventTooLarge:
+            return overflow()
         if incompatible_output:
             return replace_streaming_response_body(
                 response,
@@ -186,15 +201,7 @@ async def detect_upstream_provider_error_stream(
                 replay_buffered_and_source(),
             ), None
         if buffered_bytes > max_buffered_bytes:
-            logger.warning(
-                "Upstream-error probe buffer exceeded %s bytes for model '%s'; failing the attempt.",
-                max_buffered_bytes,
-                provider_model,
-            )
-            return response, ModelBehaviorFailureDetail(
-                "Upstream stream stayed ambiguous beyond the probe buffer limit.",
-                behavior_class="stream_probe_overflow",
-            )
+            return overflow()
 
     inspect_events(framer.finish().events)
     text_content = "".join(text_parts)
@@ -270,6 +277,7 @@ async def buffer_stream_for_validation(
     *,
     is_anthropic_provider: bool,
     max_buffered_bytes: int,
+    max_event_bytes: int = STREAM_EVENT_MAX_BYTES,
 ) -> tuple[StreamingResponse, str | None, ModelBehaviorFailureDetail | None, bool]:
     """Read the whole upstream stream into memory before anything is forwarded.
 
@@ -284,7 +292,7 @@ async def buffer_stream_for_validation(
     """
     source_iterator = response.body_iterator
     buffered_chunks: list[object] = []
-    framer = SSEFramer()
+    framer = SSEFramer(max_event_bytes=max_event_bytes)
     text_parts: list[str] = []
     has_tool_call = False
     saw_done = False
@@ -372,6 +380,7 @@ async def detect_leading_ideograph_stream(
     response: StreamingResponse,
     *,
     is_anthropic_provider: bool,
+    max_event_bytes: int = STREAM_EVENT_MAX_BYTES,
 ) -> tuple[StreamingResponse, ModelBehaviorFailureDetail | None]:
     """Reject a chat stream for an ideograph or a mixed-alphabet word.
 
@@ -385,7 +394,7 @@ async def detect_leading_ideograph_stream(
     source_iterator = response.body_iterator
     buffered_chunks: list[object] = []
     scanner = MixedScriptWordScanner()
-    framer = SSEFramer()
+    framer = SSEFramer(max_event_bytes=max_event_bytes)
     scan_broken = False
 
     def feed_chunk(chunk: bytes) -> bool:
@@ -1263,10 +1272,14 @@ class _DirectChatStreamObservationBuilder:
             if not self._anthropic_usage and not self._completion_text_parts:
                 return None
             partial_usage = dict(self._anthropic_usage)
-            if not partial_usage.get("input_tokens"):
+            if "input_tokens" not in partial_usage:
                 estimated_prompt = self._resolve_estimated_prompt_tokens()
                 if estimated_prompt:
-                    partial_usage["input_tokens"] = estimated_prompt
+                    partial_usage["input_tokens"] = max(
+                        0, estimated_prompt
+                        - _strict_token(partial_usage.get("cache_read_input_tokens", 0))
+                        - _strict_token(partial_usage.get("cache_creation_input_tokens", 0)),
+                    )
             output_tokens = partial_usage.get("output_tokens")
             if not output_tokens and self._completion_text_parts:
                 partial_usage["output_tokens"] = estimate_token_count(

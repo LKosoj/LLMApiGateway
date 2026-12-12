@@ -469,6 +469,21 @@ class PdfConversionApiTests(unittest.TestCase):
         self.assertEqual((row["status"], row["status_error"]), ("failed", "bad scan"))
         self.assertIsNotNone(row["status_updated_at"])
 
+    def test_pdf_poll_rejects_mismatched_id_before_recording_status(self):
+        for status in ("failed", "running", "completed"):
+            with self.subTest(status=status):
+                downstream = _FakeDownstreamResponse({"id": "other", "status": status})
+                with self._client(downstream) as (client, _dispatcher, _http):
+                    services = client.app.state.services
+                    self._seed_master_job(client, "job-3")
+                    response = client.get(
+                        "/v1/pdf/jobs/job-3", params={"model": "gateway/pdf-converter"},
+                        headers={"Authorization": "Bearer test-gateway-key"},
+                    )
+                    rows = client.portal.call(services.pdf_jobs_db.list_recent, 10)
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(next(row for row in rows if row["job_id"] == "job-3")["status"], "unknown")
+
     def test_pdf_job_creation_records_initial_state(self):
         downstream = _FakeDownstreamResponse({"id": "job-new", "status": "queued"})
 

@@ -26,7 +26,7 @@ Use it with code agents like Cline, RooCode, or even with your applications as a
 - **Model Rotation**: Optionally rotates through available models for each API key, distributing load and cost across providers.
 - **Flexible Configuration**: Configure fallback sequences and rotation settings per model.
 - **Custom LLM Parameters**: Configure custom request parameters for any LLM model.
-- **Usage Statistics**: Track the cost and consumption of tokens per hour, day, week, or month. A separate `cost_saved` column aggregates prompt-caching savings — if upstream reports `usage.cost_saved`/`saved_cost` the value is used verbatim; otherwise the gateway computes a conservative estimate from `cached_tokens` and the implied per-prompt-token rate.
+- **Usage Statistics**: Track the cost and consumption of tokens per hour, day, week, or month. A separate `cost_saved` column aggregates prompt-caching savings — the gateway uses `usage.cost_saved` first and then `usage.saved_cost`, preserving an explicit zero. If both are missing, it multiplies the number of cached tokens by the discount per input token. Estimated savings are zero without a separate cache rate.
 - **Token estimation on stream interruption**: when a provider does not return a terminal `usage` block (stream cancelled client-side, timeout, etc.), the gateway estimates `prompt_tokens`/`completion_tokens`/`reasoning_tokens` locally via `tiktoken` and stamps the DB record with `is_estimated=1`. In the UI, estimated records show a `≈` marker in the `Estimated` column.
 - **Retry-After + jitter**: retry logic honors the downstream `Retry-After` header (delta-seconds or HTTP-date, clamped to 120s); otherwise it applies ±25% jitter to the configured `retry_delay` to smooth out thundering-herd effects during simultaneous failures.
 - **When not to retry**: if `Retry-After` exceeds 10 seconds, the gateway does not wait and moves straight to the next model in the chain. Responses `400`, `401`, `403`, `404`, `422` are not retried on the same model (the rate-limit key switch and the `tool_choice` downgrade still run first); with `use_provider_order_as_fallback` the gateway moves on to the next sub-provider. If the client disconnects during the pause between retries, the chain stops without further attempts (status `499`).
@@ -347,6 +347,8 @@ Virtual-key holders that log in via the UI see **Docs**, **Usage Statistics** fi
 
 On `/v1/ui/api-keys`, the master admin manages virtual keys and their limits. The key table loads independently from the model catalog: `/v1/models` is requested only when Create/Edit is opened for the first time and is cached until the page is reloaded. If loading fails, the dialog shows an explicit retry action, while saved `allowed_models` entries that are no longer present in the catalog remain editable and are not lost on save. The key table can be filtered by name/ID with the search field and sorted by name, creation date, or last used. Master usage statistics are available as a global overview on `/v1/ui/usage-stats`; the master per-key usage filter is not applied.
 
+The save button indicates when a request is in progress. If you close the dialog after submitting a new key, the list still updates when creation succeeds. Open the key for editing to see its full value.
+
 CRUD over virtual keys is available through the master-only Admin API:
 - `GET /v1/admin/api-keys` — list every key together with its `api_key`, `spent_usd`, `last_used_at`, `budget_period`, `budget_reset_at`.
 - `POST /v1/admin/api-keys` — create a new key; accepts the optional `budget_period` field (`none`/`daily`/`monthly`); the response contains `api_key`, `budget_period`, and `budget_reset_at`. In the Web UI, the key list stays masked, while the edit modal shows the full key to the master admin.
@@ -430,6 +432,8 @@ The page `/v1/ui/pricing` is accessible to the master key only and lets you mana
 
 **Editor section** shows a table (provider, model, input rate, output rate) with in-cell editing. «Add Row» appends a new row, «Delete» removes it, «Save Changes» writes the full list to `providers.json` via a PUT request. Modified rows are highlighted. Writes are atomic; if the file contained JSON5 comments they are backed up before overwrite. At widths up to and including 768 pixels, each model has its own card showing both rates and controls to open the rate editor or delete the row.
 
+Search by model or provider and combine the search with the unpriced filter. The editor keeps its actions visible while you scroll and shows the previous rate alongside each edited rate. The change count includes deletions. Saving applies all changes, including those hidden by filters.
+
 The table shows not only models explicitly listed in `providers.json`, but every model actually used by the running configuration (`models_fallback_rules.json`, `models_operation_rules.json`, `models_fusion_rules.json`, `models_router_rules.json`) that has no price yet. Each row carries a `source` status:
 - `configured` — the price is explicitly set in `providers.json` (an editable row, same as before);
 - `openrouter_autofill` — an `openrouter` model found in the OpenRouter catalog (`/api/v1/models`); the price is auto-filled and written to `providers.json` (shown with an «Auto-filled from OpenRouter» badge, and the row stays editable);
@@ -439,7 +443,7 @@ The table shows not only models explicitly listed in `providers.json`, but every
 
 Autofill runs on every `GET /v1/admin/pricing` request: whenever prices are found for used `openrouter` models, they are atomically (CAS, revision-checked) appended to `providers.json`, without removing already-configured prices for other providers.
 
-**Calculator section** — select a model from the drop-down, enter prompt and completion token counts, click «Calculate». The server returns the exact cost in USD with 6 decimal places along with the current model rates.
+**Calculator section** — select a model from the drop-down, enter prompt and completion token counts, click «Calculate». The server returns the exact cost in USD with 6 decimal places along with the current model rates. The calculator uses saved rates. Changing the model or token counts, saving rates or reloading them clears the previous result. Click Calculate again for a new estimate.
 Token counts must be non-negative integers. Entering `1e6` means one million tokens.
 
 Rates are stored under the `models` key of each provider in `providers.json`:

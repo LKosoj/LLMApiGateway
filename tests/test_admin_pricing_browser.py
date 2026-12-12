@@ -598,6 +598,8 @@ def test_pricing_locale_rerender_preserves_state_and_inflight_requests(
                     conflict: document.querySelector('#pricingConflictState'),
                 };
                 tableWrap.scrollLeft = 120;
+                // Measure the locale change after the initial scroll and focus have settled.
+                document.documentElement.style.scrollBehavior = 'auto';
                 window.scrollTo(0, document.body.scrollHeight);
                 modelInput.focus();
                 modelInput.setSelectionRange(1, 3);
@@ -829,5 +831,39 @@ def test_calculator_accepts_exponent_and_rejects_invalid_tokens(browser: Browser
         page.locator('#calcPromptTokens').fill('')
         page.locator('#calcBtn').click()
         expect(page.locator('#calcResult')).to_be_hidden()
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize('locale', ['ru', 'en'])
+def test_pricing_filters_and_saved_calculation(browser: Browser, pricing_server: tuple[str, Path], locale: str) -> None:
+    base_url, _ = pricing_server
+    context = browser.new_context(viewport={'width': 390, 'height': 800})
+    try:
+        page = _open_pricing(context, base_url)
+        page.evaluate('language => window.gatewayI18n.changeLanguage(language)', locale)
+        expect(page.locator('html')).to_have_attribute('lang', locale)
+        page.locator('#calcModel').select_option('primary::chat')
+        page.locator('#calcBtn').click()
+        expect(page.locator('#calcResult')).to_be_visible()
+        page.locator('#calcPromptTokens').fill('42')
+        expect(page.locator('#calcResult')).to_be_hidden()
+        _input_rate(page).fill('3')
+        expect(page.locator('#pricingTableBody .pricing-old-rate:visible')).to_have_count(1)
+        page.locator('#pricingTableBody .btn-expand').click()
+        expect(page.locator('#pricingDetailOldInput')).to_be_visible()
+        expect(page.locator('#pricingDetailOldInput')).to_contain_text('1')
+        page.locator('#pricingDetailClose').click()
+        expect(page.locator('#pricingChanged')).to_contain_text('1')
+        page.locator('#pricingSearch').fill('missing')
+        expect(page.locator('#pricingTableBody tr')).to_have_count(0)
+        page.locator('#saveBtn').click()
+        page.locator('#pricingSearch').fill('chat')
+        expect(_input_rate(page)).to_have_value('3')
+        expect(page.locator('#pricingChanged')).to_contain_text('0')
+        page.locator('#pricingUnpriced').check()
+        expect(page.locator('#pricingTableBody tr')).to_have_count(0)
+        page.locator('#addRowBtn').click()
+        expect(page.locator('#pricingTableBody tr')).to_have_count(2)
     finally:
         context.close()

@@ -1756,3 +1756,46 @@ def test_runner_kills_child_and_raises_job_timeout_when_job_exceeds_deadline() -
             await runner.aclose()
 
     run_async(scenario())
+
+
+def test_cancel_slot_acquisition_during_cleanup_returns_slot() -> None:
+    async def scenario():
+        runner = DeepResearchProcessRunner(capacity=1, admission_timeout_seconds=1)
+        runner._state = DeepResearchRunnerState.RUNNING
+        entered = asyncio.Event()
+        original_gather = asyncio.gather
+
+        async def paused_gather(*args, **kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+            return await original_gather(*args, **kwargs)
+
+        with patch.object(process_module.asyncio, "gather", paused_gather):
+            task = asyncio.create_task(runner._acquire_slot())
+            await entered.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert runner._semaphore._value == 1
+        await runner._acquire_slot()
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(runner._semaphore.acquire(), timeout=0.01)
+        runner._semaphore.release()
+
+    run_async(scenario())
+
+
+def test_cancel_slot_acquisition_before_slot_available_does_not_release() -> None:
+    async def scenario():
+        runner = DeepResearchProcessRunner(capacity=1, admission_timeout_seconds=1)
+        runner._state = DeepResearchRunnerState.RUNNING
+        await runner._semaphore.acquire()
+        task = asyncio.create_task(runner._acquire_slot())
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert runner._semaphore._value == 0
+        runner._semaphore.release()
+        assert runner._semaphore._value == 1
+    run_async(scenario())

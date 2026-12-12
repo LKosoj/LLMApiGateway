@@ -544,3 +544,42 @@ def test_mobile_key_cards_keep_data_and_actions(page: Page, server: str, locale:
     assert row.locator("td").nth(6).get_attribute("data-label") == ("Allowed Models" if locale == "en" else "Разрешённые модели")
     page.set_viewport_size({"width": 1280, "height": 844})
     assert page.locator(".keys-table").evaluate("el => getComputedStyle(el).display") == "table"
+
+
+def test_create_finishes_after_modal_reopened(page: Page, server: str) -> None:
+    created = {'done': False}
+
+    def api_keys_route(route) -> None:
+        if route.request.method == 'POST':
+            created['done'] = True
+            route.fulfill(status=201, json={'id': 101, 'name': 'first', 'api_key': 'secret'})
+        else:
+            keys = [{'id': 101, 'name': 'first', 'api_key': 'secret', 'disabled': False,
+                     'spent_usd': 0, 'budget_usd': None, 'rpm': None, 'tpm': None,
+                     'created_at': None, 'last_used_at': None}] if created['done'] else []
+            route.fulfill(status=200, json={'keys': keys})
+
+    _setup_session(page, server)
+    page.route(f'{server}/v1/admin/api-keys**', api_keys_route)
+    page.route(f'{server}/v1/models', lambda route: route.fulfill(status=200, json={'data': []}))
+    page.goto(f'{server}/v1/ui/api-keys')
+    page.evaluate('''() => {
+        const original = window.fetch;
+        window.fetch = async (...args) => {
+            const response = await original(...args);
+            if (args[1]?.method === 'POST' && String(args[0]).includes('/api-keys')) {
+                await new Promise(resolve => { window.releaseCreate = resolve; });
+            }
+            return response;
+        };
+    }''')
+    page.locator('#createKeyBtn').click()
+    page.locator('#fieldName').fill('first')
+    page.locator('#saveKeyBtn').click()
+    expect(page.locator('#saveKeyBtn')).to_be_disabled()
+    page.locator('#keyModal').press('Escape')
+    page.locator('#createKeyBtn').click()
+    page.locator('#fieldName').fill('second')
+    page.evaluate('window.releaseCreate()')
+    expect(page.locator('#fieldName')).to_have_value('second')
+    expect(page.locator('tr[data-key-id="101"]')).to_be_visible()

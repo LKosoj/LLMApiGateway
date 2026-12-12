@@ -405,16 +405,22 @@ class DeepResearchProcessRunner:
         acquire = asyncio.create_task(self._semaphore.acquire())
         closed = asyncio.create_task(self._closed_event.wait())
         try:
-            done, _pending = await asyncio.wait(
-                {acquire, closed},
-                timeout=self._admission_timeout_seconds,
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            if closed in done or self._state is not DeepResearchRunnerState.RUNNING:
-                raise DeepResearchProcessClosed()
-            if acquire not in done:
-                raise DeepResearchAdmissionTimeout()
-            await acquire
+            try:
+                done, _pending = await asyncio.wait(
+                    {acquire, closed},
+                    timeout=self._admission_timeout_seconds,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if closed in done or self._state is not DeepResearchRunnerState.RUNNING:
+                    raise DeepResearchProcessClosed()
+                if acquire not in done:
+                    raise DeepResearchAdmissionTimeout()
+                await acquire
+            finally:
+                for task in (acquire, closed):
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(acquire, closed, return_exceptions=True)
         except BaseException:
             if (
                 acquire.done()
@@ -423,11 +429,6 @@ class DeepResearchProcessRunner:
             ):
                 self._semaphore.release()
             raise
-        finally:
-            for task in (acquire, closed):
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(acquire, closed, return_exceptions=True)
 
 
 async def _serve_job_callbacks(

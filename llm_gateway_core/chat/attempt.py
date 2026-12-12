@@ -59,7 +59,7 @@ from ..services.request_handler import (
     SECURITY_HEADER_NAMES,
     normalize_retry_settings,
 )
-from ..services.stream_observation import StreamObservationCapacity
+from ..services.stream_observation import STREAM_EVENT_MAX_BYTES, StreamObservationCapacity
 from ..services.upstream_latency_stats import UpstreamLatencyStats
 from ..services.upstream_routing_state import (
     CircuitBreakerSettings,
@@ -382,6 +382,7 @@ class FallbackAttempt:
                 response_data,
                 is_anthropic_provider=self.target.is_anthropic_provider,
                 max_buffered_bytes=RESPONSE_SCHEMA_STREAM_MAX_BYTES,
+                max_event_bytes=self._context.stream_event_max_bytes or STREAM_EVENT_MAX_BYTES,
             )
             if error_detail is None:
                 error_detail = await self._validate_schema_text(
@@ -872,7 +873,9 @@ class FallbackAttempt:
         if response_data is not None and error_detail is None and target.is_responses_provider:
             if ctx.is_streaming:
                 try:
-                    response_data = responses_stream_to_chat(response_data, ctx.provider_model)
+                    response_data = responses_stream_to_chat(
+                        response_data, ctx.provider_model, max_event_bytes=ctx.stream_event_max_bytes or STREAM_EVENT_MAX_BYTES
+                    )
                 except BaseException:
                     await self._close_stream_after_postprocess_failure(response_data)
                     raise
@@ -928,6 +931,7 @@ class FallbackAttempt:
             is_streaming=ctx.is_streaming,
             is_anthropic_provider=target.is_anthropic_provider,
             close_stream=self._close_stream_after_postprocess_failure,
+            max_event_bytes=ctx.stream_event_max_bytes or STREAM_EVENT_MAX_BYTES,
         )
 
         if (
@@ -1589,6 +1593,7 @@ class FallbackAttempt:
         target = self.target
         state = self._state
         remaining_attempts = ctx.retry_count
+        excluded_subproviders: set[str] = set()
         while remaining_attempts >= 0:
             if self._budget_exhausted():
                 self._hooks.logging.warning(
@@ -1608,7 +1613,7 @@ class FallbackAttempt:
             ):
                 outcome = await self._run_plain_round()
             else:
-                outcome = await self._run_subprovider_sweep()
+                outcome = await self._run_subprovider_sweep(excluded_subproviders)
             if isinstance(outcome, tuple):
                 return outcome
             if outcome == "retry_immediately":
@@ -1651,7 +1656,7 @@ class FallbackAttempt:
             return "retry_immediately"
         return "wait"
 
-    async def _run_subprovider_sweep(self) -> AttemptResult | _RoundOutcome:
+    async def _run_subprovider_sweep(self, excluded_subproviders: set[str]) -> AttemptResult | _RoundOutcome:
         """Try every sub-provider in order; ``"stop"`` means no local re-sweep."""
         ctx = self._context
         state = self._state
@@ -1664,6 +1669,8 @@ class FallbackAttempt:
 
         sweep_has_retryable_failure = False
         for sub_provider in ctx.subproviders_ordering:
+            if sub_provider in excluded_subproviders:
+                continue
             if self._budget_exhausted():
                 self._hooks.logging.warning(
                     "Chain-wide attempt budget (%s) exhausted before sub-provider '%s' for model '%s'.",
@@ -1701,6 +1708,7 @@ class FallbackAttempt:
                     return None, result_val, state.attempt_number
                 if action == "no_retry":
                     # Move on to the next sub-provider; this one would fail the same way.
+                    excluded_subproviders.add(sub_provider)
                     break
                 state.last_attempt_error_detail = result_val
                 if action == "retry_immediately":

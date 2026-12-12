@@ -731,6 +731,8 @@ async def get_pdf_job(job_id: str, model: str, request: Request):
             parsed_response = _parse_json_response_body(response_body)
             response = JSONResponse(content=parsed_response, status_code=status_code)
             if 200 <= status_code < 300:
+                if isinstance(parsed_response, Mapping) and "id" in parsed_response:
+                    _terminal_pdf_job_id(parsed_response, expected_job_id=job_id)
                 await _record_pdf_job_status(request, route.provider, job_id, parsed_response)
             return await _finalize_pdf_job_response(
                 owner,

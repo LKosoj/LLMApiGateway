@@ -326,10 +326,13 @@ def _strict_token_usage(
         )
     prompt_details = _details(usage, "prompt_tokens_details")
     completion_details = _details(usage, "completion_tokens_details")
+    input_details = _details(usage, "input_tokens_details")
+    output_details = _details(usage, "output_tokens_details")
     cached_candidates: list[int] = []
     for mapping, key in (
         (usage, "cached_tokens"),
         (prompt_details, "cached_tokens"),
+        (input_details, "cached_tokens"),
     ):
         if key in mapping:
             cached_candidates.append(_strict_token(mapping[key]))
@@ -345,6 +348,7 @@ def _strict_token_usage(
     for mapping, key in (
         (usage, "reasoning_tokens"),
         (completion_details, "reasoning_tokens"),
+        (output_details, "reasoning_tokens"),
     ):
         if key in mapping:
             reasoning_candidates.append(_strict_token(mapping[key]))
@@ -405,6 +409,8 @@ def _strict_diagnostics(
     usage = usage or {}
     cost_saved = 0.0
     cost_saved_value = usage.get("cost_saved")
+    if cost_saved_value is None:
+        cost_saved_value = usage.get("saved_cost")
     if cost_saved_value is not None:
         value = cost_saved_value
         if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -524,6 +530,17 @@ def _build_token_model_component(
         usage_payload,
         duration_ms=duration_ms,
     )
+    if usage_payload.get("cost_saved") is None and usage_payload.get("saved_cost") is None:
+        rates = cost_rate_registry.get((provider, model))
+        if isinstance(rates, ModelCostRates) and rates.cached_input_rate is not None:
+            regular_cost = calculate_model_cost_usd(
+                prompt_tokens=prompt, completion_tokens=completion, rates=rates,
+            )
+            cached_cost = calculate_model_cost_usd(
+                prompt_tokens=prompt, completion_tokens=completion, cached_tokens=cached, rates=rates,
+            )
+            if regular_cost is not None and cached_cost is not None:
+                cost_saved = max(0.0, regular_cost - cached_cost)
     return BillingComponent(
         provider=provider,
         model=model,

@@ -472,3 +472,22 @@
     margin-top: 2px;
     font-size: 12px;
 }
+
+.pricing-section-header { position: sticky; top: 0; z-index: 2; background: var(--bg-elevated); padding: 8px 0; }
+.pricing-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
+.pricing-old-rate:not([hidden]) { display: block; font-size: 12px; color: var(--text-muted); }
+.pricing-filters input[type="search"] {
+    width: 280px;
+    max-width: 100%;
+    box-sizing: border-box;
+    padding: 5px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    color: var(--text-strong);
+    font: inherit;
+}
+@media (max-width: 640px) {
+    .pricing-section-header h2 { padding-left: 48px; }
+    .pricing-table input, .pricing-table button { scroll-margin-top: 180px; }
+}

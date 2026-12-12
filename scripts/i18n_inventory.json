@@ -411,7 +411,7 @@
       "page": "pricing",
       "file": "static/pricing.js",
       "kind": "js-sink",
-      "line": 615,
+      "line": 664,
       "column": 13,
       "text": "USD",
       "classification": "protocol"
