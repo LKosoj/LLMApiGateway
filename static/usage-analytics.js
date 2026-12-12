@@ -668,6 +668,10 @@
 
     function bindEvents() {
         state.els.refresh.addEventListener("click", () => void loadAnalytics());
+        state.els.filtersToggle.addEventListener("click", () => {
+            const expanded = state.els.filters.classList.toggle("expanded");
+            state.els.filtersToggle.setAttribute("aria-expanded", String(expanded));
+        });
         state.els.keyScope.addEventListener("change", () => void loadAnalytics());
         [
             state.els.range,
@@ -695,6 +699,7 @@
         if (state.initialized) return;
         state.els = {
             filters: document.getElementById("analyticsFilters"),
+            filtersToggle: document.getElementById("analyticsFiltersToggle"),
             range: document.getElementById("analyticsRange"),
             bucket: document.getElementById("analyticsBucket"),
             keyScope: document.getElementById("analyticsKeyScope"),

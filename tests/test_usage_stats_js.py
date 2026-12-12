@@ -147,7 +147,7 @@ def test_usage_stats_html_contains_analytics_dashboard_tab():
     )
     assert 'id="analyticsKeyTable"' in html
     assert 'id="analyticsRecentTable"' in html
-    assert '<label data-master-only hidden>' in html
+    assert '<label class="analytics-extra-filter" data-master-only hidden>' in html
     assert '<section class="analytics-panel" data-master-only' in html
 
 

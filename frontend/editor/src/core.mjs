@@ -22,7 +22,7 @@ const safeFields = new Set(`
     max_concurrency cost input_rate output_rate max_tokens timeout transcription_model diarization_model
     voice_input voices_target_path panel main_model judge_model reserve include_details_default
     web_tools search_model read_model max_tool_calls max_iterations max_results targets selector_model
-    routing_policy gateway_model index description cost_hint
+    routing_policy gateway_model index description cost_hint query_model fast_model smart_model cost_calculator rate_usd unit
 `.trim().split(/\s+/));
 
 export function summarizeChanges(before, after) {
@@ -37,6 +37,20 @@ export function summarizeChanges(before, after) {
         }
         if (oldValue && newValue && typeof oldValue === 'object' && typeof newValue === 'object'
             && Array.isArray(oldValue) === Array.isArray(newValue)) {
+            if (Array.isArray(oldValue) && [...oldValue, ...newValue].every(item =>
+                item && typeof item.gateway_model_name === 'string')) {
+                const oldNames = oldValue.map(item => item.gateway_model_name);
+                const newNames = newValue.map(item => item.gateway_model_name);
+                const names = new Set([...oldNames, ...newNames]);
+                if (oldNames.length === newNames.length && oldNames.every(name => newNames.includes(name))
+                    && JSON.stringify(oldNames) !== JSON.stringify(newNames)) changes.changed.push(path);
+                for (const name of names) {
+                    const oldIndex = oldValue.findIndex(item => item.gateway_model_name === name);
+                    const newIndex = newValue.findIndex(item => item.gateway_model_name === name);
+                    walk(oldValue[oldIndex], newValue[newIndex], `${path}[${(newIndex < 0 ? oldIndex : newIndex) + 1}]`);
+                }
+                return;
+            }
             const keys = new Set([...Object.keys(oldValue), ...Object.keys(newValue)]);
             for (const key of keys) {
                 if (!Array.isArray(oldValue) && !safeFields.has(key)) {
@@ -53,6 +67,52 @@ export function summarizeChanges(before, after) {
     }
     walk(before, after, '');
     return changes;
+}
+
+// Values are shown only for explicitly selected, non-secret settings.
+const summaryValueFields = new Set(`retry_count retry_delay max_total_attempts rate_usd query_model
+    fast_model smart_model selector_model search_model read_model gateway_model_name model provider
+    transcription_model diarization_model gateway_model strategy`.split(/\s+/));
+
+export function summarizeSafeValues(before, after, translate) {
+    const result = [];
+    function walk(oldValue, newValue, model = '') {
+        if (JSON.stringify(oldValue) === JSON.stringify(newValue)) return;
+        if (!oldValue || !newValue || typeof oldValue !== 'object' || typeof newValue !== 'object'
+            || Array.isArray(oldValue) !== Array.isArray(newValue)) return;
+        if (Array.isArray(oldValue) && [...oldValue, ...newValue].every(item =>
+            item && typeof item.gateway_model_name === 'string')) {
+            const oldNames = oldValue.map(item => item.gateway_model_name);
+            const newNames = newValue.map(item => item.gateway_model_name);
+            if (oldNames.length === newNames.length && oldNames.every(name => newNames.includes(name))
+                && JSON.stringify(oldNames) !== JSON.stringify(newNames)) {
+                result.push(`${translate('editor:summaryFields.modelOrder')}: ${oldNames.join(', ')} → ${newNames.join(', ')}`);
+            }
+            for (const item of oldValue) {
+                const match = newValue.find(candidate => candidate.gateway_model_name === item.gateway_model_name);
+                if (match) walk(item, match, item.gateway_model_name);
+            }
+            return;
+        }
+        const name = newValue.gateway_model_name || oldValue.gateway_model_name || model;
+        for (const key of new Set([...Object.keys(oldValue), ...Object.keys(newValue)])) {
+            if (opaqueFields.has(key)) continue;
+            const oldItem = oldValue[key], newItem = newValue[key];
+            if (key === 'cost_calculator' && (!oldItem || !newItem)) {
+                const format = value => value === undefined ? '—' : String(value);
+                result.push(`${name ? `${name}: ` : ''}${translate('editor:summaryFields.rate_usd')}: ${format(oldItem?.rate_usd)} → ${format(newItem?.rate_usd)}`);
+            } else if (summaryValueFields.has(key) && JSON.stringify(oldItem) !== JSON.stringify(newItem)
+                && [oldItem, newItem].every(value => value === undefined || value === null
+                    || typeof value === 'string' || typeof value === 'number')) {
+                const format = value => value === undefined || value === null || value === '' ? '—' : String(value);
+                result.push(`${name ? `${name}: ` : ''}${translate(`editor:summaryFields.${key}`)}: ${format(oldItem)} → ${format(newItem)}`);
+            } else if (safeFields.has(key) || Array.isArray(oldValue)) {
+                walk(oldItem, newItem, name);
+            }
+        }
+    }
+    walk(before, after);
+    return result;
 }
 
 // Read only model and route identifiers, never secret configuration values.
@@ -1145,6 +1205,9 @@ export function registerCore(ctx) {
         } else {
             ctx.elements.saveButton.disabled = !ctx.state.documentBases.get(documentName) || !isActiveEditorLoaded();
         }
+        if (document.querySelector(`#editor-container-${ctx.state.activeEditor} .cost-calculator-rate-input[aria-invalid="true"]`)) {
+            ctx.elements.saveButton.disabled = true;
+        }
         syncInteractionLock();
         updateDirtyIndicator();
     }
@@ -1177,9 +1240,20 @@ export function registerCore(ctx) {
                 const before = JSON.parse(original);
                 const after = JSON.parse(current());
                 changes = summarizeChanges(before, after);
+                for (const kind of Object.keys(changes)) {
+                    changes[kind] = changes[kind].filter(path => {
+                        const field = path.split('.').at(-1);
+                        return !summaryValueFields.has(field) && field !== 'cost_calculator'
+                            && !(kind === 'changed' && Array.isArray(before[path]) && Array.isArray(after[path])
+                                && before[path].every(item => item?.gateway_model_name) && after[path].every(item => item?.gateway_model_name))
+                            && !/^(?:rules|embeddings|decisions|rerank|images_generations|images_edits|videos_generations|audio_transcriptions|audio_speech|audio_diarizations|audio_speaker_transcriptions|pdf_conversions|web_search|web_read|web_research|web_deep_research)\[\d+\]$/.test(path);
+                    });
+                }
+                const details = summarizeSafeValues(before, after, key => gatewayI18n.t(key));
+                if (details.length) changes.changed.push(...details);
                 const models = summarizeAffectedModels(before, after);
                 for (const kind of Object.keys(changes)) {
-                    if (models[kind].length) changes[kind].push(`${gatewayI18n.t('editor:changeSummary.models')}: ${models[kind].join(', ')}`);
+                    if (models[kind].length) changes[kind].push(`${gatewayI18n.t('editor:changeSummary.models')} (${models[kind].length}): ${models[kind].join(', ')}`);
                 }
             } catch (error) {
                 if (ctx.state.activeEditor !== 'model-rules') throw error;
@@ -1454,6 +1528,11 @@ export function registerCore(ctx) {
     function createOperationCostCalculatorField(initialData = {}) {
         const rateInput = createNumberInput('cost-calculator-rate-input', '0.1');
         rateInput.step = 'any';
+        rateInput.addEventListener('input', () => {
+            const invalid = rateInput.validity.badInput || rateInput.validity.rangeUnderflow;
+            rateInput.setAttribute('aria-invalid', String(invalid));
+            updateSaveButtonDisabledState();
+        });
         const configuredRate = initialData.cost_calculator?.rate_usd;
         if (configuredRate !== undefined && configuredRate !== null) {
             rateInput.value = String(configuredRate);
@@ -1472,6 +1551,9 @@ export function registerCore(ctx) {
 
     function applyOperationCostCalculator(payload, ruleCard) {
         const rateInput = ruleCard.querySelector('.cost-calculator-rate-input');
+        if (rateInput?.validity?.badInput) {
+            throw new LocalizedUiError('editor:errors.costRate');
+        }
         const rawRate = rateInput?.value.trim() || '';
         if (!rawRate) {
             return payload;

@@ -913,3 +913,7 @@ h1 {
     color: var(--text-strong);
     text-decoration: underline;
 }
+
+.ov-load-errors { display: block; }
+.ov-load-errors > summary { cursor: pointer; }
+.ov-load-errors > .ov-banner { margin-top: 8px; }

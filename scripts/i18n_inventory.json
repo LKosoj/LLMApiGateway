@@ -3399,7 +3399,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 304,
+      "line": 301,
       "column": 141,
       "text": "/v1/web/search",
       "classification": "protocol"
@@ -3408,7 +3408,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 305,
+      "line": 302,
       "column": 268,
       "text": ".env",
       "classification": "protocol"
@@ -3417,7 +3417,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 305,
+      "line": 302,
       "column": 287,
       "text": "PROXY_URL",
       "classification": "protocol"
@@ -3426,7 +3426,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 305,
+      "line": 302,
       "column": 312,
       "text": "TAVILY_API_KEY",
       "classification": "protocol"
@@ -3435,7 +3435,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 305,
+      "line": 302,
       "column": 342,
       "text": "JINA_API_KEY",
       "classification": "protocol"
@@ -3444,7 +3444,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 305,
+      "line": 302,
       "column": 370,
       "text": "ZAI_API_KEY",
       "classification": "protocol"
@@ -3453,7 +3453,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 319,
+      "line": 316,
       "column": 139,
       "text": "/v1/web/read",
       "classification": "protocol"
@@ -3462,7 +3462,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 320,
+      "line": 317,
       "column": 318,
       "text": "PROXY_URL",
       "classification": "protocol"
@@ -3471,7 +3471,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 320,
+      "line": 317,
       "column": 343,
       "text": "TAVILY_API_KEY",
       "classification": "protocol"
@@ -3480,7 +3480,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 320,
+      "line": 317,
       "column": 373,
       "text": "JINA_API_KEY",
       "classification": "protocol"
@@ -3489,7 +3489,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 320,
+      "line": 317,
       "column": 401,
       "text": "ZAI_API_KEY",
       "classification": "protocol"
@@ -3498,7 +3498,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 320,
+      "line": 317,
       "column": 428,
       "text": "FIRECRAWL_API_KEY",
       "classification": "protocol"
@@ -3507,7 +3507,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 320,
+      "line": 317,
       "column": 525,
       "text": ".env",
       "classification": "protocol"
@@ -3516,7 +3516,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 333,
+      "line": 330,
       "column": 135,
       "text": "/v1/web/research",
       "classification": "protocol"
@@ -3525,7 +3525,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 346,
+      "line": 343,
       "column": 144,
       "text": "/v1/web/deep-research",
       "classification": "protocol"
@@ -3534,7 +3534,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 347,
+      "line": 344,
       "column": 220,
       "text": "image_generation: true",
       "classification": "sample"
@@ -3543,7 +3543,7 @@
       "page": "rules-editor",
       "file": "static/rules-editor.html",
       "kind": "html-code",
-      "line": 469,
+      "line": 466,
       "column": 231,
       "text": "${VAR_NAME}",
       "classification": "sample"
@@ -3561,7 +3561,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-code",
-      "line": 78,
+      "line": 91,
       "column": 144,
       "text": "include_details",
       "classification": "code"
@@ -3570,7 +3570,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-attribute",
-      "line": 137,
+      "line": 150,
       "column": 83,
       "text": "latest EU AI Act updates",
       "classification": "sample"
@@ -3579,7 +3579,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 162,
+      "line": 175,
       "column": 54,
       "text": "markdown",
       "classification": "protocol"
@@ -3588,7 +3588,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 163,
+      "line": 176,
       "column": 50,
       "text": "text",
       "classification": "protocol"
@@ -3597,7 +3597,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-attribute",
-      "line": 174,
+      "line": 187,
       "column": 106,
       "text": "example.com, docs.example.com",
       "classification": "sample"
@@ -3606,7 +3606,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-attribute",
-      "line": 178,
+      "line": 191,
       "column": 106,
       "text": "spam.example",
       "classification": "sample"
@@ -3615,7 +3615,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-attribute",
-      "line": 197,
+      "line": 210,
       "column": 76,
       "text": "https://example.com/article",
       "classification": "sample"
@@ -3624,7 +3624,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 202,
+      "line": 215,
       "column": 59,
       "text": "markdown",
       "classification": "protocol"
@@ -3633,7 +3633,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 203,
+      "line": 216,
       "column": 46,
       "text": "text",
       "classification": "protocol"
@@ -3642,7 +3642,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-attribute",
-      "line": 232,
+      "line": 245,
       "column": 89,
       "text": "LLM gateway web search",
       "classification": "sample"
@@ -3651,7 +3651,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 247,
+      "line": 260,
       "column": 54,
       "text": "markdown",
       "classification": "protocol"
@@ -3660,7 +3660,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 248,
+      "line": 261,
       "column": 50,
       "text": "text",
       "classification": "protocol"
@@ -3669,7 +3669,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-attribute",
-      "line": 259,
+      "line": 272,
       "column": 112,
       "text": "example.com, docs.example.com",
       "classification": "sample"
@@ -3678,7 +3678,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-attribute",
-      "line": 263,
+      "line": 276,
       "column": 112,
       "text": "spam.example",
       "classification": "sample"
@@ -3687,7 +3687,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-attribute",
-      "line": 282,
+      "line": 295,
       "column": 107,
       "text": "https://example.com/article https://example.com/another",
       "classification": "sample"
@@ -3696,7 +3696,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 288,
+      "line": 301,
       "column": 63,
       "text": "markdown",
       "classification": "protocol"
@@ -3705,7 +3705,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 289,
+      "line": 302,
       "column": 50,
       "text": "text",
       "classification": "protocol"
@@ -3714,7 +3714,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 407,
+      "line": 420,
       "column": 48,
       "text": "ru",
       "classification": "protocol"
@@ -3723,7 +3723,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 408,
+      "line": 421,
       "column": 48,
       "text": "en",
       "classification": "protocol"
@@ -3732,7 +3732,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 409,
+      "line": 422,
       "column": 48,
       "text": "zh",
       "classification": "protocol"
@@ -3741,7 +3741,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 416,
+      "line": 429,
       "column": 57,
       "text": "ru",
       "classification": "protocol"
@@ -3750,7 +3750,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 417,
+      "line": 430,
       "column": 48,
       "text": "en",
       "classification": "protocol"
@@ -3759,7 +3759,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 418,
+      "line": 431,
       "column": 48,
       "text": "zh",
       "classification": "protocol"
@@ -3768,8 +3768,8 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 425,
-      "column": 63,
+      "line": 351,
+      "column": 59,
       "text": "markdown",
       "classification": "protocol"
     },
@@ -3777,8 +3777,8 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 426,
-      "column": 50,
+      "line": 352,
+      "column": 46,
       "text": "text",
       "classification": "protocol"
     },
@@ -3786,8 +3786,8 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 475,
-      "column": 63,
+      "line": 376,
+      "column": 59,
       "text": "markdown",
       "classification": "protocol"
     },
@@ -3795,8 +3795,8 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 476,
-      "column": 50,
+      "line": 377,
+      "column": 46,
       "text": "text",
       "classification": "protocol"
     },
@@ -3804,7 +3804,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 537,
+      "line": 550,
       "column": 52,
       "text": "ru",
       "classification": "protocol"
@@ -3813,7 +3813,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 538,
+      "line": 551,
       "column": 52,
       "text": "en",
       "classification": "protocol"
@@ -3822,7 +3822,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 539,
+      "line": 552,
       "column": 52,
       "text": "zh",
       "classification": "protocol"
@@ -3831,7 +3831,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 540,
+      "line": 553,
       "column": 52,
       "text": "de",
       "classification": "protocol"
@@ -3840,7 +3840,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 541,
+      "line": 554,
       "column": 52,
       "text": "fr",
       "classification": "protocol"
@@ -3849,7 +3849,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 542,
+      "line": 555,
       "column": 52,
       "text": "es",
       "classification": "protocol"
@@ -3858,7 +3858,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 543,
+      "line": 556,
       "column": 52,
       "text": "it",
       "classification": "protocol"
@@ -3867,7 +3867,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 544,
+      "line": 557,
       "column": 52,
       "text": "pt",
       "classification": "protocol"
@@ -3876,7 +3876,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 545,
+      "line": 558,
       "column": 52,
       "text": "ja",
       "classification": "protocol"
@@ -3885,7 +3885,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 546,
+      "line": 559,
       "column": 52,
       "text": "ko",
       "classification": "protocol"
@@ -3894,7 +3894,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 552,
+      "line": 565,
       "column": 62,
       "text": "mp3",
       "classification": "protocol"
@@ -3903,7 +3903,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 553,
+      "line": 566,
       "column": 53,
       "text": "wav",
       "classification": "protocol"
@@ -3912,7 +3912,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 554,
+      "line": 567,
       "column": 54,
       "text": "opus",
       "classification": "protocol"
@@ -3921,7 +3921,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 555,
+      "line": 568,
       "column": 54,
       "text": "flac",
       "classification": "protocol"
@@ -3930,7 +3930,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 556,
+      "line": 569,
       "column": 53,
       "text": "aac",
       "classification": "protocol"
@@ -3939,7 +3939,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-attribute",
-      "line": 561,
+      "line": 574,
       "column": 129,
       "text": "1",
       "classification": "sample"
@@ -3948,7 +3948,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 589,
+      "line": 602,
       "column": 52,
       "text": "ru",
       "classification": "protocol"
@@ -3957,7 +3957,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 590,
+      "line": 603,
       "column": 52,
       "text": "en",
       "classification": "protocol"
@@ -3966,7 +3966,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 591,
+      "line": 604,
       "column": 52,
       "text": "zh",
       "classification": "protocol"
@@ -3975,7 +3975,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 592,
+      "line": 605,
       "column": 52,
       "text": "de",
       "classification": "protocol"
@@ -3984,7 +3984,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 593,
+      "line": 606,
       "column": 52,
       "text": "fr",
       "classification": "protocol"
@@ -3993,7 +3993,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 594,
+      "line": 607,
       "column": 52,
       "text": "es",
       "classification": "protocol"
@@ -4002,7 +4002,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 595,
+      "line": 608,
       "column": 52,
       "text": "it",
       "classification": "protocol"
@@ -4011,7 +4011,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 596,
+      "line": 609,
       "column": 52,
       "text": "pt",
       "classification": "protocol"
@@ -4020,7 +4020,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 597,
+      "line": 610,
       "column": 52,
       "text": "ja",
       "classification": "protocol"
@@ -4029,7 +4029,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 598,
+      "line": 611,
       "column": 52,
       "text": "ko",
       "classification": "protocol"
@@ -4038,7 +4038,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 604,
+      "line": 617,
       "column": 63,
       "text": "json",
       "classification": "protocol"
@@ -4047,8 +4047,8 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 605,
-      "column": 54,
+      "line": 439,
+      "column": 50,
       "text": "text",
       "classification": "protocol"
     },
@@ -4056,7 +4056,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 606,
+      "line": 619,
       "column": 53,
       "text": "srt",
       "classification": "protocol"
@@ -4065,7 +4065,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 607,
+      "line": 620,
       "column": 53,
       "text": "vtt",
       "classification": "protocol"
@@ -4074,7 +4074,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-attribute",
-      "line": 612,
+      "line": 625,
       "column": 145,
       "text": "0",
       "classification": "sample"
@@ -4083,7 +4083,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 677,
+      "line": 690,
       "column": 59,
       "text": "1024x1024",
       "classification": "protocol"
@@ -4092,36 +4092,9 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 678,
+      "line": 691,
       "column": 59,
       "text": "1024x1536",
-      "classification": "protocol"
-    },
-    {
-      "page": "playground",
-      "file": "static/web-playground.html",
-      "kind": "html-text",
-      "line": 679,
-      "column": 59,
-      "text": "1536x1024",
-      "classification": "protocol"
-    },
-    {
-      "page": "playground",
-      "file": "static/web-playground.html",
-      "kind": "html-text",
-      "line": 680,
-      "column": 57,
-      "text": "512x512",
-      "classification": "protocol"
-    },
-    {
-      "page": "playground",
-      "file": "static/web-playground.html",
-      "kind": "html-text",
-      "line": 681,
-      "column": 57,
-      "text": "768x768",
       "classification": "protocol"
     },
     {
@@ -4129,42 +4102,6 @@
       "file": "static/web-playground.html",
       "kind": "html-text",
       "line": 692,
-      "column": 53,
-      "text": "url",
-      "classification": "protocol"
-    },
-    {
-      "page": "playground",
-      "file": "static/web-playground.html",
-      "kind": "html-text",
-      "line": 693,
-      "column": 58,
-      "text": "b64_json",
-      "classification": "protocol"
-    },
-    {
-      "page": "playground",
-      "file": "static/web-playground.html",
-      "kind": "html-text",
-      "line": 732,
-      "column": 59,
-      "text": "1024x1024",
-      "classification": "protocol"
-    },
-    {
-      "page": "playground",
-      "file": "static/web-playground.html",
-      "kind": "html-text",
-      "line": 733,
-      "column": 59,
-      "text": "1024x1536",
-      "classification": "protocol"
-    },
-    {
-      "page": "playground",
-      "file": "static/web-playground.html",
-      "kind": "html-text",
-      "line": 734,
       "column": 59,
       "text": "1536x1024",
       "classification": "protocol"
@@ -4173,7 +4110,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 735,
+      "line": 693,
       "column": 57,
       "text": "512x512",
       "classification": "protocol"
@@ -4182,7 +4119,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 736,
+      "line": 694,
       "column": 57,
       "text": "768x768",
       "classification": "protocol"
@@ -4191,7 +4128,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 747,
+      "line": 705,
       "column": 53,
       "text": "url",
       "classification": "protocol"
@@ -4200,7 +4137,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 748,
+      "line": 706,
       "column": 58,
       "text": "b64_json",
       "classification": "protocol"
@@ -4209,7 +4146,70 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 776,
+      "line": 745,
+      "column": 59,
+      "text": "1024x1024",
+      "classification": "protocol"
+    },
+    {
+      "page": "playground",
+      "file": "static/web-playground.html",
+      "kind": "html-text",
+      "line": 746,
+      "column": 59,
+      "text": "1024x1536",
+      "classification": "protocol"
+    },
+    {
+      "page": "playground",
+      "file": "static/web-playground.html",
+      "kind": "html-text",
+      "line": 747,
+      "column": 59,
+      "text": "1536x1024",
+      "classification": "protocol"
+    },
+    {
+      "page": "playground",
+      "file": "static/web-playground.html",
+      "kind": "html-text",
+      "line": 748,
+      "column": 57,
+      "text": "512x512",
+      "classification": "protocol"
+    },
+    {
+      "page": "playground",
+      "file": "static/web-playground.html",
+      "kind": "html-text",
+      "line": 749,
+      "column": 57,
+      "text": "768x768",
+      "classification": "protocol"
+    },
+    {
+      "page": "playground",
+      "file": "static/web-playground.html",
+      "kind": "html-text",
+      "line": 760,
+      "column": 53,
+      "text": "url",
+      "classification": "protocol"
+    },
+    {
+      "page": "playground",
+      "file": "static/web-playground.html",
+      "kind": "html-text",
+      "line": 761,
+      "column": 58,
+      "text": "b64_json",
+      "classification": "protocol"
+    },
+    {
+      "page": "playground",
+      "file": "static/web-playground.html",
+      "kind": "html-text",
+      "line": 789,
       "column": 63,
       "text": "DOCX + MD",
       "classification": "protocol"
@@ -4218,7 +4218,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 777,
+      "line": 790,
       "column": 54,
       "text": "DOCX",
       "classification": "protocol"
@@ -4227,7 +4227,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 778,
+      "line": 791,
       "column": 52,
       "text": "MD",
       "classification": "protocol"
@@ -4236,7 +4236,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 799,
+      "line": 812,
       "column": 62,
       "text": "off",
       "classification": "protocol"
@@ -4245,7 +4245,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 801,
+      "line": 814,
       "column": 57,
       "text": "mathpix",
       "classification": "protocol"
@@ -4254,7 +4254,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 802,
+      "line": 815,
       "column": 64,
       "text": "local_im2latex",
       "classification": "protocol"
@@ -4605,7 +4605,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 800,
+      "line": 813,
       "column": 54,
       "text": "auto",
       "classification": "protocol"
@@ -4614,7 +4614,7 @@
       "page": "playground",
       "file": "static/web-playground.js",
       "kind": "js-sink",
-      "line": 2072,
+      "line": 2077,
       "column": 35,
       "text": "\n            <label for=\"pdfConversionMdImages\" data-playground-i18n=\"labels.mdImages\">${escapeHtml(translate(\"labels.mdImages\"))}</label>\n            <select id=\"pdfConversionMdImages\" name=\"md_images\">\n                <option value=\"true\" selected data-playground-i18n=\"options.withImages\">${escapeHtml(translate(\"options.withImages\"))}</option>\n                <option value=\"false\" data-playground-i18n=\"options.withoutImages\">${escapeHtml(translate(\"options.withoutImages\"))}</option>\n            </select>",
       "classification": "code"
@@ -4623,7 +4623,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-attribute",
-      "line": 649,
+      "line": 662,
       "column": 136,
       "text": "0.3",
       "classification": "sample"
@@ -4632,7 +4632,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 643,
+      "line": 656,
       "column": 63,
       "text": "json",
       "classification": "protocol"
@@ -4641,7 +4641,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 644,
+      "line": 657,
       "column": 54,
       "text": "rttm",
       "classification": "protocol"
@@ -4956,7 +4956,7 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-attribute",
-      "line": 332,
+      "line": 345,
       "column": 89,
       "text": "example.com, docs.example.com",
       "classification": "protocol"
@@ -4965,8 +4965,8 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 338,
-      "column": 59,
+      "line": 438,
+      "column": 63,
       "text": "markdown",
       "classification": "protocol"
     },
@@ -4974,8 +4974,8 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 339,
-      "column": 46,
+      "line": 489,
+      "column": 50,
       "text": "text",
       "classification": "protocol"
     },
@@ -4983,8 +4983,8 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 363,
-      "column": 59,
+      "line": 488,
+      "column": 63,
       "text": "markdown",
       "classification": "protocol"
     },
@@ -4992,8 +4992,8 @@
       "page": "playground",
       "file": "static/web-playground.html",
       "kind": "html-text",
-      "line": 364,
-      "column": 46,
+      "line": 618,
+      "column": 54,
       "text": "text",
       "classification": "protocol"
     },
@@ -5145,8 +5145,8 @@
       "page": "rules-editor",
       "file": "static/editor.js",
       "kind": "js-call-sink",
-      "line": 19,
-      "column": 43322,
+      "line": 21,
+      "column": 44887,
       "text": "editor:errors.unsavedConfirm",
       "classification": "code"
     },
@@ -5154,8 +5154,8 @@
       "page": "rules-editor",
       "file": "static/editor.js",
       "kind": "js-sink",
-      "line": 19,
-      "column": 173630,
+      "line": 21,
+      "column": 175337,
       "text": "editor:hints.infoIcon",
       "classification": "code"
     }

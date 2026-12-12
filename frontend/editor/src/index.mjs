@@ -174,7 +174,7 @@ function startEditor(ctx) {
         });
     });
     editorRoot.addEventListener('click', () => {
-        queueMicrotask(ctx.updateDirtyIndicator);
+        queueMicrotask(ctx.updateSaveButtonDisabledState);
     });
 
     window.addEventListener('beforeunload', (event) => {

@@ -1727,3 +1727,7 @@ select:focus {
 .editor-change-summary { max-width: 45vw; max-height: 4.5em; overflow: auto; overflow-wrap: anywhere; font-size: 0.8rem; }
 
 .editor-field-changed { outline: 2px solid #d97706; outline-offset: 2px; }
+
+.cost-calculator-rate-input[aria-invalid="true"] {
+    outline: 2px solid var(--error);
+}

@@ -39,6 +39,10 @@
     background: var(--bg-sunken);
 }
 
+.analytics-filters-toggle {
+    display: none;
+}
+
 .analytics-filters label {
     display: flex;
     flex-direction: column;
@@ -278,6 +282,14 @@
 }
 
 @media (max-width: 720px) {
+    .analytics-filters-toggle {
+        display: block;
+    }
+
+    .analytics-filters:not(.expanded) .analytics-extra-filter {
+        display: none;
+    }
+
     .analytics-header {
         flex-direction: column;
         align-items: stretch;

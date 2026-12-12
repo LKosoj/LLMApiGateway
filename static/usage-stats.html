@@ -27,7 +27,7 @@
         <div class="gateway-locale-error" role="alert" data-locale-error hidden></div>
     </div>
     <div class="container">
-        <h1><span data-i18n="usage:page.heading">LLM Gateway - Usage Statistics</span> <span class="page-version" data-product-version aria-label="Product version" data-i18n-aria-label="usage:page.productVersionAria"></span></h1>
+        <h1><span class="usage-heading-full" data-i18n="usage:page.heading">LLM Gateway - Usage Statistics</span><span class="usage-heading-short" data-i18n="usage:page.shortHeading">Usage Statistics</span> <span class="page-version" data-product-version aria-label="Product version" data-i18n-aria-label="usage:page.productVersionAria"></span></h1>
 
         <div class="tabs" role="tablist">
             <button class="tab-button active" data-tab="analytics" role="tab" data-i18n="usage:tabs.analytics">Analytics Dashboard</button>
@@ -85,50 +85,51 @@
                             <option value="month" data-i18n="usage:period.monthOption">Month</option>
                         </select>
                     </label>
-                    <label data-master-only hidden>
+                    <button id="analyticsFiltersToggle" class="analytics-filters-toggle" type="button" aria-expanded="false" data-i18n="usage:filters.moreFilters">More filters</button>
+                    <label class="analytics-extra-filter" data-master-only hidden>
                         <span data-i18n="usage:filters.virtualKey">Virtual key</span>
                         <select id="analyticsKeyScope">
                             <option value="all" selected data-i18n="usage:filters.allKeys">All keys</option>
                             <option value="unattributed" data-i18n="usage:filters.unattributed">Unattributed</option>
                         </select>
                     </label>
-                    <label data-master-only hidden>
+                    <label class="analytics-extra-filter" data-master-only hidden>
                         <span data-i18n="usage:filters.providerKey">Provider key</span>
                         <select id="analyticsUpstreamKey">
                             <option value="" data-i18n="usage:filters.allProviderKeys">All provider keys</option>
                         </select>
                     </label>
-                    <label>
+                    <label class="analytics-extra-filter">
                         <span data-i18n="usage:filters.operationLabel">Operation</span>
                         <select id="analyticsOperation">
                             <option value="" data-i18n="usage:filters.allOperations">All operations</option>
                         </select>
                     </label>
-                    <label>
+                    <label class="analytics-extra-filter">
                         <span data-i18n="usage:filters.gatewayLabel">Gateway</span>
                         <select id="analyticsGateway">
                             <option value="" data-i18n="usage:filters.allGateways">All gateways</option>
                         </select>
                     </label>
-                    <label>
+                    <label class="analytics-extra-filter">
                         <span data-i18n="usage:filters.providerLabel">Provider</span>
                         <select id="analyticsProvider">
                             <option value="" data-i18n="usage:filters.allProviders">All providers</option>
                         </select>
                     </label>
-                    <label>
+                    <label class="analytics-extra-filter">
                         <span data-i18n="usage:filters.modelLabel">Model</span>
                         <select id="analyticsModel">
                             <option value="" data-i18n="usage:filters.allModels">All models</option>
                         </select>
                     </label>
-                    <label>
+                    <label class="analytics-extra-filter">
                         <span data-i18n="usage:filters.xTitleLabel">X-Title</span>
                         <select id="analyticsXTitle">
                             <option value="" data-i18n="usage:filters.allTitles">All titles</option>
                         </select>
                     </label>
-                    <label>
+                    <label class="analytics-extra-filter">
                         <span data-i18n="usage:filters.estimatedLabel">Estimated</span>
                         <select id="analyticsEstimated">
                             <option value="" data-i18n="usage:filters.allUsage">All usage</option>

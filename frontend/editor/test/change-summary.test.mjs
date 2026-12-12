@@ -104,3 +104,36 @@ test('affected models include router selector and fusion web tools', async () =>
     assert.deepEqual(result.added, ['m (s2, search2, read2)']);
     assert.deepEqual(result.removed, ['m (s1, search1, read1)']);
 });
+
+test('safe value details identify models, prices and retries without secrets', async () => {
+    const {summarizeSafeValues} = await import('../src/core.mjs');
+    const before = {web_search: [{gateway_model_name: 'web', query_model: 'old', cost_calculator: {rate_usd: 0.1}, routes: [{retry_count: 1, custom_headers: {key: 'secret'}}]}]};
+    const after = structuredClone(before);
+    after.web_search[0].query_model = 'new';
+    after.web_search[0].cost_calculator.rate_usd = 0;
+    after.web_search[0].routes[0].retry_count = 2;
+    after.web_search[0].routes[0].custom_headers.key = 'other-secret';
+    const result = summarizeSafeValues(before, after, key => key);
+    assert.ok(result.some(item => item.includes('web: editor:summaryFields.query_model: old → new')));
+    assert.ok(result.some(item => item.includes('editor:summaryFields.rate_usd: 0.1 → 0')));
+    assert.ok(result.some(item => item.includes('editor:summaryFields.retry_count: 1 → 2')));
+    assert.doesNotMatch(JSON.stringify(result), /secret/);
+});
+
+test('removing the first model does not report shifted values and clearing price is explicit', async () => {
+    const {summarizeSafeValues} = await import('../src/core.mjs');
+    const before = {embeddings: [{gateway_model_name: 'first', retry_count: 1}, {gateway_model_name: 'second', retry_count: 2, cost_calculator: {rate_usd: 0.1}}]};
+    const after = {embeddings: [{gateway_model_name: 'second', retry_count: 2}]};
+    const values = summarizeSafeValues(before, after, key => key);
+    assert.deepEqual(values, ['second: editor:summaryFields.rate_usd: 0.1 → —']);
+    assert.deepEqual(summarizeChanges(before, after), {added: [], changed: [], removed: ['embeddings[1]', 'embeddings[1].cost_calculator']});
+});
+
+test('model reordering is reported without mistaking deletion for reordering', async () => {
+    const {summarizeSafeValues} = await import('../src/core.mjs');
+    const before = {embeddings: [{gateway_model_name: 'a'}, {gateway_model_name: 'b'}]};
+    const reordered = {embeddings: [before.embeddings[1], before.embeddings[0]]};
+    assert.deepEqual(summarizeChanges(before, reordered).changed, ['embeddings']);
+    assert.deepEqual(summarizeSafeValues(before, reordered, key => key), ['editor:summaryFields.modelOrder: a, b → b, a']);
+    assert.deepEqual(summarizeSafeValues(before, {embeddings: [before.embeddings[1]]}, key => key), []);
+});

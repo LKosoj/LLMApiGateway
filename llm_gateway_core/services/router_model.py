@@ -13,6 +13,7 @@ import dataclasses
 import logging
 import math
 import re
+from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 
@@ -261,20 +262,32 @@ def _content_text(content: Any) -> str:
     return "\n".join(parts)
 
 
-def _tool_history(messages: list[Any]) -> tuple[list[str], list[str]]:
-    results: list[str] = []
-    calls: list[str] = []
+def _tool_history(messages: list[Any]) -> tuple[list[tuple[int, str, str | None]], list[tuple[int, str, str | None]]]:
+    calls: deque[tuple[int, str, str | None]] = deque(maxlen=_RECENT_TOOL_WINDOW)
+    results: deque[tuple[int, str, str | None]] = deque(maxlen=_RECENT_TOOL_WINDOW)
+    position = 0
+
+    def add_call(name: str, identifier: Any) -> None:
+        nonlocal position
+        position += 1
+        calls.append((position, name.lower(), identifier if isinstance(identifier, str) else None))
+
+    def add_result(value: Any, identifier: Any) -> None:
+        nonlocal position
+        position += 1
+        results.append((position, _content_text(value), identifier if isinstance(identifier, str) else None))
+
     for message in messages:
         if not isinstance(message, dict):
             continue
         if message.get("role") == "tool":
-            results.append(_content_text(message.get("content")))
+            add_result(message.get("content"), message.get("tool_call_id"))
         for call in message.get("tool_calls") or []:
             if not isinstance(call, dict):
                 continue
             function = call.get("function")
             if isinstance(function, dict) and isinstance(function.get("name"), str):
-                calls.append(function["name"].lower())
+                add_call(function["name"], call.get("id"))
         content = message.get("content")
         if not isinstance(content, list):
             continue
@@ -283,10 +296,10 @@ def _tool_history(messages: list[Any]) -> tuple[list[str], list[str]]:
                 continue
             block_type = block.get("type")
             if block_type == "tool_use" and isinstance(block.get("name"), str):
-                calls.append(block["name"].lower())
+                add_call(block["name"], block.get("id"))
             elif block_type in {"tool_result", "function_call_output"}:
-                results.append(_content_text(block.get("content") or block.get("output")))
-    return results[-_RECENT_TOOL_WINDOW:], calls[-_RECENT_TOOL_WINDOW:]
+                add_result(block.get("content") or block.get("output"), block.get("tool_use_id") or block.get("call_id"))
+    return list(calls), list(results)
 
 
 def _tool_result_failed(text: str) -> bool:
@@ -294,16 +307,22 @@ def _tool_result_failed(text: str) -> bool:
     return any(marker in lower for marker in _TOOL_ERROR_MARKERS)
 
 
-def _tests_passed(results: list[str]) -> bool:
-    for result in results:
-        lower = result.lower()
-        if (
-            any(marker in lower for marker in _TEST_PASS_MARKERS)
-            and not _tool_result_failed(result)
-            and _NONZERO_TEST_FAILURE.search(lower) is None
-        ):
-            return True
-    return False
+def _passed_test_position_after_edit(calls: list[tuple[int, str, str | None]], results: list[tuple[int, str, str | None]]) -> int | None:
+    edits = [position for position, name, _ in calls if name in _EDIT_TOOL_NAMES]
+    if not edits:
+        return None
+    last_edit = edits[-1]
+    call_positions = {identifier: position for position, _, identifier in calls if identifier is not None}
+    for position, value, identifier in reversed(results):
+        lower = value.lower()
+        failure = _NONZERO_TEST_FAILURE.search(lower) is not None
+        success = any(marker in lower for marker in _TEST_PASS_MARKERS)
+        if failure or success:
+            test_position = call_positions.get(identifier, -1) if identifier else position
+            if test_position >= last_edit and success and not failure and not _tool_result_failed(value):
+                return position
+            return None
+    return None
 
 
 def _candidate_rate(candidate: dict[str, Any]) -> float | None:
@@ -349,13 +368,17 @@ def _candidate_for_cost_tier(candidates: list[dict[str, Any]], tier: str) -> dic
 def _direct_stage_decision(
     candidates: list[dict[str, Any]], messages: list[Any]
 ) -> tuple[dict[str, Any], str] | None:
-    results, calls = _tool_history(messages)
+    calls, results = _tool_history(messages)
     if not results:
         return None
-    if any(_tool_result_failed(result) for result in results):
+    passed_position = _passed_test_position_after_edit(calls, results)
+    if any(
+        _tool_result_failed(result) and (passed_position is None or position > passed_position)
+        for position, result, _ in results
+    ):
         candidate = _candidate_for_cost_tier(candidates, "premium")
         return (candidate, "tool_error") if candidate is not None else None
-    if _tests_passed(results) and any(call in _EDIT_TOOL_NAMES for call in calls):
+    if passed_position is not None:
         candidate = _candidate_for_cost_tier(candidates, "cheap")
         return (candidate, "tests_passed_after_change") if candidate is not None else None
     return None
@@ -468,7 +491,6 @@ class RouterModelService:
     def _publish_partial_selector_failure(
         target_handoff: Any,
         selector_components: tuple[BillingComponent, ...],
-        rejected_components: Any = (),
     ) -> None:
         publish_fn = getattr(target_handoff, "publish_partial_failure", None)
         if not callable(publish_fn) or not selector_components:
@@ -478,7 +500,7 @@ class RouterModelService:
             ChatTerminalObservation(
                 top_provider=first.provider,
                 top_model=first.model,
-                components=(*selector_components, *rejected_components),
+                components=selector_components,
             )
         )
 
@@ -515,7 +537,6 @@ class RouterModelService:
                 self._publish_partial_selector_failure(
                     accounting_handoff,
                     selector_components,
-                    getattr(handoff, "_rejected_components", ()),
                 )
             raise
 
@@ -569,7 +590,6 @@ class RouterModelService:
                 self._publish_partial_selector_failure(
                     outer_handoff,
                     selector_components,
-                    handoff._rejected_components,
                 )
             raise
 

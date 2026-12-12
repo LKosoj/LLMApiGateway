@@ -370,6 +370,7 @@
     }
 
     function setupPlaygroundTabs() {
+        const sectionSelect = document.getElementById("playgroundSectionSelect");
         const sectionTabList = SECTION_BUTTONS[0]?.closest('[role="tablist"]');
         const webTabList = WEB_TAB_BUTTONS[0]?.closest('[role="tablist"]');
         [sectionTabList, webTabList].forEach((list) => {
@@ -400,6 +401,7 @@
         ) return;
 
         const activateSection = async (context) => {
+            sectionSelect.value = context.key;
             SECTION_BUTTONS.forEach((button) => {
                 button.classList.toggle("active", button === context.tab);
             });
@@ -413,13 +415,16 @@
             });
         };
 
-        window.gatewayUi.createTabs(sectionTabList, {
+        const sectionTabs = window.gatewayUi.createTabs(sectionTabList, {
             activation: "manual",
             getKey: (button) => button.dataset.playgroundSectionTab,
             initialKey: "web",
             onActivate: activateSection,
             onReselect: activateSection,
             panels: sectionPanels,
+        });
+        sectionSelect.addEventListener("change", () => {
+            void sectionTabs.activate(sectionSelect.value);
         });
         window.gatewayUi.createTabs(webTabList, {
             activation: "manual",

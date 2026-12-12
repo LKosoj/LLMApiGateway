@@ -137,3 +137,19 @@ test('rerank and image routes retain their own payload transforms', () => {
     assert.deepEqual(ctx.normalizeImageRouteForSave(makeRow(first), '/images/generations', 'image').payload_transforms, first);
     assert.deepEqual(ctx.normalizeImageRouteForSave(makeRow(second), '/images/edits', 'image').payload_transforms, second);
 });
+
+test('embedding and decisions routes keep their own transformations after editing and reordering', () => {
+    const ctx = {parseObjectTextarea: value => value ? JSON.parse(value) : {}, applyRetrySettingsToPayload: (payload, delay, count) => { if (count.value) payload.retry_count = Number(count.value); }};
+    registerOperations(ctx);
+    const make = (model, transforms) => ({_payloadTransforms: transforms, querySelector: key => ({
+        '.provider-select': {value: 'p'}, '.model-input': {value: model},
+        '.custom-body-params-input': {value: ''}, '.custom-headers-input': {value: ''},
+        '.target-path-input': {value: ''}, '.retry-delay-input': {value: ''}, '.retry-count-input': {value: '2'},
+    })[key]});
+    const a = make('a', {rename: {a: 'b'}}), b = make('b', {rename: {c: 'd'}}), c = make('c', undefined);
+    for (const path of ['/embeddings', '/decisions']) {
+        const saved = [b, c, a].map(row => ctx.normalizeEmbeddingRouteForSave(row, path));
+        assert.deepEqual(saved.map(item => item.payload_transforms), [b._payloadTransforms, undefined, a._payloadTransforms]);
+        assert.equal(saved[0].retry_count, 2);
+    }
+});

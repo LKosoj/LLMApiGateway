@@ -432,7 +432,6 @@
     "invalidContextWindow": "Context window must be a positive integer.",
     "invalidTemperature": "Temperature must be a number between 0 and 2.",
     "invalidPositiveInteger": "The value must be a positive integer.",
-
     "genericInvalid": "The configuration is invalid.",
     "genericRequest": "The request could not be completed.",
     "requestFailed": "Request failed (HTTP {status}).",
@@ -619,5 +618,25 @@
     "changed": "Changed",
     "removed": "Removed",
     "invalid": "Fix the fields to see changes"
+  },
+  "summaryFields": {
+    "retry_count": "Retries",
+    "retry_delay": "Retry delay",
+    "max_total_attempts": "Maximum attempts",
+    "rate_usd": "Price, USD",
+    "query_model": "Query model",
+    "fast_model": "Fast model",
+    "smart_model": "Smart model",
+    "selector_model": "Selector model",
+    "search_model": "Search model",
+    "read_model": "Read model",
+    "gateway_model_name": "Gateway model",
+    "model": "Model",
+    "provider": "Provider",
+    "transcription_model": "Transcription model",
+    "diarization_model": "Diarization model",
+    "gateway_model": "Gateway model",
+    "strategy": "Strategy",
+    "modelOrder": "Model order"
   }
 }

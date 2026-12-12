@@ -37,3 +37,18 @@ test('fallback attempts are parsed as complete nonnegative integers', () => {
         assert.equal(ctx.getRulesSnapshotPayload().rules[0].max_total_attempts, value);
     }
 });
+
+test('operation cost rejects unfinished numbers and accepts clear, zero and fractions', async () => {
+    const {registerCore} = await import('../src/core.mjs');
+    const ctx = {};
+    registerCore(ctx);
+    const input = {value: '', validity: {badInput: true}};
+    const card = node({'.cost-calculator-rate-input': input});
+    assert.throws(() => ctx.applyOperationCostCalculator({}, card), /editor:errors.costRate/);
+    input.validity.badInput = false;
+    assert.deepEqual(ctx.applyOperationCostCalculator({}, card), {});
+    for (const [value, expected] of [['0', 0], ['0.25', 0.25]]) {
+        input.value = value;
+        assert.equal(ctx.applyOperationCostCalculator({}, card).cost_calculator.rate_usd, expected);
+    }
+});

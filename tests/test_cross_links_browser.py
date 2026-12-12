@@ -183,7 +183,7 @@ def test_overview_provider_state_says_so_when_all_up_empty_or_failed(page: Page,
     _mock_overview(page, r5_2_server, status_code=500)
     page.goto(f"{r5_2_server}/v1/ui/overview")
     expect(page.locator('#providerStatus [data-provider-state="error"]')).to_contain_text(
-        "Could not load provider state"
+        "Provider state is unknown"
     )
 
 
@@ -473,3 +473,35 @@ def test_request_drawer_retries_attempts_on_404(page: Page, r5_2_server: str):
 
     expect(page.locator(".req-drawer-overlay .req-attempt")).to_have_count(2)
     assert calls["count"] == 3
+
+
+def test_overview_groups_load_errors_without_hiding_health_warnings(page: Page, r5_2_server: str):
+    _login(page.context, r5_2_server, MASTER_KEY)
+    dashboard = _dashboard()
+    dashboard['reliability']['fallback']['error_providers'] = [{'label': 'provider', 'errors': 3}]
+    _mock_overview(page, r5_2_server, dashboard=dashboard, status_code=500, quota_status=500)
+    page.goto(f'{r5_2_server}/v1/ui/overview')
+    errors = page.locator('#ovBanners [data-banner="load-errors"]')
+    expect(errors).to_be_visible()
+    expect(errors.locator('summary')).to_contain_text('2')
+    expect(page.locator('#ovBanners [data-banner="repeated-errors"]')).to_be_visible()
+    errors.locator('summary').click()
+    expect(errors.locator('[data-banner="error-quota"]')).to_be_visible()
+    expect(errors.locator('[data-banner="error-status"]')).to_be_visible()
+    page.locator('#refreshBtn').click()
+    expect(page.locator('#ovBanners [data-banner="load-errors"]')).to_have_count(1)
+    expect(errors).to_have_attribute("open", "")
+
+
+def test_overview_groups_analytics_error_with_http_code_and_detail(page: Page, r5_2_server: str):
+    _login(page.context, r5_2_server, MASTER_KEY)
+    _mock_overview(page, r5_2_server, quota_status=500)
+    page.route(f'{r5_2_server}/v1/api/analytics-dashboard*',
+               lambda route: route.fulfill(status=503, json={'detail': 'analytics unavailable'}))
+    page.goto(f'{r5_2_server}/v1/ui/overview')
+    errors = page.locator('#ovBanners [data-banner="load-errors"]')
+    expect(errors).to_be_visible()
+    errors.locator('summary').click()
+    analytics = errors.locator('[data-banner="error-analytics"]')
+    expect(analytics).to_contain_text('HTTP 503')
+    expect(analytics).to_contain_text('analytics unavailable')

@@ -2,6 +2,7 @@
   "page": {
     "title": "LLM Gateway — статистика использования",
     "heading": "LLM Gateway — статистика использования",
+    "shortHeading": "Статистика",
     "productVersionAria": "Версия продукта"
   },
   "tabs": {
@@ -36,6 +37,7 @@
     "last12Months": "Последние 12 месяцев"
   },
   "filters": {
+    "moreFilters": "Дополнительные фильтры",
     "rangeLabel": "Диапазон",
     "bucketLabel": "Интервал",
     "virtualKey": "Виртуальный ключ",

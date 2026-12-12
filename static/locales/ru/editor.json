@@ -432,7 +432,6 @@
     "invalidContextWindow": "Размер контекста должен быть положительным целым числом.",
     "invalidTemperature": "Температура должна быть числом от 0 до 2.",
     "invalidPositiveInteger": "Значение должно быть положительным целым числом.",
-
     "genericInvalid": "Конфигурация некорректна.",
     "genericRequest": "Не удалось выполнить запрос.",
     "requestFailed": "Запрос завершился ошибкой HTTP {status}.",
@@ -619,5 +618,25 @@
     "changed": "Изменено",
     "removed": "Удалено",
     "invalid": "Исправьте поля, чтобы увидеть изменения"
+  },
+  "summaryFields": {
+    "retry_count": "Повторы",
+    "retry_delay": "Задержка повтора",
+    "max_total_attempts": "Максимум попыток",
+    "rate_usd": "Цена, USD",
+    "query_model": "Модель запроса",
+    "fast_model": "Быстрая модель",
+    "smart_model": "Умная модель",
+    "selector_model": "Модель выбора",
+    "search_model": "Модель поиска",
+    "read_model": "Модель чтения",
+    "gateway_model_name": "Модель шлюза",
+    "model": "Модель",
+    "provider": "Провайдер",
+    "transcription_model": "Модель транскрипции",
+    "diarization_model": "Модель разделения голосов",
+    "gateway_model": "Модель шлюза",
+    "strategy": "Стратегия",
+    "modelOrder": "Порядок моделей"
   }
 }

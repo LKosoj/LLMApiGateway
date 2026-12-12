@@ -639,3 +639,37 @@ def test_usage_analytics_topology_locale_rerender_is_snapshot_only_and_state_saf
             )
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("language, heading, toggle", [
+    ("en", "Usage Statistics", "More filters"),
+    ("ru", "Статистика", "Дополнительные фильтры"),
+])
+def test_mobile_analytics_filters_preserve_values(browser, usage_i18n_server, language, heading, toggle):
+    context = browser.new_context(viewport={"width": 390, "height": 844})
+    try:
+        _login(context, usage_i18n_server)
+        page = context.new_page()
+        page.add_init_script(f"localStorage.setItem('llmgateway:locale', '{language}')")
+        page.route("**/v1/api/analytics-dashboard*", lambda route: route.fulfill(json=_analytics_payload()))
+        page.goto(f"{usage_i18n_server}/v1/ui/usage-stats")
+        expect(page.locator(".usage-heading-short")).to_have_text(heading)
+        expect(page.locator(".usage-heading-short")).to_be_visible()
+        expect(page.locator("#analyticsRange")).to_be_visible()
+        expect(page.locator("#analyticsBucket")).to_be_visible()
+        button = page.locator("#analyticsFiltersToggle")
+        expect(button).to_have_text(toggle)
+        expect(page.locator("#analyticsEstimated")).to_be_hidden()
+        button.click()
+        expect(page.locator("#analyticsKeyScope")).to_be_visible()
+        page.locator("#analyticsEstimated").select_option("true")
+        button.click()
+        expect(page.locator("#analyticsEstimated")).to_be_hidden()
+        button.click()
+        expect(page.locator("#analyticsEstimated")).to_have_value("true")
+        page.set_viewport_size({"width": 1440, "height": 900})
+        expect(button).to_be_hidden()
+        expect(page.locator("#analyticsEstimated")).to_be_visible()
+        expect(page.locator(".usage-heading-full")).to_be_visible()
+    finally:
+        context.close()

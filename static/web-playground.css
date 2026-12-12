@@ -765,3 +765,29 @@ body.dark-mode .playground-result pre.raw-json {
 
 .tabs-scroll-hint[data-start="true"]::before { content: "← "; }
 .tabs-scroll-hint[data-end="true"]::after { content: " →"; }
+
+.playground-section-picker {
+    display: none;
+}
+
+@media (max-width: 700px) {
+    .playground-section-tabs,
+    .playground-section-tabs + .tabs-scroll-hint {
+        display: none;
+    }
+
+    .playground-section-picker {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .playground-section-picker select {
+        width: 100%;
+        padding: 8px;
+        color: var(--text);
+        background: var(--bg-elevated);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+    }
+}

@@ -325,6 +325,9 @@ export function registerOperations(ctx) {
         };
 
         ctx.applyRetrySettingsToPayload(routePayload, retryDelayInput, retryCountInput);
+        if (routeRow._payloadTransforms !== undefined) {
+            routePayload.payload_transforms = routeRow._payloadTransforms;
+        }
 
         return routePayload;
     }
@@ -491,6 +494,7 @@ export function registerOperations(ctx) {
     function buildEmbeddingRouteRow(initialData, defaultTargetPath = '/embeddings') {
         const row = document.createElement('div');
         row.className = 'fallback-row';
+        row._payloadTransforms = initialData.payload_transforms;
 
         ctx.setupRowReordering(row);
 

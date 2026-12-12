@@ -45,6 +45,19 @@
             <button type="button" class="tab-button" data-playground-section-tab="pdf-conversion" role="tab" data-i18n="playground:tabs.pdfConversion">PDF Conversion</button>
         </div>
         <p class="tabs-scroll-hint" hidden data-i18n="playground:tabs.scrollHint">Scroll for more tabs</p>
+        <div class="playground-section-picker">
+            <label for="playgroundSectionSelect" data-i18n="playground:tabs.selectOperation">Operation</label>
+            <select id="playgroundSectionSelect">
+                <option value="web" data-i18n="playground:tabs.web">Web</option>
+                <option value="chat" data-i18n="playground:tabs.chat">Chat</option>
+                <option value="audio-transcription" data-i18n="playground:tabs.audioTranscription">Speech to Text</option>
+                <option value="audio-diarization" data-i18n="playground:tabs.audioDiarization">Diarization</option>
+                <option value="audio-speech" data-i18n="playground:tabs.audioSpeech">Text to Speech</option>
+                <option value="image-generation" data-i18n="playground:tabs.imageGeneration">Image Generation</option>
+                <option value="image-edit" data-i18n="playground:tabs.imageEdit">Image Editing</option>
+                <option value="pdf-conversion" data-i18n="playground:tabs.pdfConversion">PDF Conversion</option>
+            </select>
+        </div>
 
         <section class="playground-section" data-playground-section-panel="chat" role="tabpanel" hidden>
             <section class="playground-panel chat-panel">

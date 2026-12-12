@@ -245,7 +245,7 @@ def test_docs_and_playground_locale_switch_preserves_snapshots_without_requests(
         representative_forms,
     )
 
-    page.locator("[data-playground-section-tab='audio-speech']").click()
+    page.locator("#playgroundSectionSelect").select_option("audio-speech")
     voice_option = page.locator("#audioSpeechVoice option[value='voice-a']")
     expect(voice_option).to_have_count(1)
     page.locator("#audioSpeechVoice").select_option("voice-a")
@@ -266,7 +266,7 @@ def test_docs_and_playground_locale_switch_preserves_snapshots_without_requests(
 
     source_pdf = tmp_path / "snapshot.pdf"
     source_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
-    page.locator("[data-playground-section-tab='pdf-conversion']").click()
+    page.locator("#playgroundSectionSelect").select_option("pdf-conversion")
     page.set_input_files("#pdfConversionFile", source_pdf)
     page.locator("#pdfConversionForm .run-button").click()
     pdf_download = page.locator(
@@ -275,7 +275,7 @@ def test_docs_and_playground_locale_switch_preserves_snapshots_without_requests(
     expect(pdf_download).to_have_count(1)
     assert counters["pdf"] == 3
 
-    page.locator("[data-playground-section-tab='web']").click()
+    page.locator("#playgroundSectionSelect").select_option("web")
     page.locator("[data-web-tab='search']").click()
     page.locator("#searchForm .run-button").click()
     search_result = page.locator('[data-result-for="search"]')
@@ -401,13 +401,12 @@ def test_mobile_tab_scroll_hints_and_video_catalog(page: Page, server: str) -> N
     page.goto(f"{server}/v1/ui/playground")
     tabs = page.locator(".playground-section-tabs")
     hint = tabs.locator("+ .tabs-scroll-hint")
-    expect(hint).to_be_visible()
-    tabs.evaluate("el => { el.scrollLeft = el.scrollWidth; el.dispatchEvent(new Event('scroll')); }")
-    expect(hint).to_be_visible()
-    expect(hint).to_have_attribute("data-start", "true")
-    expect(hint).to_have_attribute("data-end", "false")
-    page.locator('[data-playground-section-tab="chat"]').click()
-    page.locator('[data-playground-section-tab="web"]').click()
+    picker = page.locator("#playgroundSectionSelect")
+    expect(tabs).to_be_hidden()
+    expect(picker).to_be_visible()
+    picker.select_option("chat")
+    expect(page.locator('[data-playground-section-panel="chat"]')).to_be_visible()
+    picker.select_option("web")
     inner = page.locator(".web-operation-tabs")
     inner_hint = inner.locator("+ .tabs-scroll-hint")
     expect(inner_hint).to_be_visible()
@@ -420,3 +419,8 @@ def test_mobile_tab_scroll_hints_and_video_catalog(page: Page, server: str) -> N
     assert inner_hint.evaluate("el => getComputedStyle(el, '::before').content").strip('"') == "← "
     page.set_viewport_size({"width": 1200, "height": 844})
     expect(hint).to_be_hidden()
+    expect(picker).to_be_hidden()
+    expect(tabs).to_be_visible()
+    page.locator('[data-playground-section-tab="chat"]').click()
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(picker).to_have_value("chat")

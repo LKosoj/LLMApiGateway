@@ -1409,5 +1409,82 @@ class RouterStreamTests(unittest.TestCase):
         self.assertEqual(run_stream.await_args.kwargs["gateway_model_name"], "gateway/router")
 
 
+class RouterRegressionTests(unittest.TestCase):
+    _config_loader = RouterDispatchTests._config_loader
+    _request = RouterDispatchTests._request
+    _delegate_component = RouterStreamTests._delegate_component
+
+    def test_test_results_follow_latest_edit_in_both_formats(self):
+        from llm_gateway_core.services.router_model import _direct_stage_decision
+
+        candidates = [{"cost_hint": "cheap"}, {"cost_hint": "premium"}]
+        for anthropic in (False, True):
+            def call(name, identifier, anthropic=anthropic):
+                if anthropic:
+                    return {"role": "assistant", "content": [{"type": "tool_use", "name": name, "id": identifier}]}
+                return {"role": "assistant", "tool_calls": [{"id": identifier, "function": {"name": name}}]}
+
+            def result(text, identifier, anthropic=anthropic):
+                if anthropic:
+                    return {"role": "user", "content": [{"type": "tool_result", "tool_use_id": identifier, "content": text}]}
+                return {"role": "tool", "tool_call_id": identifier, "content": text}
+
+            with self.subTest(anthropic=anthropic):
+                old = [call("shell", "1"), result("12 passed in 1s", "1"),
+                       call("edit", "2"), result("ok", "2")]
+                self.assertIsNone(_direct_stage_decision(candidates, old))
+                parallel = [call("shell", "before"), call("edit", "change"),
+                            result("ok", "change"), result("12 passed in 1s", "before")]
+                self.assertIsNone(_direct_stage_decision(candidates, parallel))
+                stale = [call("edit", "change"), result("ok", "change"),
+                         call("shell", "test"), result("12 passed in 1s", "test")]
+                stale += [result("other", str(i)) for i in range(3)]
+                self.assertIsNone(_direct_stage_decision(candidates, stale))
+                failed = old + [call("shell", "3"), result("1 failed, 12 passed in 1s", "3")]
+                self.assertIsNone(_direct_stage_decision(candidates, failed))
+                passed = failed + [call("shell", "4"), result("13 passed in 1s", "4")]
+                self.assertEqual(_direct_stage_decision(candidates, passed)[1], "tests_passed_after_change")
+                error = passed + [call("shell", "5"), result("exit code 1", "5")]
+                self.assertEqual(_direct_stage_decision(candidates, error)[1], "tool_error")
+                old_error = [call("shell", "old-error"), result("exit code 1", "old-error"),
+                             call("edit", "fix"), result("ok", "fix")]
+                self.assertEqual(_direct_stage_decision(candidates, old_error)[1], "tool_error")
+                recovered = old_error + [call("shell", "verify"), result("13 passed in 1s", "verify")]
+                self.assertEqual(_direct_stage_decision(candidates, recovered)[1], "tests_passed_after_change")
+                new_error = recovered + [call("shell", "new-error"), result("exit code 1", "new-error")]
+                self.assertEqual(_direct_stage_decision(candidates, new_error)[1], "tool_error")
+
+    def test_failed_chain_charges_only_selector_for_json_and_stream(self):
+        config = self._config_loader([{"type": "gateway_model", "model": "gateway/high"}])
+        for streaming in (False, True):
+            for paid_selector in (False, True):
+                with self.subTest(streaming=streaming, paid_selector=paid_selector):
+                    request = self._request(config)
+                    service = request.state.runtime_snapshot.router_model_service
+                    outer = ChatTerminalHandoff()
+                    selector = (self._delegate_component(0.01),) if paid_selector else ()
+                    rejected = self._delegate_component(0.02)
+
+                    async def fail(*args, accounting_handoff, rejected=rejected, **kwargs):
+                        accounting_handoff.record_rejected_component(rejected)
+                        raise HTTPException(status_code=503, detail="failed")
+
+                    with patch("llm_gateway_core.chat.accounting.get_chat_terminal_handoff", return_value=outer), patch.object(service, "_select", AsyncMock(return_value=(
+                        {"id": "target"}, {}, "decision_model", selector, {}
+                    ))), patch.object(service, "_dispatch_selected_target", side_effect=fail):
+                        kwargs = dict(request=request, gateway_model_name="gateway/router",
+                                      router_config={}, request_body={"stream": streaming}, dispatch=AsyncMock())
+                        if streaming:
+                            kwargs["accounting_handoff"] = outer
+                        with self.assertRaises(HTTPException):
+                            run_async(service.run_stream(**kwargs) if streaming else service.run_observed(**kwargs))
+                    observation = outer.take_partial_failure()
+                    if paid_selector:
+                        self.assertEqual(observation.components, selector)
+                        self.assertAlmostEqual(observation.usage.cost, 0.01)
+                    else:
+                        self.assertIsNone(observation)
+
+
 if __name__ == "__main__":
     unittest.main()

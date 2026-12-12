@@ -52,6 +52,10 @@ h1 {
     text-wrap: balance;
 }
 
+.usage-heading-short {
+    display: none;
+}
+
 .page-version {
     font-family: var(--font-mono);
     font-size: 13px;
@@ -867,6 +871,8 @@ body.dark-mode .chain-access-denied {
 }
 
 @media (max-width: 600px) {
+    .usage-heading-full { display: none; }
+    .usage-heading-short { display: inline; }
     .top-nav,
     .container {
         width: calc(100% - 24px);

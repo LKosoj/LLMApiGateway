@@ -2,6 +2,7 @@
   "page": {
     "title": "LLM Gateway - Usage Statistics",
     "heading": "LLM Gateway - Usage Statistics",
+    "shortHeading": "Usage Statistics",
     "productVersionAria": "Product version"
   },
   "tabs": {
@@ -36,6 +37,7 @@
     "last12Months": "Last 12 months"
   },
   "filters": {
+    "moreFilters": "More filters",
     "rangeLabel": "Range",
     "bucketLabel": "Bucket",
     "virtualKey": "Virtual key",

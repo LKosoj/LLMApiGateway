@@ -179,7 +179,8 @@
     "circuitHeading": "Circuit breaker tripped:",
     "circuitNone": "No open circuit breakers.",
     "circuitOpen": "{provider}: open, {time} left",
-    "circuitHalfOpen": "{provider}: trial mode"
+    "circuitHalfOpen": "{provider}: trial mode",
+    "unavailable": "Provider state is unknown."
   },
   "alerts": {
     "unavailable": "Models unavailable across all observed keys: {count}.",
@@ -201,8 +202,11 @@
     "loadFailed": "Could not load {source}: {detail}",
     "sources": {
       "quota": "key quota data",
-      "models": "the list of gateway models (links to model cards are unavailable)"
-    }
+      "models": "the list of gateway models (links to model cards are unavailable)",
+      "status": "provider status",
+      "analytics": "analytics data"
+    },
+    "loadFailedCount": "Loading errors: {count}"
   },
   "recovered": "Records recovered from the accounting log: {count}. Time, cost and total tokens are available. Duration, savings and the input/output token split are missing for these records. Providers are known only where component details remain.",
   "historicalBoundary": "Some timestamps from older records are no longer available. The chart includes a full hour at the affected edge of this period.",

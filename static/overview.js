@@ -53,8 +53,6 @@ document.addEventListener('DOMContentLoaded', () => {
         breakdownTabs: document.getElementById('breakdownTabs'),
         breakdownsHead: document.getElementById('breakdownsHead'),
         topModelsBody: document.getElementById('topModelsBody'),
-        messageArea: document.getElementById('messageArea'),
-        messageDetail: document.getElementById('messageDetail'),
         banners: document.getElementById('ovBanners'),
         providerStatus: document.getElementById('providerStatus'),
         providerStatusBody: document.getElementById('providerStatusBody'),
@@ -62,11 +60,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const drillCards = Array.from(document.querySelectorAll('[data-drill-card]'));
     const filterSelects = Array.from(document.querySelectorAll('select[data-filter]'));
     const tabButtons = Array.from(els.breakdownTabs.querySelectorAll('[role="tab"]'));
-
-    const pageStatus = window.gatewayUi.createStatus(els.messageArea, {
-        rawDetailElement: els.messageDetail,
-        renderMessage: (message) => i18n.t(message.key, message.values || {}),
-    });
 
     let currentRole = null;
     let activeTab = 'resolved_targets';
@@ -80,7 +73,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let stopped = false;
     // Предупреждения и состояние провайдеров грузятся отдельно от дашборда: у каждого источника
     // своё значение {data} или {error}, null - ещё не загружено.
-    const alerts = { quota: null, status: null, models: null };
+    const alerts = { quota: null, status: null, models: null, analytics: null };
     let gatewayModels = null;
     let alertsGeneration = 0;
     let alertsAbortController = null;
@@ -405,18 +398,6 @@ document.addEventListener('DOMContentLoaded', () => {
         activeFilters().forEach((filter) => params.set(filter.name, filter.value));
         params.set('compare', 'previous');
         return `${DASHBOARD_ENDPOINT}?${params.toString()}`;
-    }
-
-    function showError(message, rawDetail = null) {
-        els.messageArea.hidden = false;
-        els.messageDetail.hidden = rawDetail === null;
-        pageStatus.error(message, { rawDetail });
-    }
-
-    function clearError() {
-        pageStatus.clear();
-        els.messageArea.hidden = true;
-        els.messageDetail.hidden = true;
     }
 
     function renderHealth(health, failed) {
@@ -1115,17 +1096,21 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function errorBanners() {
-        const sources = isMaster() ? ['quota', 'models'] : ['quota'];
-        return sources
-            .filter((name) => alerts[name] && alerts[name].error)
-            .map((name) => bannerNode(
-                `error-${name}`,
-                'error',
-                textSpan(i18n.t('overview:alerts.loadFailed', {
-                    source: i18n.t(`overview:alerts.sources.${name}`),
-                    detail: alerts[name].error,
-                })),
-            ));
+        const sources = isMaster() ? ['quota', 'status', 'models', 'analytics'] : ['quota', 'analytics'];
+        const errors = sources.filter((name) => alerts[name]?.error).map((name) => bannerNode(
+            `error-${name}`, 'error', textSpan(i18n.t('overview:alerts.loadFailed', {
+                source: i18n.t(`overview:alerts.sources.${name}`), detail: alerts[name].error,
+            })),
+        ));
+        if (errors.length < 2) return errors;
+        const details = document.createElement('details');
+        details.className = 'ov-banner ov-load-errors';
+        details.dataset.banner = 'load-errors';
+        details.dataset.tone = 'error';
+        const summary = document.createElement('summary');
+        summary.textContent = i18n.t('overview:alerts.loadFailedCount', {count: formatNumber(errors.length)});
+        details.append(summary, ...errors);
+        return [details];
     }
 
     function reliabilityBanners() {
@@ -1151,6 +1136,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function renderBanners() {
         const master = isMaster();
+        const errorsOpen = els.banners.querySelector('[data-banner="load-errors"]')?.open || false;
         const nodes = [
             master ? costBanner(lastPayload) : null,
             master && lastPayload?.totals?.historical_boundary_inexact
@@ -1167,6 +1153,8 @@ document.addEventListener('DOMContentLoaded', () => {
             ...errorBanners(),
         ].filter(Boolean);
         els.banners.replaceChildren(...nodes);
+        const groupedErrors = els.banners.querySelector('[data-banner="load-errors"]');
+        if (groupedErrors) groupedErrors.open = errorsOpen;
     }
 
     function pausedKey(item) {
@@ -1267,7 +1255,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (status.error) {
-            const failed = statusParagraph(i18n.t('overview:providers.error', { detail: status.error }));
+            const failed = statusParagraph(i18n.t('overview:providers.unavailable'));
             failed.dataset.providerState = 'error';
             els.providerStatusBody.replaceChildren(failed);
             return;
@@ -1451,27 +1439,26 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (stopped || generation !== requestGeneration) return;
                 const descriptor = window.gatewayUi.describeApiError(body, { status: response.status });
                 lastPayload = null;
+                alerts.analytics = { error: `HTTP ${response.status}${descriptor.rawDetail ? `: ${descriptor.rawDetail}` : ''}` };
                 renderBanners();
                 els.content.hidden = true;
                 els.empty.hidden = true;
-                showError({ key: descriptor.summaryKey, values: descriptor.summaryValues }, descriptor.rawDetail);
                 return;
             }
 
             const data = await response.json();
             if (stopped || generation !== requestGeneration) return;
             lastPayload = data;
-            clearError();
+            alerts.analytics = null;
             renderDashboard(data);
         } catch (error) {
             if (stopped || error?.name === 'AbortError' || generation !== requestGeneration) return;
             if (error.message === 'Authentication required') return;
-            const descriptor = window.gatewayUi.describeApiError(null);
             lastPayload = null;
+            alerts.analytics = { error: error.message };
             renderBanners();
             els.content.hidden = true;
             els.empty.hidden = true;
-            showError({ key: descriptor.summaryKey, values: descriptor.summaryValues }, error.message);
         } finally {
             if (dashboardAbortController === controller) dashboardAbortController = null;
         }
@@ -1539,7 +1526,6 @@ document.addEventListener('DOMContentLoaded', () => {
         renderFilterOptions(null);
         renderFilterState();
         unsubscribeLocale = i18n.subscribe(() => {
-            pageStatus.rerender();
             if (lastPayload) {
                 renderDashboard(lastPayload);
             } else {

@@ -437,6 +437,10 @@ class FallbackAttempt:
                     provider_model,
                 ),
                 ttft_ms=ttft_ms,
+                translated_usage=lambda: (
+                    getattr(ctx.request.state, "llmgateway_translated_anthropic_stream", False),
+                    getattr(ctx.request.state, "llmgateway_translated_openai_usage", None),
+                ),
             )
             chat_accounting_handoff.publish_stream_observer(
                 builder.observe,

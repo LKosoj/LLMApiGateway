@@ -123,3 +123,61 @@ def test_responses_stream_default_limit_rejects_large_event():
         return [chunk async for chunk in converted.body_iterator]
     with pytest.raises(SSEFramingError):
         run_async(run())
+
+@pytest.mark.parametrize("upstream_usage", [
+    None,
+    {},
+    {"prompt_tokens": 0, "completion_tokens": 0, "cost": 0},
+    {"prompt_tokens": 20, "completion_tokens": 1, "cost": 0},
+    {"prompt_tokens": 1000, "completion_tokens": 100,
+     "prompt_tokens_details": {"cached_tokens": 600},
+     "completion_tokens_details": {"reasoning_tokens": 30},
+     "cost": 0.02, "cost_saved": 0.003},
+])
+def test_translated_anthropic_stream_accounting_matches_openai(upstream_usage):
+    from fastapi import Request
+    from llm_gateway_core.chat.streaming import _openai_stream_to_anthropic
+    from llm_gateway_core.services.chat_accounting import build_direct_chat_terminal_observation
+
+    async def run():
+        async def source():
+            yield b'data: {"choices":[{"delta":{"content":"hello"}}]}\n\n'
+            if upstream_usage is not None:
+                yield b'data: ' + json.dumps({"choices": [], "usage": upstream_usage}).encode() + b'\n\n'
+            yield b'data: [DONE]\n\n'
+
+        request = Request({"type": "http", "method": "POST", "path": "/v1/messages"})
+        response = _openai_stream_to_anthropic(request, StreamingResponse(source()), "model")
+        builder = _DirectChatStreamObservationBuilder(
+            dialect=ChatStreamDialect.ANTHROPIC, provider="provider", model="model",
+            cost_rate_registry=REGISTRY, estimated_prompt_tokens=200,
+            translated_usage=lambda: (request.state.llmgateway_translated_anthropic_stream,
+                                      request.state.llmgateway_translated_openai_usage),
+        )
+        observation = None
+        partial = None
+        async for chunk in response.body_iterator:
+            lines = chunk.decode().strip().splitlines()
+            event = SSEEvent(event=lines[0][7:], data=lines[1][6:])
+            result = builder.observe(event)
+            if event.event == "content_block_delta":
+                partial = builder.build_partial()
+            if result is not None:
+                observation = result
+        return observation, partial
+
+    if upstream_usage == {"prompt_tokens": 0, "completion_tokens": 0, "cost": 0}:
+        with pytest.raises(AccountingValidationError):
+            run_async(run())
+        return
+    observation, partial = run_async(run())
+    assert partial.usage.prompt_tokens == 200
+    if not upstream_usage:
+        assert observation.usage.prompt_tokens == 200
+        assert observation.usage.completion_tokens > 0
+        assert observation.usage.is_estimated
+    else:
+        expected = build_direct_chat_terminal_observation(
+            {"usage": upstream_usage}, provider="provider", model="model", cost_rate_registry=REGISTRY,
+        )
+        assert observation.usage == expected.usage

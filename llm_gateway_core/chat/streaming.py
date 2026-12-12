@@ -1153,6 +1153,7 @@ class _DirectChatStreamObservationBuilder:
         "_openai_usage_payload",
         "_prompt_tokens_estimator",
         "_provider",
+        "_translated_usage",
         "_ttft_ms",
     )
 
@@ -1166,7 +1167,9 @@ class _DirectChatStreamObservationBuilder:
         estimated_prompt_tokens: int = 0,
         prompt_tokens_estimator: Callable[[], int] | None = None,
         ttft_ms: int | None = None,
+        translated_usage: Callable[[], tuple[bool, object]] | None = None,
     ) -> None:
+        self._translated_usage = translated_usage
         self._dialect = dialect
         self._provider = provider
         self._model = model
@@ -1286,6 +1289,14 @@ class _DirectChatStreamObservationBuilder:
                 return self._build_estimated()
             return None
         if self._dialect is ChatStreamDialect.ANTHROPIC:
+            if self._translated_usage is not None:
+                translated, usage = self._translated_usage()
+                if translated:
+                    if isinstance(usage, Mapping):
+                        return self._build({"usage": usage})
+                    if self._completion_text_parts or self._resolve_estimated_prompt_tokens():
+                        return self._build_estimated()
+                    return None
             if not self._anthropic_usage and not self._completion_text_parts:
                 return None
             partial_usage = dict(self._anthropic_usage)
@@ -1383,6 +1394,12 @@ class _DirectChatStreamObservationBuilder:
                 raise AccountingValidationError
             self._anthropic_usage.update(usage)
         if event_name == "message_stop":
+            if self._translated_usage is not None:
+                translated, upstream_usage = self._translated_usage()
+                if translated:
+                    if isinstance(upstream_usage, Mapping):
+                        return self._build({"usage": upstream_usage})
+                    return self._build_estimated()
             return self._build({"usage": dict(self._anthropic_usage)})
         return None
 
@@ -2036,8 +2053,11 @@ def _update_request_usage_tracker(request: Request | None, usage_payload: object
             usage_tracker["total_tokens"] = prompt_tokens + completion_tokens
 
 
-def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, requested_model: str) -> StreamingResponse:
+def _openai_stream_to_anthropic(request: Request | None, response: StreamingResponse, requested_model: str) -> StreamingResponse:
     source_iterator = response.body_iterator
+    if request is not None:
+        request.state.llmgateway_translated_anthropic_stream = True
+        request.state.llmgateway_translated_openai_usage = None
 
     async def anthropic_stream_generator():
         stream_id = "msg_llmgateway_stream"
@@ -2048,6 +2068,8 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
 
         started = False
         text_block_index: int | None = None
+        saw_content = False
+        refusal_parts: list[str] = []
         thinking_block_index: int | None = None
         next_content_index = 0
         tool_block_states: dict[int, dict] = {}
@@ -2057,7 +2079,7 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
 
         def process_openai_chunk(chunk_json: dict) -> list[bytes]:
             nonlocal stream_id, finish_reason, usage, started, failed, saw_terminal
-            nonlocal text_block_index, thinking_block_index, next_content_index
+            nonlocal text_block_index, thinking_block_index, next_content_index, saw_content
 
             output_events: list[bytes] = []
             stream_id = chunk_json.get("id", stream_id)
@@ -2080,7 +2102,10 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
                 return output_events
 
             chunk_usage = chunk_json.get("usage")
-            if chunk_usage:
+            if isinstance(chunk_usage, dict) and chunk_usage:
+                if request is not None:
+                    previous_usage = request.state.llmgateway_translated_openai_usage
+                    request.state.llmgateway_translated_openai_usage = {**(previous_usage or {}), **chunk_usage}
                 _update_request_usage_tracker(request, chunk_usage)
                 if "prompt_tokens" in chunk_usage:
                     usage["prompt_tokens"] = chunk_usage["prompt_tokens"]
@@ -2144,6 +2169,11 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
                 )
 
             content_delta = delta.get("content")
+            if isinstance(content_delta, str) and content_delta:
+                saw_content = True
+            refusal_delta = delta.get("refusal")
+            if isinstance(refusal_delta, str) and refusal_delta:
+                refusal_parts.append(refusal_delta)
             if isinstance(content_delta, str) and content_delta:
                 if text_block_index is None:
                     text_block_index = next_content_index
@@ -2237,6 +2267,10 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
                 yield event
             if failed:
                 return
+
+        if refusal_parts and not saw_content:
+            for event in process_openai_chunk({"choices": [{"delta": {"content": "".join(refusal_parts)}}]}):
+                yield event
 
         if not saw_terminal:
             logger.warning(

@@ -967,6 +967,10 @@ def _openai_response_to_anthropic(response_data: dict, requested_model: str) -> 
         if parts:
             content_blocks.append({"type": "text", "text": "".join(parts)})
 
+    refusal = message.get("refusal")
+    if isinstance(refusal, str) and refusal and not content_blocks:
+        content_blocks.append({"type": "text", "text": refusal})
+
     # Handle tools
     tool_use_blocks = _openai_tool_calls_to_anthropic_blocks(message.get("tool_calls"))
     content_blocks.extend(tool_use_blocks)

@@ -59,3 +59,54 @@ class OpenAiStreamToAnthropicEmptyTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_refusal_text_preserved_in_json_and_stream():
+    from llm_gateway_core.chat.dialects import _openai_response_to_anthropic
+
+    message = {"content": None, "refusal": "Cannot help"}
+    response = {"choices": [{"message": message, "finish_reason": "content_filter"}]}
+    assert _openai_response_to_anthropic(response, "model")["content"] == [
+        {"type": "text", "text": "Cannot help"}
+    ]
+
+    async def run():
+        async def body():
+            yield b'data: {"choices":[{"delta":{"content":null,"refusal":"Cannot help"}}]}\n\n'
+            yield b'data: [DONE]\n\n'
+        request = Request({"type": "http", "method": "POST", "path": "/v1/messages"})
+        result = _openai_stream_to_anthropic(request, StreamingResponse(body()), "model")
+        return _parse_sse_events([chunk async for chunk in result.body_iterator])
+
+    events = run_async(run())
+    assert [event["data"]["delta"]["text"] for event in events
+            if event["event"] == "content_block_delta"] == ["Cannot help"]
+
+
+def test_refusal_does_not_repeat_existing_text_across_chunks():
+    async def run():
+        async def body():
+            yield b'data: {"choices":[{"delta":{"content":"Cannot help"}}]}\n\n'
+            yield b'data: {"choices":[{"delta":{"refusal":"Cannot help"}}]}\n\n'
+            yield b'data: [DONE]\n\n'
+        request = Request({"type": "http", "method": "POST", "path": "/v1/messages"})
+        result = _openai_stream_to_anthropic(request, StreamingResponse(body()), "model")
+        return _parse_sse_events([chunk async for chunk in result.body_iterator])
+
+    events = run_async(run())
+    assert [event["data"]["delta"]["text"] for event in events
+            if event["event"] == "content_block_delta"] == ["Cannot help"]
+
+
+def test_refusal_followed_by_same_content_is_not_duplicated():
+    async def run():
+        async def body():
+            yield b'data: {"choices":[{"delta":{"refusal":"Cannot help"}}]}\n\n'
+            yield b'data: {"choices":[{"delta":{"content":"Cannot help"}}]}\n\n'
+            yield b'data: [DONE]\n\n'
+        result = _openai_stream_to_anthropic(None, StreamingResponse(body()), "model")
+        return _parse_sse_events([chunk async for chunk in result.body_iterator])
+
+    events = run_async(run())
+    assert [event["data"]["delta"]["text"] for event in events
+            if event["event"] == "content_block_delta"] == ["Cannot help"]
