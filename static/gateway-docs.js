@@ -46,6 +46,10 @@
             catalogKey: "images",
         },
         {
+            key: "videos",
+            catalogKey: "videos",
+        },
+        {
             key: "audio_transcription",
             catalogKey: "audioTranscription",
         },

@@ -578,3 +578,12 @@ class UsdBudgetLedgerResizeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_video_zero_reservation_does_not_remove_budget_limit():
+    for spent in (1.0, 2.0):
+        ledger = UsdBudgetLedger(default_estimate_usd=0.1)
+        ledger.sync_record(17, budget_usd=1.0, spent_usd=spent)
+        assert ledger.reserve_request_amount('video', 17, 0, allow_exhausted_zero=True) == 0
+        assert ledger.reserve_request_amount('post', 17, 0.1) is None
+        assert ledger.reserve_request_amount('default-zero', 17, 0) is None

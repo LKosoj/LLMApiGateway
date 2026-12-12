@@ -131,8 +131,9 @@ def build_video_payload(body: VideoRequest, model: str, request_format: str | No
     return payload
 
 
-def video_cost(payload: dict, *, currency: str) -> float | None:
-    """Read video cost in the provider's currency without conversion."""
+def video_cost_details(payload: dict, *, currency: str) -> tuple[float | None, bool]:
+    """Read video cost and whether it is an unsettled reservation."""
+    estimated = False
     usage = payload.get("usage")
     value = usage.get("cost") if isinstance(usage, dict) else None
     if value is None and currency == "RUB" and isinstance(usage, dict):
@@ -140,16 +141,21 @@ def video_cost(payload: dict, *, currency: str) -> float | None:
     if value is None:
         billing = payload.get("billing")
         if not isinstance(billing, dict) or billing.get("currency") != currency:
-            return None
+            return None, False
         status = billing.get("status")
         # At "completed" BetterToken may not have settled yet and reports net_amount 0;
         # the client stops polling then, so the reserved amount is recorded instead.
-        value = billing.get("reserved_amount") if status is not None and status != "settled" else billing.get("net_amount")
+        estimated = status is not None and status != "settled"
+        value = billing.get("reserved_amount") if estimated else billing.get("net_amount")
     if value is None:
-        return None
+        return None, False
     if isinstance(value, bool):
         raise ValueError("Invalid video cost")
     cost = float(value)
     if not math.isfinite(cost) or cost < 0:
         raise ValueError("Invalid video cost")
-    return cost
+    return cost, estimated
+
+
+def video_cost(payload: dict, *, currency: str) -> float | None:
+    return video_cost_details(payload, currency=currency)[0]

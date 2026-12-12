@@ -266,6 +266,17 @@ def responses_chat_to_sse(response_data: dict, requested_model: str) -> Streamin
                     if annotations:
                         event["annotations"] = annotations
                     yield _format_responses_sse_event(event)
+                for content_index, part in enumerate(item.get("content") or []):
+                    if isinstance(part, dict) and part.get("type") == "refusal" and part.get("refusal"):
+                        refusal = part["refusal"]
+                        yield _format_responses_sse_event({
+                            "type": "response.refusal.delta", "response_id": response_id, "item_id": item.get("id"),
+                            "output_index": index, "content_index": content_index, "delta": refusal,
+                        })
+                        yield _format_responses_sse_event({
+                            "type": "response.refusal.done", "response_id": response_id, "item_id": item.get("id"),
+                            "output_index": index, "content_index": content_index, "refusal": refusal,
+                        })
             yield _format_responses_sse_event(
                 {
                     "type": "response.output_item.done",

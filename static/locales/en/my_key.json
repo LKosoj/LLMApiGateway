@@ -8,6 +8,8 @@
   "callout": {
     "disabledTitle": "The key is disabled",
     "disabledText": "Requests with this key are rejected. Ask the gateway administrator to enable it.",
+    "reservedTitle": "No budget currently available",
+    "reservedText": "The remaining budget is reserved for running requests. It may become available when they finish.",
     "exhaustedTitle": "The budget is used up",
     "exhaustedText": "Requests are rejected until {date}. Ask the gateway administrator if you need more.",
     "exhaustedNoReset": "Requests are rejected until the administrator raises the budget.",

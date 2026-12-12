@@ -81,6 +81,11 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    function formatRequestCost(item) {
+        const estimated = item.operation === 'video_generation' && item.raw.is_estimated;
+        return (estimated ? '≈' : '') + formatMoney(item.cost);
+    }
+
     function formatDuration(value) {
         const ms = numberValue(value);
         if (!ms) return i18n.t('activity:values.notAvailable');
@@ -457,7 +462,7 @@ document.addEventListener('DOMContentLoaded', () => {
             row.appendChild(createCell(String(item.provider || i18n.t('activity:values.notAvailable'))));
             row.appendChild(createStatusCell(item));
             row.appendChild(createCell(item.kind === 'rejection' ? i18n.t('activity:values.notAvailable') : formatDuration(item.duration_ms)));
-            row.appendChild(createCell(item.kind === 'rejection' ? i18n.t('activity:values.notAvailable') : formatMoney(item.cost)));
+            row.appendChild(createCell(item.kind === 'rejection' ? i18n.t('activity:values.notAvailable') : formatRequestCost(item)));
             return row;
         });
         els.tbody.replaceChildren(...rows);
@@ -590,12 +595,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 i18n.t('activity:drawer.fields.completionTokens'),
                 item.raw.completion_tokens != null ? i18n.formatNumber(item.raw.completion_tokens) : na(),
             ));
-            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.cost'), formatMoney(item.cost)));
+            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.cost'), formatRequestCost(item)));
             const raw = item.raw;
             const count = (value) => (value != null ? i18n.formatNumber(value) : na());
             section.appendChild(RD.createField(i18n.t('activity:drawer.fields.reasoningTokens'), count(raw.reasoning_tokens)));
             section.appendChild(RD.createField(i18n.t('activity:drawer.fields.cachedTokens'), count(raw.cached_tokens)));
-            if (raw.is_estimated) {
+            if (raw.is_estimated && item.operation !== 'video_generation') {
                 section.appendChild(RD.createField(i18n.t('activity:drawer.fields.estimated'), i18n.t('activity:drawer.estimatedYes')));
             }
             section.appendChild(RD.createField(

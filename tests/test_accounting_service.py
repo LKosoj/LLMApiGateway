@@ -4683,3 +4683,23 @@ def test_active_request_survives_limiter_cleanup_after_one_hour() -> None:
         await service.stop()
 
     run_async(scenario())
+
+
+def test_video_followup_zero_reservation_keeps_exhausted_budget():
+    async def scenario():
+        service = _service(FakeSource(), FakeSink())
+        await service.start()
+        reservation = await service.reserve(
+            request_id='video-followup', api_key_id=7, budget_usd=1, spent_usd=2,
+            rpm_limit=None, tpm_limit=None, estimate_usd=0, allow_exhausted_zero=True,
+        )
+        assert reservation.reserved_usd == 0
+        assert await service.release(reservation)
+        with pytest.raises(AccountingError) as error:
+            await service.reserve(
+                request_id='new-generation', api_key_id=7, budget_usd=1, spent_usd=2,
+                rpm_limit=None, tpm_limit=None, estimate_usd=0.1,
+            )
+        assert error.value.code is AccountingErrorCode.BUDGET_EXHAUSTED
+        await service.stop()
+    asyncio.run(scenario())

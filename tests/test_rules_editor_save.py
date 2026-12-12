@@ -348,5 +348,43 @@ class RulesEditorSaveTests(unittest.TestCase):
         self.assertEqual(self.router_rules_path.read_text(encoding="utf-8"), original_file_content)
 
 
+    def test_structured_fusion_and_router_require_rules(self):
+        import copy
+        import json
+
+        rules = {
+            "fusion": [{"gateway_model_name": "gateway/fusion", "panel": [{"provider": "devbox", "model": "p"}],
+                        "main_model": {"provider": "devbox", "model": "m"}}],
+            "router": [{"gateway_model_name": "gateway/router", "selector_model": "gateway/decision",
+                        "targets": [{"type": "gateway_model", "model": "gateway-model"}]}],
+        }
+        for kind, path in (("fusion", self.fusion_rules_path), ("router", self.router_rules_path)):
+            path.write_text(json.dumps(rules[kind]), encoding="utf-8")
+            self.config_loader = ConfigLoader(
+                providers_filename=str(self.providers_path), fallback_rules_filename=str(self.rules_path),
+                operation_rules_filename=str(self.operation_rules_path), fusion_rules_filename=str(self.fusion_rules_path),
+                router_rules_filename=str(self.router_rules_path), model_rules_filename=str(self.model_rules_path),
+            )
+            self.config_loader.load_complete()
+            with self.subTest(kind=kind), self._client() as (client, runtime):
+                original = path.read_bytes()
+                original_rules = copy.deepcopy(getattr(runtime.initial_snapshot.config_loader, f"{kind}_rules"))
+                self.assertIn(f"gateway/{kind}", original_rules)
+                for payload in ({}, {"ruless": []}):
+                    response = client.post(
+                        f"/v1/config/{kind}-rules/structured", json=payload,
+                        headers={"Authorization": "Bearer test-gateway-key"},
+                    )
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(path.read_bytes(), original)
+                    client.get("/_test/runtime-generation")
+                    self.assertEqual(getattr(runtime.observed_snapshot.config_loader, f"{kind}_rules"), original_rules)
+                response = client.post(
+                    f"/v1/config/{kind}-rules/structured", json={"rules": []},
+                    headers={"Authorization": "Bearer test-gateway-key"},
+                )
+                self.assertEqual(response.status_code, 200)
+
+
 if __name__ == "__main__":
     unittest.main()

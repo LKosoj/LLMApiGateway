@@ -756,3 +756,9 @@ body.dark-mode .playground-result pre.raw-json {
     align-items: center;
     gap: 8px;
 }
+
+.tabs-scroll-hint {
+    margin: -10px 0 12px;
+    color: var(--text-muted);
+    font-size: 0.85em;
+}

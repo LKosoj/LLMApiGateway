@@ -155,9 +155,10 @@ class UsdBudgetLedger:
         estimate: float,
         *,
         allow_partial: bool = False,
+        allow_exhausted_zero: bool = False,
     ) -> float | None:
         """Reserve up to *estimate* once for a server-owned request identifier."""
-        if not isinstance(allow_partial, bool):
+        if not isinstance(allow_partial, bool) or not isinstance(allow_exhausted_zero, bool):
             raise AccountingValidationError from None
         estimate_value = _normalize_request_usd(estimate)
         with self._lock:
@@ -177,7 +178,7 @@ class UsdBudgetLedger:
                 return existing
 
             effective_estimate = estimate_value
-            if entry.budget_enforced():
+            if entry.budget_enforced() and not (allow_exhausted_zero and estimate_value == 0):
                 current_reserved = _request_reserved_total(entry)
                 current_liability = _sum_request_usd(entry.spent_usd, current_reserved)
                 remaining = float(entry.budget_usd) - current_liability

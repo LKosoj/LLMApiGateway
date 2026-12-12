@@ -452,7 +452,7 @@ def test_my_key_page_warns_about_a_low_budget_and_explains_rejections(page: Page
         "key_id": 3, "name": "laptop", "disabled": False,
         "rpm": {"current": 3, "limit": 60, "reset_in_seconds": 30},
         "tpm": {"current": 1200, "limit": None, "reset_in_seconds": 30},
-        "budget": {"spent_usd": 4.62, "limit_usd": 5.0, "period": "monthly", "reset_at": "2026-11-01T00:00:00+00:00"},
+        "budget": {"spent_usd": 4.62, "limit_usd": 5.0, "reserved_usd": 0, "remaining_usd": 0.38, "period": "monthly", "reset_at": "2026-11-01T00:00:00+00:00"},
         "allowed_models": ["llmgateway/chat", "llmgateway/code"],
         "fallback_events_24h": 0,
     }])
@@ -735,3 +735,48 @@ def test_live_page_who_metric_toggle_and_running_request_drawer(page: Page, r5_2
 
     page.keyboard.press("Escape")
     expect(drawer_title).to_be_hidden()
+
+
+@pytest.mark.parametrize(
+    ("budget", "models", "title", "left", "reserved"),
+    [
+        ({"spent_usd": 4, "limit_usd": 5, "reserved_usd": 1, "remaining_usd": 0}, [],
+         "No budget currently available", "$0.00 left", "$1.00"),
+        ({"spent_usd": 4, "limit_usd": 5, "reserved_usd": 0.5, "remaining_usd": 0.5}, ["model"],
+         "The budget is almost used up", "$0.50 left", "$0.50"),
+        ({"spent_usd": 5, "limit_usd": 5, "reserved_usd": 0, "remaining_usd": 0}, [],
+         "The budget is used up", "$0.00 left", None),
+        ({"spent_usd": 2, "limit_usd": None, "reserved_usd": 1, "remaining_usd": None}, ["model"],
+         None, "", "$1.00"),
+    ],
+)
+def test_my_key_budget_reservations_and_copy_visibility(page, r5_2_server, budget, models, title, left, reserved):
+    virtual_key = _create_virtual_key(page.context, r5_2_server)
+    _login(page.context, r5_2_server, virtual_key)
+    budget.update(period="none", reset_at=None)
+    _route_json(page, f"{r5_2_server}/v1/api/quota/keys", [{
+        "key_id": 3, "name": "test", "disabled": False,
+        "rpm": {"current": 0, "limit": None}, "tpm": {"current": 0, "limit": None},
+        "budget": budget, "allowed_models": models, "fallback_events_24h": 0,
+    }])
+    _route_json(page, f"{r5_2_server}/v1/api/analytics-dashboard*", _dashboard(
+        series={"usage": [{"time_period": _today_key(), "requests": 1, "cost": 0.7}]},
+    ))
+    page.goto(f"{r5_2_server}/v1/ui/my-key")
+    expect(page.locator("#budgetValue")).to_contain_text(f"${budget['spent_usd']:.2f}")
+    expect(page.locator("#budgetLeft")).to_contain_text(left)
+    if budget["remaining_usd"] == 0:
+        expect(page.locator("#budgetLeft")).not_to_contain_text("day")
+    if title:
+        expect(page.locator("#calloutTitle")).to_contain_text(title)
+    else:
+        expect(page.locator("#callout")).to_be_hidden()
+    if reserved:
+        expect(page.locator("#budgetReserved")).to_contain_text(reserved)
+    else:
+        expect(page.locator("#budgetReserved")).to_be_hidden()
+    copy = page.locator('[data-copy="modelList"]')
+    if models:
+        expect(copy).to_be_visible()
+    else:
+        expect(copy).to_be_hidden()

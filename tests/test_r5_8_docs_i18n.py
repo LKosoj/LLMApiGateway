@@ -169,3 +169,15 @@ def test_music_docs_cover_parameters_and_playground_limits_in_both_locales() -> 
         assert "Playground" in music["playground"]
         assert "API" in music["playground"]
         assert "lyrics" in music["playground"]
+
+
+def test_api_key_rate_limit_labels_explain_units():
+    import json
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "static" / "locales"
+    for locale, rpm, tpm in (("ru", "запросов в минуту", "токенов в минуту"),
+                             ("en", "requests per minute", "tokens per minute")):
+        fields = json.loads((root / locale / "api_keys.json").read_text())["modal"]["fields"]
+        assert rpm in fields["rpm"]
+        assert tpm in fields["tpm"]

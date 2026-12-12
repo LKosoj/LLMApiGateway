@@ -35,7 +35,7 @@ from .operation_accounting import (
     take_operation_terminal_owner,
 )
 from .operation_fallback_log import clear_route_key_fingerprint, record_operation_route_attempt
-from .video_adapters import VideoRequest, build_video_payload, video_cost
+from .video_adapters import VideoRequest, build_video_payload, video_cost_details
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -93,18 +93,29 @@ def _task_payload(response: httpx.Response) -> dict:
 
 def _public_task(
     payload: dict, job: dict, cost: float | None = None, *,
-    currency: str = "USD", native_cost: float | None = None,
+    currency: str = "USD", native_cost: float | None = None, estimated: bool = False,
 ) -> dict:
     result = dict(payload)
     # Ссылки провайдера открываются только его ключом; клиент качает через content_url.
     result.pop("unsigned_urls", None)
     usage = payload.get("usage")
     usage = dict(usage) if isinstance(usage, dict) else {}
+    provider_billing = result.get("billing")
     if currency != "USD":
         result.pop("billing", None)
-        if native_cost is not None:
-            result["billing"] = {"currency": currency, "net_amount": native_cost, "status": "settled"}
+    if (
+        isinstance(provider_billing, dict)
+        and provider_billing.get("currency") == currency
+        and provider_billing.get("status") not in (None, "settled")
+    ):
+        result["billing"] = {key: provider_billing[key] for key in (
+            "currency", "status", "net_amount", "reserved_amount",
+        ) if key in provider_billing}
+    elif currency != "USD" and native_cost is not None:
+        result["billing"] = {"currency": currency, "net_amount": native_cost, "status": "settled"}
     usage["cost"] = cost
+    if estimated:
+        usage["is_estimated"] = True
     result["usage"] = usage
     result.update(
         id=job["id"], model=job["gateway_model"],
@@ -160,7 +171,7 @@ async def _account_task(request: Request, owner, payload: dict, job: dict, statu
         await release_operation(owner)
         return JSONResponse(_public_task(payload, job, currency=currency), status_code=status_code)
     try:
-        amount = video_cost(payload, currency=currency)
+        amount, estimated = video_cost_details(payload, currency=currency)
     except (ValueError, TypeError, OverflowError) as exc:
         raise HTTPException(502, "Video provider returned an invalid cost") from exc
     if amount is None:
@@ -177,7 +188,8 @@ async def _account_task(request: Request, owner, payload: dict, job: dict, statu
         cost_usd, native_costs = resolve_provider_usage_cost(amount, provider, registry)
         if billing is None:
             billing = await _store(request).freeze_billing(
-                job["id"], {"usage": {"cost": cost_usd}, **({"native_costs": native_costs} if native_costs else {})},
+                job["id"], {"usage": {"cost": cost_usd, "is_estimated": estimated},
+                            **({"native_costs": native_costs} if native_costs else {})},
             )
     if exchange is not None and billing is not None and "native_costs" not in billing:
         # A legacy task may already have a USD charge with this event ID.
@@ -201,12 +213,15 @@ async def _account_task(request: Request, owner, payload: dict, job: dict, statu
     native_costs = tuple(billing.get("native_costs", ()))
     if native_costs:
         observation = replace(observation, usage=replace(observation.usage, native_costs=native_costs))
-        currency, amount = observation.usage.native_costs[0]
+        currency = observation.usage.native_costs[0][0]
     else:
         amount = None
     return await finalize_buffered_operation(
         owner, JSONResponse(
-            _public_task(payload, job, observation.usage.cost, currency=currency, native_cost=amount),
+            _public_task(
+                payload, job, observation.usage.cost, currency=currency, native_cost=amount,
+                estimated=observation.usage.is_estimated,
+            ),
             status_code=status_code,
         ), observation,
         provenance=OperationEventProvenance(
@@ -214,6 +229,21 @@ async def _account_task(request: Request, owner, payload: dict, job: dict, statu
             provider=route["provider"], model=route["model"],
         ),
     )
+
+
+async def _fetch_video_status(request: Request, job: dict, url: str, headers: dict, client) -> dict:
+    try:
+        upstream = await client.get(f"{url}/{quote(job['upstream_id'], safe='')}", headers=headers)
+    except httpx.RequestError as exc:
+        raise HTTPException(502, "Video provider status request failed") from exc
+    if upstream.is_error:
+        raise HTTPException(upstream.status_code, "Video provider status request failed")
+    payload = _task_payload(upstream)
+    if payload["id"] != job["upstream_id"]:
+        raise HTTPException(502, "Video provider returned a different task ID")
+    _track_job(request, payload, job)
+    await _record_status(request, payload, job)
+    return payload
 
 
 async def _with_accounting(request: Request, operation):
@@ -307,17 +337,7 @@ async def get_video(job_id: str, request: Request):
         job = await _load_job(request, job_id)
         route = OperationRoute(**job["route"])
         url, headers, client = await _connection(request, route, job["gateway_model"])
-        try:
-            upstream = await client.get(f"{url}/{quote(job['upstream_id'], safe='')}", headers=headers)
-        except httpx.RequestError as exc:
-            raise HTTPException(502, "Video provider status request failed") from exc
-        if upstream.is_error:
-            raise HTTPException(upstream.status_code, "Video provider status request failed")
-        payload = _task_payload(upstream)
-        if payload["id"] != job["upstream_id"]:
-            raise HTTPException(502, "Video provider returned a different task ID")
-        _track_job(request, payload, job)
-        await _record_status(request, payload, job)
+        payload = await _fetch_video_status(request, job, url, headers, client)
         return await _account_task(request, owner, payload, job)
 
     return await _with_accounting(request, operation)
@@ -325,9 +345,24 @@ async def get_video(job_id: str, request: Request):
 
 @router.get("/videos/{job_id}/content")
 async def get_video_content(job_id: str, request: Request):
-    job = await _load_job(request, job_id)
-    route = OperationRoute(**job["route"])
-    url, headers, client = await _connection(request, route, job["gateway_model"])
+    async def account(owner):
+        job = await _load_job(request, job_id)
+        route = OperationRoute(**job["route"])
+        url, headers, client = await _connection(request, route, job["gateway_model"])
+        if job["billing_payload"] is None:
+            payload = await _fetch_video_status(request, job, url, headers, client)
+            if payload.get("status") != "completed":
+                await release_operation(owner)
+                raise HTTPException(409, "Video task is not completed")
+        else:
+            payload = {"id": job["upstream_id"], "status": "completed"}
+        await _account_task(request, owner, payload, job)
+        return job, route, url, headers, client
+
+    result = await _with_accounting(request, account)
+    if not isinstance(result, tuple):
+        return result
+    job, route, url, headers, client = result
     if "range" in request.headers:
         headers["Range"] = request.headers["range"]
     target = f"{url}/{quote(job['upstream_id'], safe='')}/content"

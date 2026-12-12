@@ -42,6 +42,7 @@ from ...services.task_supervisor import TaskSupervisor
 from ...utils.html_cache import get_template
 from ...middleware.auth import ROLE_MASTER
 from ...middleware.runtime_snapshot import retain_request_runtime
+from .models import _apply_model_rules_to_gateway_models
 from .config_update_http import (
     ConfigRequestInvalid,
     RawConfigBody,
@@ -76,6 +77,7 @@ DOCS_CAPABILITY_ORDER = (
     "rerank",
     "decisions",
     "images",
+    "videos",
     "audio_speech",
     "audio_transcription",
     "audio_diarization",
@@ -89,6 +91,7 @@ DOCS_CAPABILITY_SECTIONS = {
     "embeddings": "embeddings",
     "rerank": "rerank",
     "decisions": "decisions",
+    "videos_generations": "videos",
     "images_generations": "images",
     "images_edits": "images",
     "audio_speech": "audio_speech",
@@ -183,11 +186,11 @@ class StructuredProvidersPayload(BaseModel):
 
 
 class StructuredFusionPayload(BaseModel):
-    rules: list[FusionModelConfig] = Field(default_factory=list)
+    rules: list[FusionModelConfig]
 
 
 class StructuredRouterPayload(BaseModel):
-    rules: list[RouterModelConfig] = Field(default_factory=list)
+    rules: list[RouterModelConfig]
 
 
 def _request_body_openapi(
@@ -465,6 +468,7 @@ def _build_gateway_docs_catalog(config_loader, allowed_models: set[str] | None =
             model_entry = _ensure_docs_model(catalog, model_name)
             _append_unique(model_entry.setdefault("web_operations", []), operation)
 
+    catalog = _apply_model_rules_to_gateway_models(catalog, getattr(config_loader, "model_rules", None))
     if allowed_models:
         catalog = {model_name: entry for model_name, entry in catalog.items() if model_name in allowed_models}
 
@@ -986,7 +990,7 @@ def _build_playground_models(config_loader) -> dict[str, list[str]]:
     # ``providers`` lets the Chat tab switch from gateway models to a provider
     # model addressed directly; its model catalog is loaded per provider from
     # ``/v1/config/providers/{provider}/models``.
-    return {
+    models = {
         "chat": sorted(set(fallback_rules.keys()) | set(fusion_rules.keys()) | set(router_rules.keys())),
         "fusion": sorted(fusion_rules.keys()),
         "providers": sorted(providers_config.keys()),
@@ -1007,6 +1011,13 @@ def _build_playground_models(config_loader) -> dict[str, list[str]]:
         "images_edits": _names("images_edits"),
         "pdf_conversions": _names("pdf_conversions"),
     }
+
+    model_rules = getattr(config_loader, "model_rules", None)
+    for section, names in models.items():
+        if section != "providers":
+            entries = {name: {"id": name} for name in names}
+            models[section] = sorted(_apply_model_rules_to_gateway_models(entries, model_rules))
+    return models
 
 
 @editor_router.get("/ui/playground/models", tags=["Config Editor API"])

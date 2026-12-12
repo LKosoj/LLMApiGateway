@@ -23,6 +23,10 @@
         "hint": "Decision routes for /v1/decisions.",
         "title": "Decisions"
       },
+      "videos": {
+        "hint": "Video generation models for /v1/videos.",
+        "title": "Video"
+      },
       "images": {
         "hint": "Generation and editing models for /v1/images*.",
         "title": "Images"

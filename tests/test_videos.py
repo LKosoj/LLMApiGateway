@@ -98,7 +98,8 @@ async def video_client(tmp_path, handler, *, key_id=7, rules=RULES):
             request_id = uuid4().hex
             state = scope.setdefault('state', {})
             state.update(runtime_snapshot=snapshot, api_key_id=key_id, llmgateway_request_id=request_id)
-            route = '/v1/videos' if scope['method'] == 'POST' else '/v1/videos/{job_id}'
+            route = ('/v1/videos' if scope['method'] == 'POST' else
+                     '/v1/videos/{job_id}/content' if scope['path'].endswith('/content') else '/v1/videos/{job_id}')
             policy = classify_billing_policy(scope['method'], route)
             if policy is not None:
                 state[ACCOUNTING_REQUEST_CONTEXT_STATE_KEY] = AccountingRequestContext(
@@ -253,7 +254,7 @@ def test_fallback_pins_provider_across_restart(tmp_path, refusal):
             status = await client.get(task['polling_url'])
             assert status.json()['status'] == 'failed'
             content = await client.get(task['content_url'])
-            assert content.content == b'video-bytes'
+            assert content.status_code == 409
             assert events == []
         assert [r.url.host for r in calls] == ['bettertoken.example', 'routerai.example', 'routerai.example', 'routerai.example']
     asyncio.run(scenario())
@@ -380,7 +381,7 @@ def test_routerai_video_returns_ruble_billing_with_converted_usd_cost(tmp_path, 
             assert content.content == b'video'
             assert 'x-cost-usd' not in content.headers
             if completed_on_create:
-                assert [event.usage.cost for event in events] == [0.033375, 0.033375]
+                assert [event.usage.cost for event in events] == [0.033375, 0.033375, 0.033375]
                 assert events[0].billing_fingerprint == events[1].billing_fingerprint
                 usage_db = TokensUsageDB('native-video-usage.db')
                 accepted = usage_db.accept_accounting_event(events[0])
@@ -391,7 +392,7 @@ def test_routerai_video_returns_ruble_billing_with_converted_usd_cost(tmp_path, 
                 assert (await usage_db.get_latest_usage_records())[0]['native_costs'] == {'RUB': 2.67}
             else:
                 assert events == []
-                assert services.accounting_service.release.await_count == 2
+                assert services.accounting_service.release.await_count == 3
 
     asyncio.run(scenario())
 
@@ -697,5 +698,116 @@ def test_happywan_provider_422_is_passed_through_without_fallback(tmp_path):
             insert = services.fallback_events_db.insert_event
             assert insert.call_count == 1
             assert 'code=media_role' in insert.call_args.kwargs['error_message']
+
+    asyncio.run(scenario())
+
+
+def test_download_accounts_once_with_range_and_concurrent_poll(tmp_path):
+    async def scenario():
+        calls = []
+
+        def handler(request):
+            calls.append(request)
+            if request.method == 'POST':
+                return httpx.Response(202, json={'id': 'bt-download', 'status': 'queued'})
+            if request.url.path.endswith('/content'):
+                return httpx.Response(206, content=b'video', headers={'content-range': 'bytes 0-4/5'})
+            return httpx.Response(200, json={
+                'id': 'bt-download', 'status': 'completed',
+                'billing': {'currency': 'USD', 'status': 'held', 'reserved_amount': '0.47', 'net_amount': '0'},
+            })
+
+        async with video_client(tmp_path, handler) as (client, services, events):
+            task = (await client.post('/v1/videos', json=BODY)).json()
+            download, poll = await asyncio.gather(
+                client.get(task['content_url'], headers={'Range': 'bytes=0-4'}),
+                client.get(task['polling_url']),
+            )
+            assert download.status_code == 206 and download.content == b'video'
+            assert poll.json()['billing']['status'] == 'held'
+            assert poll.json()['billing']['net_amount'] == '0'
+            assert all(event.usage.is_estimated for event in events)
+            assert len({event.billing_fingerprint for event in events}) == 1
+            assert all(event.usage.cost == 0.47 for event in events)
+            assert any(call.headers.get('range') == 'bytes=0-4' for call in calls)
+            status_calls = sum(call.method == 'GET' and not call.url.path.endswith('/content') for call in calls)
+            again = await client.get(task['content_url'])
+            assert again.content == b'video'
+            assert sum(call.method == 'GET' and not call.url.path.endswith('/content') for call in calls) == status_calls
+            job = await services.video_jobs_db.get(task['id'], 'key:7')
+            assert job['billing_payload']['usage']['is_estimated'] is True
+    asyncio.run(scenario())
+
+
+def test_ruble_held_estimate_stays_frozen_after_settlement(tmp_path):
+    async def scenario():
+        settled = False
+
+        def handler(request):
+            nonlocal settled
+            if request.url.host == 'bettertoken.example':
+                return httpx.Response(422, json={'error': 'refused'})
+            if request.method == 'POST':
+                return httpx.Response(202, json={'id': 'rub-job', 'status': 'queued'})
+            billing = {'currency': 'RUB', 'status': 'settled', 'net_amount': '20', 'private': 'secret'} if settled else {
+                'currency': 'RUB', 'status': 'held', 'reserved_amount': '24', 'net_amount': '0', 'private': 'secret',
+            }
+            settled = True
+            return httpx.Response(200, json={'id': 'rub-job', 'status': 'completed', 'billing': billing})
+
+        async with video_client(tmp_path, handler) as (client, _, events):
+            task = (await client.post('/v1/videos', json=BODY)).json()
+            first = (await client.get(task['polling_url'])).json()
+            second = (await client.get(task['polling_url'])).json()
+            assert first['usage'] == second['usage'] == {'cost': 0.3, 'is_estimated': True}
+            assert first['billing'] == {'currency': 'RUB', 'status': 'held', 'reserved_amount': '24', 'net_amount': '0'}
+            assert second['billing'] == {'currency': 'RUB', 'status': 'settled', 'net_amount': 20.0}
+            assert all(event.usage.is_estimated and event.usage.cost == 0.3 for event in events)
+            assert events[0].billing_fingerprint == events[1].billing_fingerprint
+    asyncio.run(scenario())
+
+
+def test_download_without_prior_poll_accounts_and_repeats_without_status(tmp_path):
+    async def scenario():
+        status_calls = 0
+
+        def handler(request):
+            nonlocal status_calls
+            if request.method == 'POST':
+                return httpx.Response(202, json={'id': 'download-only', 'status': 'queued'})
+            if request.url.path.endswith('/content'):
+                return httpx.Response(200, content=b'video')
+            status_calls += 1
+            assert status_calls == 1
+            return httpx.Response(200, json={
+                'id': 'download-only', 'status': 'completed', 'usage': {'cost': 0.4},
+            })
+
+        async with video_client(tmp_path, handler) as (client, _, events):
+            task = (await client.post('/v1/videos', json=BODY)).json()
+            for _ in range(2):
+                response = await client.get(task['content_url'])
+                assert response.content == b'video'
+                assert response.headers['x-cost-usd'] == '0.4'
+            assert status_calls == 1
+            assert len(events) == 2
+            assert events[0].billing_fingerprint == events[1].billing_fingerprint
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('status_code', [200, 503])
+def test_download_requires_completed_status_before_fetching_content(tmp_path, status_code):
+    async def scenario():
+        def handler(request):
+            assert not request.url.path.endswith('/content')
+            code = 202 if request.method == 'POST' else status_code
+            return httpx.Response(code, json={'id': 'not-ready', 'status': 'queued'})
+
+        async with video_client(tmp_path, handler) as (client, services, events):
+            task = (await client.post('/v1/videos', json=BODY)).json()
+            response = await client.get(task['content_url'])
+            assert response.status_code == (409 if status_code == 200 else 503)
+            assert not events
+            assert services.accounting_service.release.await_count == 2
 
     asyncio.run(scenario())

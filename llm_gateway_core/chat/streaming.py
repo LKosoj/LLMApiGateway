@@ -2388,6 +2388,9 @@ def _openai_stream_to_responses(
         next_output_index = 0
         reasoning_output_index: int | None = None
         text_output_index: int | None = None
+        message_id = f"msg_{uuid4().hex}"
+        content_types: list[str] = []
+        refusal_parts: list[str] = []
         reasoning_parts: list[str] = []
         text_parts: list[str] = []
         tool_output_indices: dict[int, int] = {}
@@ -2470,6 +2473,8 @@ def _openai_stream_to_responses(
                 if text_output_index is None:
                     text_output_index = next_output_index
                     next_output_index += 1
+                if "text" not in content_types:
+                    content_types.append("text")
                 text_parts.append(str(content_text))
                 output_events.append(
                     _format_responses_sse_event(
@@ -2477,11 +2482,29 @@ def _openai_stream_to_responses(
                             "type": "response.output_text.delta",
                             "response_id": response_id,
                             "output_index": text_output_index,
-                            "content_index": 0,
+                            "content_index": content_types.index("text"),
+                            "item_id": message_id,
                             "delta": content_text,
                         }
                     )
                 )
+
+            refusal = delta.get("refusal")
+            if isinstance(refusal, str) and refusal:
+                if text_output_index is None:
+                    text_output_index = next_output_index
+                    next_output_index += 1
+                if "refusal" not in content_types:
+                    content_types.append("refusal")
+                refusal_parts.append(refusal)
+                output_events.append(_format_responses_sse_event({
+                    "type": "response.refusal.delta",
+                    "response_id": response_id,
+                    "output_index": text_output_index,
+                    "content_index": content_types.index("refusal"),
+                    "item_id": message_id,
+                    "delta": refusal,
+                }))
 
             tool_call_deltas = delta.get("tool_calls", [])
             if isinstance(tool_call_deltas, list):
@@ -2634,25 +2657,26 @@ def _openai_stream_to_responses(
                     },
                 )
             )
-        if text_output_index is not None and text_parts:
-            completed_items.append(
-                (
-                    text_output_index,
-                    {
-                        "id": f"msg_{uuid4().hex}",
-                        "type": "message",
-                        "role": "assistant",
-                        "status": "completed",
-                        "content": [
-                            {
-                                "type": "output_text",
-                                "text": "".join(text_parts),
-                                "annotations": [],
-                            }
-                        ],
-                    },
-                )
-            )
+        if text_output_index is not None:
+            content = []
+            for content_type in content_types:
+                if content_type == "text":
+                    content.append({"type": "output_text", "text": "".join(text_parts), "annotations": []})
+                else:
+                    refusal_text = "".join(refusal_parts)
+                    yield _format_responses_sse_event({
+                        "type": "response.refusal.done",
+                        "response_id": response_id,
+                        "item_id": message_id,
+                        "output_index": text_output_index,
+                        "content_index": content_types.index("refusal"),
+                        "refusal": refusal_text,
+                    })
+                    content.append({"type": "refusal", "refusal": refusal_text})
+            completed_items.append((text_output_index, {
+                "id": message_id, "type": "message", "role": "assistant",
+                "status": "completed", "content": content,
+            }))
         for openai_index, output_index in sorted(tool_output_indices.items(), key=lambda item: item[1]):
             item_id = tool_item_ids.get(openai_index)
             if item_id is None:

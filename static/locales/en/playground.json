@@ -6,6 +6,7 @@
     "introAfterConfig": ": web, speech-to-text, text-to-speech, images and PDF conversion."
   },
   "tabs": {
+    "scrollHint": "Scroll for more tabs →",
     "web": "Web",
     "chat": "Chat",
     "audioTranscription": "Speech to Text",

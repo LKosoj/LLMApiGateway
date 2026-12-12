@@ -230,6 +230,7 @@ class AttemptState:
     anthropic_tool_name_reverse_map: dict[str, str] = field(default_factory=dict)
     last_error_detail: Any = None
     last_attempt_error_detail: object = None
+    sweep_retry_after: float | None = None
     key_switches_used: int = 0
     # Like a key switch, downgrading a rejected forced tool_choice retries the
     # same target without consuming a retry -- and only ever once per rule, so
@@ -1668,6 +1669,7 @@ class FallbackAttempt:
         )
 
         sweep_has_retryable_failure = False
+        retry_after_hint = None
         for sub_provider in ctx.subproviders_ordering:
             if sub_provider in excluded_subproviders:
                 continue
@@ -1713,9 +1715,13 @@ class FallbackAttempt:
                 state.last_attempt_error_detail = result_val
                 if action == "retry_immediately":
                     continue
+                hint = _extract_retry_after(result_val)
+                if hint is not None and (retry_after_hint is None or hint > retry_after_hint):
+                    retry_after_hint = hint
                 sweep_has_retryable_failure = True
                 break
 
+        state.sweep_retry_after = retry_after_hint
         self._hooks.logging.warning("All sub-providers for '%s' failed.", ctx.provider_name)
         if not sweep_has_retryable_failure:
             return "stop"  # every sub-provider failed non-retryably (or budget hit): no local re-sweep
@@ -1726,7 +1732,10 @@ class FallbackAttempt:
         ctx = self._context
         state = self._state
         if remaining_attempts > 0 and not self._budget_exhausted():
-            retry_after_hint = _extract_retry_after(state.last_attempt_error_detail)
+            retry_after_hint = state.sweep_retry_after
+            if retry_after_hint is None:
+                retry_after_hint = _extract_retry_after(state.last_attempt_error_detail)
+            state.sweep_retry_after = None
             if retry_after_hint is not None and retry_after_hint > RETRY_AFTER_SKIP_THRESHOLD_SECONDS:
                 self._hooks.logging.warning(
                     "Retry-After %.1fs for model '%s' in provider '%s' exceeds %.0fs; "
@@ -1748,13 +1757,16 @@ class FallbackAttempt:
                 # the move to the next fallback model. Half-open still waits:
                 # its next attempt may be let through as the probe.
                 return True
-            sleep_seconds = _compute_retry_sleep_seconds(ctx.retry_delay, state.last_attempt_error_detail)
+            sleep_seconds = (
+                retry_after_hint if retry_after_hint is not None and retry_after_hint > 0
+                else _compute_retry_sleep_seconds(ctx.retry_delay, state.last_attempt_error_detail)
+            )
             if sleep_seconds > 0:
                 self._hooks.logging.info(
                     "RETRYING %s in %.2f seconds (source=%s)... %s attempts left.",
                     ctx.provider_model,
                     sleep_seconds,
-                    "retry-after" if _extract_retry_after(state.last_attempt_error_detail) is not None else "retry_delay+jitter",
+                    "retry-after" if retry_after_hint is not None else "retry_delay+jitter",
                     remaining_attempts - 1,
                 )
                 if ctx.stop_on_client_disconnect:

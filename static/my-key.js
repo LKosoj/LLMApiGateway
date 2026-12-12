@@ -84,7 +84,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const limited = budget.limit_usd !== null && budget.limit_usd !== undefined;
         const spent = numberValue(budget.spent_usd);
         const limit = numberValue(budget.limit_usd);
-        const left = Math.max(0, limit - spent);
+        const left = numberValue(budget.remaining_usd);
         const slots = report.timeSlots(PACE_DAYS, 'day');
         const pace = report.seriesValues(slots, data.dashboard.series?.usage, 'cost')
             .reduce((sum, value) => sum + value, 0) / PACE_DAYS;
@@ -95,7 +95,7 @@ document.addEventListener('DOMContentLoaded', () => {
             left,
             share: limited ? (limit > 0 ? spent / limit : 1) : 0,
             exhausted: limited && spent >= limit,
-            days: limited && pace > 0 ? Math.max(1, Math.floor(left / pace)) : null,
+            days: limited && left > 0 && pace > 0 ? Math.max(1, Math.floor(left / pace)) : null,
             resetDate: budget.period !== 'none' ? formatResetDate(budget.reset_at) : null,
         };
     }
@@ -114,7 +114,11 @@ document.addEventListener('DOMContentLoaded', () => {
             text = state.resetDate
                 ? i18n.t('my_key:callout.exhaustedText', { date: state.resetDate })
                 : i18n.t('my_key:callout.exhaustedNoReset');
-        } else if (state.limited && state.share >= LOW_BUDGET_SHARE) {
+        } else if (state.limited && state.left <= 0) {
+            tone = 'warn';
+            title = i18n.t('my_key:callout.reservedTitle');
+            text = i18n.t('my_key:callout.reservedText');
+        } else if (state.limited && (state.share >= LOW_BUDGET_SHARE || state.left / state.limit <= 1 - LOW_BUDGET_SHARE)) {
             tone = 'warn';
             const left = formatMoney(state.left);
             title = state.days === null

@@ -1336,11 +1336,12 @@ class AccountingService:
         tpm_limit: int | None,
         estimate_usd: float,
         allow_partial: bool = False,
+        allow_exhausted_zero: bool = False,
     ) -> AccountingReservation:
         """Acquire one bounded request session before upstream dispatch."""
 
         self._bind_loop()
-        if not isinstance(allow_partial, bool):
+        if not isinstance(allow_partial, bool) or not isinstance(allow_exhausted_zero, bool):
             raise AccountingValidationError
         key_id = None if api_key_id is None else _api_key_id(api_key_id)
         budget = _optional_non_negative_float(budget_usd)
@@ -1393,6 +1394,7 @@ class AccountingService:
                     key_id,
                     estimate,
                     allow_partial=allow_partial,
+                    allow_exhausted_zero=allow_exhausted_zero,
                 )
                 if reserved_amount is None:
                     raise AccountingError(AccountingErrorCode.BUDGET_EXHAUSTED)

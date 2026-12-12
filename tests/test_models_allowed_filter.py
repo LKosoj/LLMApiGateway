@@ -198,6 +198,45 @@ class ModelsAllowedFilterTests(unittest.TestCase):
         self.assertEqual(response.json()["providers"], ["openrouter"])
         self.assertEqual(len(response.json()["chat"]), 2)
 
+    def test_catalogs_filter_aliases_for_virtual_key(self):
+        self.model_rules_path.write_text(
+            '{"aliases": {"gateway-alias": "gateway-model-allowed"}, '
+            '"excluded_models": ["gateway-model-forbidden"]}', encoding="utf-8"
+        )
+        self.config_loader = ConfigLoader(
+            providers_filename=str(self.providers_path), fallback_rules_filename=str(self.rules_path),
+            operation_rules_filename=str(self.operation_rules_path), model_rules_filename=str(self.model_rules_path),
+        )
+        self.config_loader.load_complete()
+        record = self.api_keys_db.create(name="alias-only", allowed_models=["gateway-alias"])
+        with self._client() as client:
+            headers = {"Authorization": f"Bearer {record.api_key}"}
+            models = client.get("/v1/models", headers=headers).json()["data"]
+            docs = client.get("/v1/ui/docs/models", headers=headers).json()
+            playground = client.get("/v1/ui/playground/models", headers=headers).json()
+        self.assertEqual([model["id"] for model in models], ["gateway-alias"])
+        self.assertEqual(docs["groups"]["chat"], ["gateway-alias"])
+        self.assertEqual(playground["chat"], ["gateway-alias"])
+
+    def test_docs_catalog_for_video_only_key(self):
+        self.operation_rules_path.write_text(
+            '{"videos_generations": [{"gateway_model_name": "gateway/video", '
+            '"routes": [{"provider": "openrouter", "model": "video", "target_path": "/v1/videos"}]}]}', encoding="utf-8"
+        )
+        self.config_loader = ConfigLoader(
+            providers_filename=str(self.providers_path), fallback_rules_filename=str(self.rules_path),
+            operation_rules_filename=str(self.operation_rules_path), model_rules_filename=str(self.model_rules_path),
+        )
+        self.config_loader.load_complete()
+        record = self.api_keys_db.create(name="video-only", allowed_models=["gateway/video"])
+        with self._client() as client:
+            headers = {"Authorization": f"Bearer {record.api_key}"}
+            models = client.get("/v1/models", headers=headers).json()["data"]
+            docs = client.get("/v1/ui/docs/models", headers=headers).json()
+        self.assertEqual([model["id"] for model in models], ["gateway/video"])
+        self.assertEqual(docs["groups"]["videos"], ["gateway/video"])
+        self.assertEqual(docs["groups"]["chat"], [])
+
     def test_playground_requires_authentication(self):
         with self._client() as client:
             for path in ("/v1/ui/playground", "/v1/ui/web-playground"):
@@ -252,6 +291,27 @@ class ModelsAllowedFilterTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 403)
+
+
+def test_catalogs_apply_aliases_exclusions_and_video_filter():
+    from types import SimpleNamespace
+    from llm_gateway_core.api.v1.rules_editor import _build_gateway_docs_catalog, _build_playground_models
+
+    loader = SimpleNamespace(
+        fallback_rules={"chat/model": {}, "hidden/model": {}},
+        fusion_rules={}, router_rules={}, providers_config={},
+        operation_rules={"videos_generations": {"video/model": {}}, "audio_speech": {"speech/model": {}}},
+        model_rules={"aliases": {"chat/alias": "chat/model", "video/alias": "video/model"},
+                     "excluded_models": ["hidden/*", "speech/*"]},
+    )
+    docs = _build_gateway_docs_catalog(loader)
+    assert docs["groups"]["videos"] == ["video/alias", "video/model"]
+    assert docs["groups"]["chat"] == ["chat/alias", "chat/model"]
+    assert docs["groups"]["audio_speech"] == []
+    assert _build_gateway_docs_catalog(loader, {"video/alias"})["groups"]["videos"] == ["video/alias"]
+    playground = _build_playground_models(loader)
+    assert playground["chat"] == ["chat/alias", "chat/model"]
+    assert playground["audio_speech"] == []
 
 
 if __name__ == "__main__":

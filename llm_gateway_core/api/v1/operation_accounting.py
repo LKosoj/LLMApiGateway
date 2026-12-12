@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from enum import StrEnum
 
 from fastapi import Request
@@ -177,6 +178,10 @@ class OperationTerminalOwner:
             )
             if not isinstance(receipt, AccountingReceipt):
                 raise AccountingError(AccountingErrorCode.ACCOUNTING_FAILED)
+            if event.operation == "video_generation" and receipt.native_costs:
+                # The video endpoint reports the provider's current billing status.
+                # The frozen charge must not overwrite it with a synthetic settlement.
+                return replace(receipt, native_costs=())
             return receipt
         finally:
             self._state = _OwnerState.CLOSED

@@ -87,6 +87,27 @@ def test_activity_drawer_shows_attempts_new_fields_totals_and_attempt_mark(page:
     assert seen and seen[0].endswith("/v1/api/requests/req-trace-1/attempts")
 
 
+def test_activity_marks_reserved_video_cost_without_token_estimate(page: Page, r5_2_server: str):
+    _login(page.context, r5_2_server, MASTER_KEY)
+    video = {**USAGE_RECORD, "operation": "video_generation"}
+    page.route(
+        f"{r5_2_server}/v1/api/usage-records*",
+        lambda route: route.fulfill(json={
+            "records": [video, {**video, "request_id": "final", "is_estimated": 0}],
+            "total_records": 2,
+        }),
+    )
+    _route_attempts(page, r5_2_server)
+    page.goto(f"{r5_2_server}/v1/ui/activity")
+    rows = page.locator("#actTableBody tr")
+    expect(rows.first).to_contain_text("≈$0.0100")
+    expect(rows.last).not_to_contain_text("≈")
+    rows.first.click()
+    drawer = page.locator(".req-drawer-overlay")
+    expect(drawer).to_contain_text("≈$0.0100")
+    expect(drawer).not_to_contain_text("provider returned no usage")
+
+
 def test_activity_drawer_without_attempt_log_says_so_on_404(page: Page, r5_2_server: str):
     _login(page.context, r5_2_server, MASTER_KEY)
     page.route(

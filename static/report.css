@@ -1000,3 +1000,7 @@ body:not(.dark-mode) .rp-page {
         justify-content: flex-end;
     }
 }
+
+.rp-btn[hidden] {
+    display: none;
+}

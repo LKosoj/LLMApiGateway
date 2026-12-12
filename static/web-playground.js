@@ -372,6 +372,18 @@
     function setupPlaygroundTabs() {
         const sectionTabList = SECTION_BUTTONS[0]?.closest('[role="tablist"]');
         const webTabList = WEB_TAB_BUTTONS[0]?.closest('[role="tablist"]');
+        [sectionTabList, webTabList].forEach((list) => {
+            if (!list) return;
+            const hint = list.nextElementSibling;
+            const updateHint = () => {
+                hint.hidden = window.innerWidth > 700 || list.scrollLeft + list.clientWidth >= list.scrollWidth - 1;
+            };
+            list.addEventListener("scroll", updateHint);
+            const observer = new ResizeObserver(updateHint);
+            observer.observe(list);
+            list.querySelectorAll("button").forEach((button) => observer.observe(button));
+            updateHint();
+        });
         const sectionPanels = SECTION_BUTTONS.map((button) => (
             SECTION_PANELS.find((panel) => (
                 panel.dataset.playgroundSectionPanel === button.dataset.playgroundSectionTab

@@ -382,3 +382,36 @@ def test_docs_and_playground_locale_switch_preserves_snapshots_without_requests(
     assert page.evaluate(
         "document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"
     )
+
+
+def test_mobile_tab_scroll_hints_and_video_catalog(page: Page, server: str) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.add_init_script("localStorage.setItem('llmgateway:locale', 'en')")
+    add_session(page, server)
+    page.route(f"{server}/v1/ui/docs/models", lambda route: route.fulfill(json={
+        "models": [{"id": "video/model", "capabilities": ["videos"]}],
+        "groups": {"videos": ["video/model"]},
+    }))
+    page.goto(f"{server}/v1/ui/docs")
+    video_group = page.locator('[data-catalog-group="videos"]')
+    expect(video_group).to_contain_text("video/model")
+    expect(video_group).to_contain_text("Video")
+    _change_locale(page, "ru")
+    expect(video_group).to_contain_text("Видео")
+    page.goto(f"{server}/v1/ui/playground")
+    tabs = page.locator(".playground-section-tabs")
+    hint = tabs.locator("+ .tabs-scroll-hint")
+    expect(hint).to_be_visible()
+    tabs.evaluate("el => { el.scrollLeft = el.scrollWidth; el.dispatchEvent(new Event('scroll')); }")
+    expect(hint).to_be_hidden()
+    page.locator('[data-playground-section-tab="chat"]').click()
+    page.locator('[data-playground-section-tab="web"]').click()
+    inner = page.locator(".web-operation-tabs")
+    inner_hint = inner.locator("+ .tabs-scroll-hint")
+    expect(inner_hint).to_be_visible()
+    _change_locale(page, "en")
+    expect(inner_hint).to_have_text("Scroll for more tabs →")
+    inner.evaluate("el => { el.scrollLeft = el.scrollWidth; el.dispatchEvent(new Event('scroll')); }")
+    expect(inner_hint).to_be_hidden()
+    page.set_viewport_size({"width": 1200, "height": 844})
+    expect(hint).to_be_hidden()

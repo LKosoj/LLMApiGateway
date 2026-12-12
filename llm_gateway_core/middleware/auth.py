@@ -602,6 +602,11 @@ async def _admit_accounting_if_needed(
         api_key_id, budget_usd, spent_usd, rpm_limit, tpm_limit = (
             _accounting_identity(request)
         )
+        video_followup = route.method == "GET" and route.route_template in {
+            "/v1/videos/{job_id}", "/v1/videos/{job_id}/content",
+        }
+        if video_followup:
+            estimate_usd = 0
         reservation = await accounting_service.reserve(
             request_id=request_id,
             api_key_id=api_key_id,
@@ -611,6 +616,7 @@ async def _admit_accounting_if_needed(
             tpm_limit=tpm_limit,
             estimate_usd=estimate_usd,
             allow_partial=True,
+            **({"allow_exhausted_zero": True} if video_followup else {}),
         )
     else:
         if not isinstance(child_token, str):

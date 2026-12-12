@@ -1415,14 +1415,19 @@ def _openai_response_to_responses(response_data: dict, requested_model: str) -> 
         or (isinstance(raw_content, list) and bool(raw_content))
         or (raw_content is not None and not isinstance(raw_content, (str, list)))
     )
-    if not has_tool_calls or has_nonempty_content:
+    refusal = message.get("refusal")
+    has_refusal = isinstance(refusal, str) and bool(refusal)
+    if not has_tool_calls or has_nonempty_content or has_refusal:
+        content = _openai_message_content_to_responses_content(raw_content) if has_nonempty_content or not has_refusal else []
+        if has_refusal:
+            content.append({"type": "refusal", "refusal": refusal})
         output.append(
             {
                 "id": f"msg_{uuid4().hex}",
                 "type": "message",
                 "role": "assistant",
                 "status": "completed",
-                "content": _openai_message_content_to_responses_content(raw_content),
+                "content": content,
             }
         )
 

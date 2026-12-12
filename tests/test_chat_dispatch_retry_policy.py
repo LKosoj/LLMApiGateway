@@ -253,3 +253,41 @@ def test_sub_provider_retry_respects_exhausted_budget() -> None:
     response, error, _ = run_async(scenario())
     assert response is None and error
     assert [call["provider"]["order"] for call in calls] == [["sub1"], ["sub2"]]
+
+
+@pytest.mark.parametrize("delay", [3.0, 30.0])
+def test_sub_provider_sweep_keeps_retry_after_from_earlier_failure(delay: float) -> None:
+    responses = [
+        (None, RequestErrorDetail("busy", status_code=503, retry_after=delay)),
+        (None, RequestErrorDetail("failed", status_code=502)),
+    ]
+    if delay <= 10:
+        responses.append((_SUCCESS, None))
+    scenario, calls, sleep = _run_rule(
+        responses,
+        {"providers_order": ["sub1", "sub2"], "use_provider_order_as_fallback": True, "retry_count": 1},
+    )
+    response, error, _ = run_async(scenario())
+    if delay > 10:
+        assert response is None and error
+        assert len(calls) == 2
+        sleep.assert_not_awaited()
+    else:
+        assert response is not None and error is None
+        assert len(calls) == 3
+        sleep.assert_awaited_once_with(delay)
+
+
+@pytest.mark.parametrize(("first", "second", "expected"), [(2.0, 5.0, 5.0), (5.0, 2.0, 5.0), (0.0, 0.0, None)])
+def test_sub_provider_sweep_combines_retry_after(first, second, expected):
+    scenario, calls, sleep = _run_rule(
+        [(None, RequestErrorDetail("first", status_code=503, retry_after=first)),
+         (None, RequestErrorDetail("second", status_code=502, retry_after=second)), (_SUCCESS, None)],
+        {"providers_order": ["sub1", "sub2"], "use_provider_order_as_fallback": True, "retry_count": 1},
+    )
+    response, error, _ = run_async(scenario())
+    assert response is not None and error is None and len(calls) == 3
+    if expected is None:
+        assert 0.75 <= sleep.await_args.args[0] <= 1.25
+    else:
+        sleep.assert_awaited_once_with(expected)

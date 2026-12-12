@@ -778,3 +778,26 @@ def test_billing_policy_route_does_not_trigger_new_rate_limit_only_admission() -
 
     assert response.status_code == 200
     assert services.rate_limiter.get_window_snapshot(record.id) == (0, 0, None)
+
+
+@pytest.mark.parametrize('suffix', ['', '/content'])
+@patch('llm_gateway_core.middleware.auth.settings.gateway_api_key', 'master-key')
+def test_video_followup_admission_preserves_budget(suffix) -> None:
+    record = _virtual_record()
+    record.spent_usd = record.budget_usd
+    api_keys_db = create_autospec(ApiKeysDB, instance=True, spec_set=True)
+    api_keys_db.get_by_key.return_value = record
+    app, services = _app(api_keys_db=api_keys_db)
+
+    @app.get('/v1/videos/{job_id}' + suffix)
+    async def video(job_id: str) -> dict:
+        return {'id': job_id}
+
+    with TestClient(app) as client:
+        response = client.get('/v1/videos/video_123' + suffix, headers={'Authorization': 'Bearer virtual-key'})
+
+    assert response.status_code == 200
+    args = services.accounting_service.reserve.await_args.kwargs
+    assert args['budget_usd'] == record.budget_usd
+    assert args['estimate_usd'] == 0
+    assert args['allow_exhausted_zero'] is True
