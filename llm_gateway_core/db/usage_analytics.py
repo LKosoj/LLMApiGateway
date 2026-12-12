@@ -40,6 +40,25 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+_COST_SOURCE_SQL = """COALESCE((
+            SELECT CASE
+                WHEN tokens_usage.cost_unavailable = 1 THEN 'unknown'
+                WHEN o.cost_source = 'component_sum' THEN
+                    CASE
+                        WHEN (SELECT COUNT(DISTINCT CASE
+                            WHEN c.cost_source IN ('upstream', 'token_registry') THEN c.cost_source
+                            ELSE 'other' END)
+                            FROM accounting_event_components c WHERE c.event_id = o.event_id) > 1 THEN 'mixed'
+                        ELSE (SELECT CASE WHEN c.cost_source IN ('upstream', 'token_registry')
+                                     THEN c.cost_source ELSE 'other' END
+                              FROM accounting_event_components c WHERE c.event_id = o.event_id LIMIT 1)
+                    END
+                WHEN o.cost_source IN ('upstream', 'token_registry') THEN o.cost_source
+                WHEN o.cost_source IN ('operation_configured', 'operation_default') THEN 'other'
+                ELSE 'unknown' END
+            FROM accounting_outbox o WHERE o.event_id = tokens_usage.accounting_event_id
+        ), 'unknown')"""
+
 def _build_usage_records_where(
     *,
     api_key_id: int | None = None,
@@ -147,24 +166,7 @@ def _build_usage_where(
     _append_optional_filter(where_parts, params, "usage_source", usage_source)
     _append_optional_filter(where_parts, params, "x_title", x_title)
     if cost_source is not None:
-        where_parts.append("""COALESCE((
-            SELECT CASE
-                WHEN tokens_usage.cost_unavailable = 1 THEN 'unknown'
-                WHEN o.cost_source = 'component_sum' THEN
-                    CASE
-                        WHEN (SELECT COUNT(DISTINCT CASE
-                            WHEN c.cost_source IN ('upstream', 'token_registry') THEN c.cost_source
-                            ELSE 'other' END)
-                            FROM accounting_event_components c WHERE c.event_id = o.event_id) > 1 THEN 'mixed'
-                        ELSE (SELECT CASE WHEN c.cost_source IN ('upstream', 'token_registry')
-                                     THEN c.cost_source ELSE 'other' END
-                              FROM accounting_event_components c WHERE c.event_id = o.event_id LIMIT 1)
-                    END
-                WHEN o.cost_source IN ('upstream', 'token_registry') THEN o.cost_source
-                WHEN o.cost_source IN ('operation_configured', 'operation_default') THEN 'other'
-                ELSE 'unknown' END
-            FROM accounting_outbox o WHERE o.event_id = tokens_usage.accounting_event_id
-        ), 'unknown') = ?""")
+        where_parts.append(f"{_COST_SOURCE_SQL} = ?")
         params.append(cost_source)
     if is_estimated is not None:
         where_parts.append("is_estimated = ?")
@@ -402,7 +404,8 @@ class UsageAnalyticsMixin:
                     is_estimated, usage_source, cost_saved, api_key_id,
                     upstream_key_fingerprint, x_title, native_costs,
                     ttft_ms, fallback_depth, cost_unavailable,
-                    client_ip, client_user_agent
+                    client_ip, client_user_agent,
+                    {_COST_SOURCE_SQL} AS cost_source
                 FROM tokens_usage
                 {where}
                 ORDER BY timestamp DESC

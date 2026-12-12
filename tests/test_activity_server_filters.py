@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import csv
 import io
 import json
@@ -21,6 +20,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from playwright.sync_api import Page, expect
+
+from tests._async_compat import run_async
 
 from llm_gateway_core.api.v1 import stats as stats_module
 from llm_gateway_core.db.tokens_usage_db import (
@@ -194,7 +195,7 @@ class TokensUsageDBServerFilterTests(unittest.TestCase):
             )
             self.assertEqual([r["request_id"] for r in combined], ["req-gamma-3"])
 
-        asyncio.run(_run())
+        run_async(_run())
 
     def test_db_filters_escape_like_special_characters(self):
         async def _run():
@@ -210,7 +211,7 @@ class TokensUsageDBServerFilterTests(unittest.TestCase):
             slash_rows = await self.db.get_latest_usage_records(request_id="beta\\wild_")
             self.assertEqual([r["request_id"] for r in slash_rows], ["req-beta\\wild_2"])
 
-        asyncio.run(_run())
+        run_async(_run())
 
     def test_db_invalid_since_raises_value_error(self):
         async def _run():
@@ -219,7 +220,7 @@ class TokensUsageDBServerFilterTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 await self.db.get_total_records_count(since="bad-ts")
 
-        asyncio.run(_run())
+        run_async(_run())
 
     def test_active_requests_registry_filters_consistently(self):
         registry = ActiveRequestsRegistry()

@@ -86,6 +86,9 @@ def test_topology_page_draws_graph_and_links_to_cards(page: Page, r5_2_server: s
             break
         page.wait_for_timeout(100)
     assert len(calls) == before + 1
+    page.set_viewport_size({"width": 320, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    expect(page.locator(".react-flow__node")).to_have_count(3)
 
 
 def test_topology_page_shows_error_when_graph_request_fails(page: Page, r5_2_server: str):

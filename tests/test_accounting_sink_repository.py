@@ -2126,3 +2126,20 @@ def test_delete_applied_events_respects_before_guard(sink_db: ApiKeysDB) -> None
         before=OCCURRED_AT,
     ) == 0
     assert [row[0] for row in _receipt_rows(sink_db)] == ["receipt-fresh"]
+
+
+@pytest.mark.parametrize("period", ["daily", "monthly"])
+def test_update_keeps_due_reset_until_it_runs(sink_db: ApiKeysDB, period: str) -> None:
+    key = sink_db.create(name="due", budget_period=period)
+    boundary = "2026-07-01T00:00:00+00:00"
+    _set_key_accounting_state(sink_db, key_id=key.id, spent_usd=7, budget_reset_at=boundary)
+    updated = sink_db.update_accounting_key(key.id, changes={"name": "updated", "budget_period": period})
+    assert updated.budget_reset_at == boundary
+    now = datetime(2026, 7, 15, tzinfo=UTC)
+    reset = sink_db.reset_due_accounting_budgets(now=now, eligible_key_ids=(key.id,))
+    assert len(reset) == 1 and reset[0].spent_usd == 0
+    assert sink_db.reset_due_accounting_budgets(now=now, eligible_key_ids=(key.id,)) == ()
+    changed = sink_db.update_accounting_key(key.id, changes={"budget_period": "none"})
+    assert changed.budget_reset_at is None
+    changed = sink_db.update_accounting_key(key.id, changes={"budget_period": period}, reset_spent=True)
+    assert changed.budget_reset_at is not None and changed.spent_usd == 0

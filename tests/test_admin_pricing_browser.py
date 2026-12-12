@@ -867,3 +867,32 @@ def test_pricing_filters_and_saved_calculation(browser: Browser, pricing_server:
         expect(page.locator('#pricingTableBody tr')).to_have_count(2)
     finally:
         context.close()
+
+
+def test_pricing_busy_keeps_edits_and_allows_retry(browser: Browser, pricing_server: tuple[str, Path]) -> None:
+    base_url, _ = pricing_server
+    context = browser.new_context(locale="en-US")
+    try:
+        page = _open_pricing(context, base_url)
+        failed = False
+
+        def busy_once(route):
+            nonlocal failed
+            if route.request.method == "PUT" and not failed:
+                failed = True
+                route.fulfill(status=409, json={"detail": {"code": "config_generation_busy"}})
+            else:
+                route.continue_()
+
+        page.route("**/v1/admin/pricing", busy_once)
+        _input_rate(page).fill("7")
+        page.locator("#saveBtn").click()
+        expect(page.locator("#toast")).to_contain_text("temporarily busy")
+        expect(page.locator("#pricingConflictState")).to_be_hidden()
+        expect(_input_rate(page)).to_have_value("7")
+        expect(page.locator("#saveBtn")).to_be_enabled()
+        page.locator("#saveBtn").click()
+        expect(page.locator("#toast")).to_contain_text("saved successfully")
+        expect(_input_rate(page)).to_have_value("7")
+    finally:
+        context.close()

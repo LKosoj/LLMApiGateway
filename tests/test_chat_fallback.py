@@ -2124,7 +2124,7 @@ class ModelBehaviorFailoverTests(unittest.TestCase):
                     if use_provider_order:
                         self.assertEqual(
                             make_llm_request_mock.await_args_list[0].args[3]["provider"],
-                            {"order": ["sub-a"]},
+                            {"order": ["sub-a"], "allow_fallbacks": False},
                         )
 
     @patch("llm_gateway_core.chat.entrypoints.make_llm_request")

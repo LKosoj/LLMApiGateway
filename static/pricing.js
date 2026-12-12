@@ -575,7 +575,11 @@
             });
             if (resp.status === 409) {
                 const payload = await resp.json().catch(() => null);
-                showConflict(conflictModeFor(payload));
+                if (payload?.detail?.code === 'config_generation_busy') {
+                    publishStatus({key: 'pricing:status.busy'}, true);
+                } else {
+                    showConflict(conflictModeFor(payload));
+                }
                 return;
             }
             if (!resp.ok) {

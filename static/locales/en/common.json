@@ -72,6 +72,11 @@
     }
   },
   "access": {
+    "disabled": {
+      "title": "API key disabled",
+      "body": "This API key is disabled. Sign in with another key.",
+      "login": "Sign in with another key"
+    },
     "denied": {
       "title": "Access restricted",
       "body": "This section is available to the master API key only.",

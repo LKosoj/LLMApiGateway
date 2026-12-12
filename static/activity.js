@@ -551,6 +551,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const RD = window.RequestDrawer;
         const na = () => i18n.t('activity:values.notAvailable');
         const section = RD.createSection(null);
+        const details = RD.createSection(null);
 
         section.appendChild(RD.createField(
             i18n.t('activity:drawer.fields.requestId'),
@@ -586,40 +587,43 @@ document.addEventListener('DOMContentLoaded', () => {
             section.appendChild(RD.createField(i18n.t('activity:drawer.fields.requestedModel'), String(item.raw.gateway_model || na())));
             section.appendChild(RD.createField(i18n.t('activity:drawer.fields.provider'), String(item.provider || na())));
             section.appendChild(RD.createField(i18n.t('activity:drawer.fields.resolvedModel'), String(item.raw.model || na())));
-            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.xTitle'), String(item.raw.x_title || na())));
-            section.appendChild(RD.createField(
-                i18n.t('activity:drawer.fields.promptTokens'),
-                item.raw.prompt_tokens != null ? i18n.formatNumber(item.raw.prompt_tokens) : na(),
-            ));
-            section.appendChild(RD.createField(
-                i18n.t('activity:drawer.fields.completionTokens'),
-                item.raw.completion_tokens != null ? i18n.formatNumber(item.raw.completion_tokens) : na(),
-            ));
-            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.cost'), formatRequestCost(item)));
-            const raw = item.raw;
-            const count = (value) => (value != null ? i18n.formatNumber(value) : na());
-            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.reasoningTokens'), count(raw.reasoning_tokens)));
-            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.cachedTokens'), count(raw.cached_tokens)));
-            if (raw.is_estimated && item.operation !== 'video_generation') {
-                section.appendChild(RD.createField(i18n.t('activity:drawer.fields.estimated'), i18n.t('activity:drawer.estimatedYes')));
-            }
-            section.appendChild(RD.createField(
-                i18n.t('activity:drawer.fields.ttft'),
-                raw.ttft_ms != null ? formatDuration(raw.ttft_ms) : na(),
-            ));
-            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.duration'), formatDuration(item.duration_ms)));
-            if (raw.fallback_depth != null) {
+            if (item.raw.fallback_depth != null) {
                 const attemptNumber = fromAttemptNumber(item);
                 section.appendChild(RD.createField(
                     i18n.t('activity:drawer.fields.fallbackDepth'),
                     attemptNumber
-                        ? i18n.t('activity:drawer.fallbackDepthValue', { depth: raw.fallback_depth, attempt: attemptNumber })
-                        : i18n.formatNumber(raw.fallback_depth),
+                        ? i18n.t('activity:drawer.fallbackDepthValue', { depth: item.raw.fallback_depth, attempt: attemptNumber })
+                        : i18n.formatNumber(item.raw.fallback_depth),
                 ));
             }
-            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.clientUserAgent'), String(raw.client_user_agent || na())));
+            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.cost'), formatRequestCost(item)));
+            const sources = ['upstream', 'token_registry', 'mixed', 'other', 'unknown'];
+            const source = sources.includes(item.raw.cost_source) ? item.raw.cost_source : 'unknown';
+            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.costSource'), i18n.t(`activity:drawer.costSources.${source}`)));
+            details.appendChild(RD.createField(i18n.t('activity:drawer.fields.xTitle'), String(item.raw.x_title || na())));
+            details.appendChild(RD.createField(
+                i18n.t('activity:drawer.fields.promptTokens'),
+                item.raw.prompt_tokens != null ? i18n.formatNumber(item.raw.prompt_tokens) : na(),
+            ));
+            details.appendChild(RD.createField(
+                i18n.t('activity:drawer.fields.completionTokens'),
+                item.raw.completion_tokens != null ? i18n.formatNumber(item.raw.completion_tokens) : na(),
+            ));
+            const raw = item.raw;
+            const count = (value) => (value != null ? i18n.formatNumber(value) : na());
+            details.appendChild(RD.createField(i18n.t('activity:drawer.fields.reasoningTokens'), count(raw.reasoning_tokens)));
+            details.appendChild(RD.createField(i18n.t('activity:drawer.fields.cachedTokens'), count(raw.cached_tokens)));
+            if (raw.is_estimated && item.operation !== 'video_generation') {
+                details.appendChild(RD.createField(i18n.t('activity:drawer.fields.estimated'), i18n.t('activity:drawer.estimatedYes')));
+            }
+            details.appendChild(RD.createField(
+                i18n.t('activity:drawer.fields.ttft'),
+                raw.ttft_ms != null ? formatDuration(raw.ttft_ms) : na(),
+            ));
+            details.appendChild(RD.createField(i18n.t('activity:drawer.fields.duration'), formatDuration(item.duration_ms)));
+            details.appendChild(RD.createField(i18n.t('activity:drawer.fields.clientUserAgent'), String(raw.client_user_agent || na())));
             if (window.gatewayAuth.state === 'master') {
-                section.appendChild(RD.createField(i18n.t('activity:drawer.fields.clientIp'), String(raw.client_ip || na())));
+                details.appendChild(RD.createField(i18n.t('activity:drawer.fields.clientIp'), String(raw.client_ip || na())));
             }
         } else {
             const endpoint = `${item.raw.method || ''} ${item.raw.path || ''}`.trim();
@@ -634,6 +638,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (item.kind !== 'rejection') {
             frag.appendChild(window.RequestAttempts.createSection({ apiFetch, requestId: item.request_id, i18n }));
         }
+        if (item.kind === 'usage') frag.appendChild(details);
         return frag;
     }
 

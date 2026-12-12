@@ -28,6 +28,7 @@ from llm_gateway_core.services.active_requests import get_active_requests_regist
 from llm_gateway_core.services.ip_blocklist import IpBlockGuard
 from llm_gateway_core.db.ui_sessions_db import UiSessionsDB
 from llm_gateway_core.services.ui_session_revocations import UiSessionRevocations
+from tests._async_compat import run_async
 from tests.runtime_test_support import bind_app_services
 
 
@@ -1019,3 +1020,37 @@ class UiSessionRevocationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_disabled_key_audit_filters_both_headers_and_unknown(tmp_path):
+    keys = ApiKeysDB(db_filename=str(tmp_path / "keys.db"))
+    rejections = RejectionsDB(db_filename=str(tmp_path / "rejections.db"))
+    key = keys.create(name="disabled")
+    keys.update_accounting_key(key.id, changes={"disabled": True})
+    app = build_test_app(api_keys_db=keys, rejections_db=rejections)
+    with TestClient(app) as client:
+        for path, headers in (("/v1/models", {"Authorization": f"Bearer {key.api_key}"}),
+                              ("/v1/models", {"x-api-key": key.api_key})):
+            response = client.get(path, headers=headers)
+            assert response.status_code == 403
+            assert response.json() == {"detail": "api_key_disabled"}
+        assert client.get("/v1/models", headers={"Authorization": "Bearer unknown"}).status_code == 403
+    items, total = run_async(rejections.get_rejections(api_key_id=key.id))
+    assert total == 2 and all(item["category"] == "key_disabled" for item in items)
+    items, total = run_async(rejections.get_rejections(api_key_unattributed=True))
+    assert total == 1 and items[0]["category"] == "auth_invalid"
+
+
+def test_disabled_session_page_links_to_login(tmp_path):
+    keys = ApiKeysDB(db_filename=str(tmp_path / "keys.db"))
+    key = keys.create(name="disabled")
+    keys.update_accounting_key(key.id, changes={"disabled": True})
+    app = build_test_app(api_keys_db=keys)
+    with TestClient(app) as client:
+        client.cookies.set(SESSION_COOKIE_NAME, create_authenticated_session(role=ROLE_USER, key_id=key.id))
+        page = client.get("/v1/ui/rules-editor", headers={"Accept": "text/html", "Accept-Language": "ru"})
+        assert page.status_code == 403
+        assert 'data-i18n="common:access.disabled.title"' in page.text
+        assert 'href="/auth/login?next=/v1/ui/rules-editor"' in page.text
+        login = client.get("/auth/login?next=/v1/ui/rules-editor", headers={"Accept": "text/html"}, follow_redirects=False)
+        assert login.status_code == 200

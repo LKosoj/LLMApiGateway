@@ -235,7 +235,11 @@ export function createTabs(root, options = {}) {
   const scrollHint = root.nextElementSibling?.classList.contains("tabs-scroll-hint")
     ? root.nextElementSibling : null;
   const refreshScrollHint = () => {
-    if (scrollHint) scrollHint.hidden = root.scrollWidth <= root.clientWidth + 1;
+    if (!scrollHint) return;
+    const max = root.scrollWidth - root.clientWidth;
+    scrollHint.hidden = max <= 1;
+    scrollHint.dataset.start = String(root.scrollLeft > 1);
+    scrollHint.dataset.end = String(root.scrollLeft < max - 1);
   };
   const ResizeObserverClass = root.ownerDocument?.defaultView?.ResizeObserver;
   const resizeObserver = scrollHint && ResizeObserverClass ? new ResizeObserverClass(refreshScrollHint) : null;

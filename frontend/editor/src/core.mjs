@@ -55,6 +55,70 @@ export function summarizeChanges(before, after) {
     return changes;
 }
 
+// Read only model and route identifiers, never secret configuration values.
+export function summarizeAffectedModels(before, after) {
+    const result = {added: [], changed: [], removed: []};
+    const sections = ['rules', 'embeddings', 'decisions', 'rerank', 'images_generations', 'images_edits',
+        'videos_generations', 'audio_transcriptions', 'audio_speech', 'audio_diarizations',
+        'audio_speaker_transcriptions', 'pdf_conversions', 'web_search', 'web_read', 'web_research', 'web_deep_research'];
+    for (const section of sections) {
+        const index = payload => new Map((Array.isArray(payload?.[section]) ? payload[section] : [])
+            .filter(rule => typeof rule?.gateway_model_name === 'string').map(rule => [rule.gateway_model_name, rule]));
+        const oldRules = index(before), newRules = index(after);
+        for (const name of new Set([...oldRules.keys(), ...newRules.keys()])) {
+            const oldRule = oldRules.get(name), newRule = newRules.get(name);
+            if (JSON.stringify(oldRule) === JSON.stringify(newRule)) continue;
+            const kind = !oldRule ? 'added' : !newRule ? 'removed' : 'changed';
+            const identifier = route => {
+                if (!route || typeof route !== 'object') return '';
+                if (typeof route.gateway_model === 'string') {
+                    return Number.isInteger(route.index) ? `${route.gateway_model}[${route.index}]` : route.gateway_model;
+                }
+                if (typeof route.model !== 'string') return '';
+                return [route.provider, route.model].filter(value => typeof value === 'string' && value).join('/');
+            };
+            const affected = [], addedRoutes = [], removedRoutes = [];
+            for (const field of ['routes', 'fallback_models', 'targets', 'panel', 'reserve', 'main_model', 'judge_model', 'context_overflow_fallback']) {
+                const oldValue = oldRule?.[field], newValue = newRule?.[field];
+                const oldItems = Array.isArray(oldValue) ? oldValue : oldValue ? [oldValue] : [];
+                const newItems = Array.isArray(newValue) ? newValue : newValue ? [newValue] : [];
+                const oldNames = oldItems.map(identifier).filter(Boolean);
+                const newNames = newItems.map(identifier).filter(Boolean);
+                if (oldRule && newRule) {
+                    addedRoutes.push(...newNames.filter(route => !oldNames.includes(route)));
+                    removedRoutes.push(...oldNames.filter(route => !newNames.includes(route)));
+                }
+                for (let i = 0; i < Math.max(oldItems.length, newItems.length); i++) {
+                    if (JSON.stringify(oldItems[i]) === JSON.stringify(newItems[i])) continue;
+                    for (const item of [oldItems[i], newItems[i]]) {
+                        const name = identifier(item);
+                        if (name && !affected.includes(name)) affected.push(name);
+                    }
+                }
+            }
+            for (const [oldName, newName] of [
+                [oldRule?.selector_model, newRule?.selector_model],
+                [oldRule?.web_tools?.search_model, newRule?.web_tools?.search_model],
+                [oldRule?.web_tools?.read_model, newRule?.web_tools?.read_model],
+            ]) {
+                if (oldName === newName) continue;
+                for (const value of [oldName, newName]) {
+                    if (typeof value === 'string' && value && !affected.includes(value)) affected.push(value);
+                }
+                if (oldRule && newRule) {
+                    if (typeof oldName === 'string' && oldName) removedRoutes.push(oldName);
+                    if (typeof newName === 'string' && newName) addedRoutes.push(newName);
+                }
+            }
+            result[kind].push(affected.length ? `${name} (${affected.join(', ')})` : name);
+            for (const [group, names] of [['added', addedRoutes], ['removed', removedRoutes]]) {
+                if (names.length) result[group].push(`${name} (${[...new Set(names)].join(', ')})`);
+            }
+        }
+    }
+    return result;
+}
+
 export function createEditorElements() {
 const messageArea = document.getElementById('messageArea');
 const rawDetailElement = document.getElementById('messageRawDetail');
@@ -1110,7 +1174,13 @@ export function registerCore(ctx) {
             const [original, current] = snapshots[ctx.state.activeEditor];
             let changes;
             try {
-                changes = summarizeChanges(JSON.parse(original), JSON.parse(current()));
+                const before = JSON.parse(original);
+                const after = JSON.parse(current());
+                changes = summarizeChanges(before, after);
+                const models = summarizeAffectedModels(before, after);
+                for (const kind of Object.keys(changes)) {
+                    if (models[kind].length) changes[kind].push(`${gatewayI18n.t('editor:changeSummary.models')}: ${models[kind].join(', ')}`);
+                }
             } catch (error) {
                 if (ctx.state.activeEditor !== 'model-rules') throw error;
                 summary.textContent = window.gatewayI18n.t('editor:changeSummary.raw');

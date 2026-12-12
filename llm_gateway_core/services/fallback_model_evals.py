@@ -653,8 +653,7 @@ class FallbackModelEvalService:
             provider_payload["usage"] = {"include": True}
         providers_order = target.route.get("providers_order")
         if isinstance(providers_order, list) and providers_order:
-            provider_payload["provider"] = {"order": providers_order}
-            provider_payload["allow_fallbacks"] = False
+            provider_payload["provider"] = {"order": providers_order, "allow_fallbacks": False}
         for key, value in target.route.get("custom_body_params", {}).items():
             provider_payload[key] = value
         provider_payload = apply_payload_transforms(

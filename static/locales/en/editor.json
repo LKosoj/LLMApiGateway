@@ -612,6 +612,7 @@
     "confirmSend": "Send request"
   },
   "changeSummary": {
+    "models": "Models and routes",
     "raw": "Rules text changed. Field details are unavailable for JSON5 with comments.",
     "formatting": "Only formatting or field order changed.",
     "added": "Added",

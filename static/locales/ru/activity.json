@@ -70,6 +70,7 @@
       "resolvedModel": "Фактическая модель",
       "promptTokens": "Токены запроса",
       "completionTokens": "Токены ответа",
+      "costSource": "Источник стоимости",
       "cost": "Стоимость",
       "ttft": "TTFT (до первого токена)",
       "duration": "Длительность",
@@ -85,6 +86,7 @@
       "attempts": "Попыток",
       "lastError": "Последняя ошибка"
     },
+    "costSources": {"upstream": "Провайдер", "token_registry": "Расчёт шлюза по тарифу", "mixed": "Несколько источников", "other": "Другая расчётная стоимость", "unknown": "Неизвестен"},
     "estimatedYes": "оценено (провайдер не вернул usage)",
     "fallbackDepthValue": "{depth} (с {attempt}-й попытки)"
   },

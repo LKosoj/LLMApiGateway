@@ -4,6 +4,7 @@ import secrets
 import time
 import hmac
 import hashlib
+import html
 from typing import TYPE_CHECKING, NamedTuple, cast
 from urllib.parse import quote, urlparse
 
@@ -457,12 +458,12 @@ async def _lookup_virtual_key(db: ApiKeysDB, token: str) -> ApiKeyRecord | None:
 
 
 def _apply_virtual_key_auth(request: Request, record: ApiKeyRecord) -> None:
+    request.state.api_key_id = record.id
     if record.disabled:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=API_KEY_DISABLED_DETAIL,
         )
-    request.state.api_key_id = record.id
     request.state.api_key_role = ROLE_USER
     request.state.api_key_record = record
 
@@ -794,8 +795,17 @@ def _unauthorized_api_response() -> JSONResponse:
 
 def _api_key_disabled_response(request: Request) -> Response:
     if _is_html_navigation(request):
+        login_url = html.escape(build_login_redirect_path(request), quote=True)
         return Response(
-            content=f"<!doctype html><title>{API_KEY_DISABLED_HTML}</title><h1>{API_KEY_DISABLED_HTML}</h1>",
+            content=f'''<!doctype html><html lang="en" data-i18n-page="access-denied">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-i18n="common:access.disabled.title">{API_KEY_DISABLED_HTML}</title>
+<link rel="stylesheet" href="/static/theme.css"></head>
+<body><main><h1 data-i18n="common:access.disabled.title">{API_KEY_DISABLED_HTML}</h1>
+<p data-i18n="common:access.disabled.body">This API key is disabled. Sign in with another key.</p>
+<a href="{login_url}" data-i18n="common:access.disabled.login">Sign in with another key</a>
+</main><script src="/static/vendor/ui-runtime.bundle.js"></script>
+<script src="/static/access-denied.js"></script></body></html>''',
             status_code=status.HTTP_403_FORBIDDEN,
             media_type="text/html",
         )

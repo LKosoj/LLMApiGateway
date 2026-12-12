@@ -70,6 +70,7 @@
       "resolvedModel": "Resolved model",
       "promptTokens": "Prompt tokens",
       "completionTokens": "Completion tokens",
+      "costSource": "Cost source",
       "cost": "Cost",
       "ttft": "TTFT (first token)",
       "duration": "Duration",
@@ -85,6 +86,7 @@
       "attempts": "Attempts",
       "lastError": "Last error"
     },
+    "costSources": {"upstream": "Provider", "token_registry": "Gateway calculation from rates", "mixed": "Multiple sources", "other": "Other calculated cost", "unknown": "Unknown"},
     "estimatedYes": "estimated (provider returned no usage)",
     "fallbackDepthValue": "{depth} (from attempt {attempt})"
   },

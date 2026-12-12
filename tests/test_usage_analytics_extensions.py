@@ -655,3 +655,52 @@ def test_first_archive_migration_recovers_projected_outbox_once(source_db):
     assert {r["label"]: r["cost"] for r in result["breakdowns"]["provider_costs"]} == pytest.approx(
         {"a": 0.1, "b": 0.2}
     )
+
+
+def test_activity_records_expose_saved_cost_sources(source_db):
+    source_db.accept_accounting_event(_charge("upstream-zero", usage=_usage(cost=0)))
+    source_db.accept_accounting_event(replace(_charge("registry"), cost_source=CostSource.TOKEN_REGISTRY))
+    components = (
+        BillingComponent("a", "a", _usage(cost=0.1), CostSource.UPSTREAM),
+        BillingComponent("b", "b", _usage(cost=0.2), CostSource.TOKEN_REGISTRY),
+    )
+    source_db.accept_accounting_event(replace(
+        _charge("mixed"), components=components,
+        usage=build_component_sum_usage(components), cost_source=CostSource.COMPONENT_SUM,
+    ))
+    source_db.accept_accounting_event(_charge("old"))
+    with sqlite3.connect(source_db.db_path) as conn:
+        conn.execute("DELETE FROM accounting_outbox WHERE event_id = 'old'")
+    records = {row["cost_source"]: row for row in run_async(source_db.get_latest_usage_records())}
+    assert set(records) == {"upstream", "token_registry", "mixed", "unknown"}
+    assert records["upstream"]["cost"] == 0
+    assert len(run_async(source_db.get_latest_usage_records(api_key_id=999))) == 0
+
+
+def test_saved_nested_pricing_records_cache_discount_and_upstream_cost(source_db):
+    import json
+    from llm_gateway_core.api.v1.admin_pricing import ModelPricing, patch_provider_pricing
+    from llm_gateway_core.utils.usage_tracking import (
+        apply_rate_based_cost, build_model_cost_rate_registry, extract_tokens_usage,
+    )
+
+    source = json.dumps([{"provider-a": {"models": {"model-a": {"pricing": {
+        "input_rate": 2, "output_rate": 4, "cached_input_rate": 1,
+    }}}}}])
+    saved = patch_provider_pricing(source, [ModelPricing(provider="provider-a", model="model-a", input_rate=3, output_rate=5)])
+    registry = build_model_cost_rate_registry({"provider-a": json.loads(saved)[0]["provider-a"]})
+    for event_id, upstream_cost, expected in (("local", None, 6.0), ("upstream", 0.25, 0.25)):
+        usage_payload = {"prompt_tokens": 1_000_000, "completion_tokens": 1_000_000,
+                         "prompt_tokens_details": {"cached_tokens": 1_000_000}}
+        if upstream_cost is not None:
+            usage_payload["cost"] = upstream_cost
+        usage = extract_tokens_usage({"usage": usage_payload})
+        apply_rate_based_cost(usage, registry, provider="provider-a", model="model-a")
+        event = replace(_charge(event_id), usage=AccountingUsage(
+            prompt_tokens=usage["prompt_tokens"], completion_tokens=usage["completion_tokens"],
+            total_tokens=usage["total_tokens"], cached_tokens=usage["cached_tokens"], cost=usage["cost"]),
+            cost_source=CostSource.UPSTREAM if upstream_cost is not None else CostSource.TOKEN_REGISTRY)
+        source_db.accept_accounting_event(event)
+        row = _usage_row(source_db, event_id)
+        assert row["cost"] == pytest.approx(expected)
+        assert row["cached_tokens"] == 1_000_000

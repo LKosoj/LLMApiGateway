@@ -182,6 +182,8 @@
     "circuitHalfOpen": "{provider}: trial mode"
   },
   "alerts": {
+    "unavailable": "Models unavailable across all observed keys: {count}.",
+    "repeatedErrors": "Repeated provider errors in the selected period: {names}.",
     "more": "and {count} more",
     "cost": "Requests to models without a price in this period: {count}. Models:",
     "costModel": "{provider} / {model} ({count})",
@@ -211,7 +213,7 @@
     "errors": "Most errors by provider: {names}.",
     "noCost": "Failed attempt costs are unknown.",
     "failedCost": "Failed attempt costs: {amount}. Prices known for {known} of {total}.",
-    "unavailable": "Models with all observed keys paused or temporarily blocked per provider: {value}."
+    "unavailable": "Models with all observed keys rejected, paused or temporarily blocked per provider: {value}."
   },
   "providerCost": {
     "heading": "Cost by provider",

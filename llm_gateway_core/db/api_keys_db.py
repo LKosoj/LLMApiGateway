@@ -412,8 +412,8 @@ def _prepare_accounting_key_update(
                 if value is not None and not isinstance(value, str):
                     raise AccountingValidationError
                 period_value = _validate_budget_period(value)
-                fields.extend(("budget_period = ?", "budget_reset_at = ?"))
-                params.extend((period_value, compute_next_budget_reset(period_value)))
+                fields.extend(("budget_reset_at = CASE WHEN budget_period = ? THEN budget_reset_at ELSE ? END", "budget_period = ?"))
+                params.extend((period_value, compute_next_budget_reset(period_value), period_value))
     except AccountingValidationError:
         raise
     except Exception:

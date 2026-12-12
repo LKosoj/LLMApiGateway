@@ -1125,6 +1125,23 @@ def _extract_sse_data_payload(event: str) -> str | None:
     return "\n".join(data_lines)
 
 
+async def _openai_sse_data(source_iterator):
+    buffer = ""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    async for chunk in source_iterator:
+        text = decoder.decode(chunk) if isinstance(chunk, bytes) else str(chunk)
+        buffer = _append_normalized_sse_chunk(buffer, text)
+        while "\n\n" in buffer:
+            event, buffer = buffer.split("\n\n", 1)
+            data = _extract_sse_data_payload(event)
+            if data is not None:
+                yield data
+    buffer += decoder.decode(b"", final=True)
+    data = _extract_sse_data_payload(buffer)
+    if data is not None:
+        yield data
+
+
 class _DirectChatStreamObservationBuilder:
     __slots__ = (
         "_anthropic_usage",
@@ -2023,8 +2040,6 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
     source_iterator = response.body_iterator
 
     async def anthropic_stream_generator():
-        buffer = ""
-        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         stream_id = "msg_llmgateway_stream"
         finish_reason = None
 
@@ -2100,7 +2115,7 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
 
             choices = chunk_json.get("choices", [])
             first_choice = choices[0] if choices else {}
-            delta = first_choice.get("delta", {})
+            delta = first_choice.get("delta") or {}
 
             reasoning_delta = delta.get("reasoning_content") or delta.get("reasoning")
             if isinstance(reasoning_delta, str) and reasoning_delta:
@@ -2210,51 +2225,18 @@ def _openai_stream_to_anthropic(request: Request, response: StreamingResponse, r
 
             return output_events
 
-        async for chunk in source_iterator:
-            if isinstance(chunk, bytes):
-                text = decoder.decode(chunk)
-            else:
-                text = str(chunk)
-
-            buffer = _append_normalized_sse_chunk(buffer, text)
-            lines = buffer.split("\n")
-            buffer = lines.pop()
-
-            for line in lines:
-                stripped_line = line.strip()
-                if not stripped_line or not stripped_line.startswith("data:"):
-                    continue
-
-                data = stripped_line[len("data:"):].lstrip()
-                if data == "[DONE]":
-                    saw_terminal = True
-                    continue
-
-                try:
-                    chunk_json = sanitize_payload(json.loads(data))
-                except Exception:
-                    continue
-                for event in process_openai_chunk(chunk_json):
-                    yield event
-                if failed:
-                    return
-
-        # Process any remaining data left in the buffer after the stream ends.
-        if buffer:
-            stripped_line = buffer.strip()
-            if stripped_line and stripped_line.startswith("data:"):
-                data = stripped_line[len("data:"):].lstrip()
-                if data == "[DONE]":
-                    saw_terminal = True
-                else:
-                    try:
-                        chunk_json = sanitize_payload(json.loads(data))
-                        for event in process_openai_chunk(chunk_json):
-                            yield event
-                        if failed:
-                            return
-                    except Exception:
-                        pass
+        async for data in _openai_sse_data(source_iterator):
+            if data.strip() == "[DONE]":
+                saw_terminal = True
+                continue
+            try:
+                chunk_json = sanitize_payload(json.loads(data))
+            except (ValueError, TypeError):
+                continue
+            for event in process_openai_chunk(chunk_json):
+                yield event
+            if failed:
+                return
 
         if not saw_terminal:
             logger.warning(
@@ -2380,8 +2362,6 @@ def _openai_stream_to_responses(
     source_iterator = response.body_iterator
 
     async def responses_stream_generator():
-        buffer = ""
-        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         response_id = f"resp_{uuid4().hex}"
         created_at = None
         usage = _build_openai_usage_to_responses_usage({})
@@ -2447,7 +2427,7 @@ def _openai_stream_to_responses(
             if isinstance(first_choice, dict) and first_choice.get("finish_reason") is not None:
                 saw_terminal = True
                 finish_reason = first_choice["finish_reason"]
-            delta = first_choice.get("delta", {})
+            delta = first_choice.get("delta") or {}
 
             reasoning_text = delta.get("reasoning_content") or delta.get("reasoning")
             if reasoning_text:
@@ -2567,49 +2547,19 @@ def _openai_stream_to_responses(
 
             return output_events
 
-        async for chunk in source_iterator:
-            text = decoder.decode(chunk) if isinstance(chunk, bytes) else str(chunk)
-            buffer = _append_normalized_sse_chunk(buffer, text)
-            lines = buffer.split("\n")
-            buffer = lines.pop()
-
-            for line in lines:
-                stripped_line = line.strip()
-                if not stripped_line or not stripped_line.startswith("data:"):
-                    continue
-
-                data = stripped_line[len("data:"):].lstrip()
-                if data == "[DONE]":
-                    saw_terminal = True
-                    continue
-
-                try:
-                    chunk_json = sanitize_payload(json.loads(data))
-                except Exception:
-                    continue
-                for event in process_openai_chunk(chunk_json):
-                    yield event
-                if failed:
-                    yield b"data: [DONE]\n\n"
-                    return
-
-        # Process any remaining data left in the buffer after the stream ends.
-        if buffer:
-            stripped_line = buffer.strip()
-            if stripped_line and stripped_line.startswith("data:"):
-                data = stripped_line[len("data:"):].lstrip()
-                if data == "[DONE]":
-                    saw_terminal = True
-                else:
-                    try:
-                        chunk_json = sanitize_payload(json.loads(data))
-                        for event in process_openai_chunk(chunk_json):
-                            yield event
-                        if failed:
-                            yield b"data: [DONE]\n\n"
-                            return
-                    except Exception:
-                        pass
+        async for data in _openai_sse_data(source_iterator):
+            if data.strip() == "[DONE]":
+                saw_terminal = True
+                continue
+            try:
+                chunk_json = sanitize_payload(json.loads(data))
+            except (ValueError, TypeError):
+                continue
+            for event in process_openai_chunk(chunk_json):
+                yield event
+            if failed:
+                yield b"data: [DONE]\n\n"
+                return
 
         if not saw_terminal:
             logger.warning(

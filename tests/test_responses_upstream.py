@@ -511,7 +511,8 @@ def test_responses_fallback_preserves_provider_order(use_provider_order):
         assert make_request.await_args.args[1] == "https://second.example/v1/responses"
         assert make_request.await_args.args[3]["input"] == [{"role": "user", "content": "hi"}]
         expected_order = ["first"] if use_provider_order else ["first", "second"]
-        assert make_request.await_args.args[3]["provider"] == {"order": expected_order}
+        assert make_request.await_args.args[3]["provider"] == {"order": expected_order, "allow_fallbacks": False}
+        assert "allow_fallbacks" not in make_request.await_args.args[3]
 
     run_async(scenario())
 

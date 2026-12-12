@@ -402,7 +402,7 @@
       "page": "pricing",
       "file": "static/pricing.js",
       "kind": "js-sink",
-      "line": 664,
+      "line": 668,
       "column": 13,
       "text": "USD",
       "classification": "protocol"
@@ -5146,7 +5146,7 @@
       "file": "static/editor.js",
       "kind": "js-call-sink",
       "line": 19,
-      "column": 41262,
+      "column": 43322,
       "text": "editor:errors.unsavedConfirm",
       "classification": "code"
     },
@@ -5155,7 +5155,7 @@
       "file": "static/editor.js",
       "kind": "js-sink",
       "line": 19,
-      "column": 171539,
+      "column": 173630,
       "text": "editor:hints.infoIcon",
       "classification": "code"
     }

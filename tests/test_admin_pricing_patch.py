@@ -185,7 +185,6 @@ def test_patch_rejects_invalid_items_before_producing_a_candidate(
         '[{"": {}}]',
         '[{"primary": []}]',
         '[{"primary": {"baseUrl": "https://primary.example/v1", "models": []}}]',
-        '[{"primary": {"baseUrl": "https://primary.example/v1", "models": null}}]',
         (
             '[{"primary": {"baseUrl": "https://primary.example/v1", '
             '"models": {"model": null}}}]'
@@ -217,3 +216,36 @@ def test_patch_rejects_non_string_source_and_non_list_items() -> None:
         patch_provider_pricing(None, [])  # type: ignore[arg-type]
     with pytest.raises(PricingPatchError, match="Pricing update is invalid"):
         patch_provider_pricing(source, ())  # type: ignore[arg-type]
+
+
+def test_nested_rates_roundtrip_update_and_delete() -> None:
+    from llm_gateway_core.utils.usage_tracking import build_model_cost_rate_registry, calculate_model_cost_usd
+
+    source = json.dumps([{"primary": {"models": {"m": {"pricing": {
+        "input_rate": 2, "output_rate": 4, "cached_input_rate": 1, "note": "keep"},
+        "context_length": 100}}}}])
+    saved = patch_provider_pricing(source, [_item("primary", "m", 2, 4)])
+    changed = patch_provider_pricing(saved, [_item("primary", "m", 3, 5)])
+    model = json.loads(changed)[0]["primary"]["models"]["m"]
+    assert model == {"pricing": {"input_rate": 3, "output_rate": 5,
+                                 "cached_input_rate": 1, "note": "keep"}, "context_length": 100}
+    from types import SimpleNamespace
+    rates = build_model_cost_rate_registry({"primary": SimpleNamespace(models={"m": model})})[("primary", "m")]
+    assert calculate_model_cost_usd(prompt_tokens=1_000_000, completion_tokens=1_000_000, rates=rates) == 8
+    deleted = json.loads(patch_provider_pricing(changed, []))[0]["primary"]["models"]["m"]
+    assert deleted == {"pricing": {"note": "keep"}, "context_length": 100}
+
+
+def test_null_models_allow_other_updates_and_first_model() -> None:
+    source = '[{"primary": {"models": null}}, {"other": {"models": {"m": {"input_rate": 1, "output_rate": 2}}}}]'
+    saved = patch_provider_pricing(source, [_item("other", "m", 2, 3)])
+    assert json.loads(saved)[0]["primary"]["models"] is None
+    saved = patch_provider_pricing(saved, [_item("primary", "first", 1, 2)])
+    assert json.loads(saved)[0]["primary"]["models"]["first"] == {"input_rate": 1, "output_rate": 2}
+
+
+def test_deleting_flat_rates_also_removes_shadowed_nested_rates() -> None:
+    source = json.dumps([{"primary": {"models": {"m": {"input_rate": 1, "output_rate": 2,
+        "pricing": {"input_rate": 9, "output_rate": 10, "note": "keep"}}}}}])
+    result = json.loads(patch_provider_pricing(source, []))
+    assert result[0]["primary"]["models"]["m"] == {"pricing": {"note": "keep"}}

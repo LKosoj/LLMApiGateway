@@ -59,6 +59,7 @@
     "tokensInvalid": "Enter a non-negative whole number of tokens"
   },
   "status": {
+    "busy": "Configuration is temporarily busy. Please try saving again shortly.",
     "mustLoad": "Pricing must be loaded before it can be saved",
     "saved": "Pricing saved successfully",
     "selectModel": "Please select a model",

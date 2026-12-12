@@ -95,6 +95,7 @@ def test_overview_shows_switches_even_without_billed_requests(page: Page, r5_2_s
         {"provider": "a", "model": "y", "upstream_key_fingerprint": "k2", "health_status": "healthy"},
         {"provider": "a", "model": "z", "upstream_key_fingerprint": "k1", "health_status": "error"},
         {"provider": "b", "model": "x", "upstream_key_fingerprint": "k1", "cooldown_remaining_seconds": 30},
+        {"provider": "c", "model": "x", "upstream_key_fingerprint": "k3", "health_status": "invalid"},
     ]})
     _route_json(page, f"{r5_2_server}/v1/admin/upstream-pauses", {"pauses": [
         {"provider": "a", "model": "y", "upstream_key_fingerprint": "k2"},
@@ -105,7 +106,23 @@ def test_overview_shows_switches_even_without_billed_requests(page: Page, r5_2_s
     expect(panel).to_contain_text("a / x (2)")
     expect(panel).to_contain_text("a (3)")
     expect(panel).to_contain_text("Failed attempt costs are unknown")
-    expect(page.locator("#providerStatusBody")).to_contain_text("per provider: 2")
+    expect(page.locator("#providerStatusBody")).to_contain_text("per provider: 3")
+    unavailable = page.locator('[data-banner="unavailable"]')
+    expect(unavailable).to_contain_text("observed keys: 3")
+    expect(unavailable.locator("a")).to_have_attribute("href", "/v1/ui/failures")
+    repeated = page.locator('[data-banner="repeated-errors"]')
+    expect(repeated).to_contain_text("a (3)")
+    expect(repeated.locator("a")).to_have_attribute("href", "/v1/ui/failures")
+    page.unroute(f"{r5_2_server}/v1/api/upstream-status")
+    page.unroute(f"{r5_2_server}/v1/admin/upstream-pauses")
+    _route_json(page, f"{r5_2_server}/v1/api/upstream-status", {"rows": [
+        {"provider": "a", "model": "x", "upstream_key_fingerprint": "k1", "health_status": "healthy"},
+    ]})
+    _route_json(page, f"{r5_2_server}/v1/admin/upstream-pauses", {"pauses": []})
+    page.reload()
+    expect(page.locator("#providerStatusBody")).to_contain_text("No unavailable targets")
+    expect(page.locator('[data-banner="unavailable"]')).to_have_count(0)
+    expect(page.locator('[data-banner="repeated-errors"]')).to_contain_text("selected period")
 
 
 def test_overview_reports_partial_attempt_cost_and_archived_requests(page: Page, r5_2_server: str):
@@ -561,6 +578,7 @@ def test_activity_opens_request_drawer_with_details_and_closes_on_escape(page: P
         lambda route: route.fulfill(json={"keys": [{"id": 7, "name": "Team Backend"}]}),
     )
 
+    _route_json(page, f"{r5_2_server}/v1/api/requests/req-abc-123/attempts", {"attempts": []})
     page.goto(f"{r5_2_server}/v1/ui/activity")
 
     row = page.locator("#actTableBody tr").first
@@ -571,6 +589,7 @@ def test_activity_opens_request_drawer_with_details_and_closes_on_escape(page: P
     expect(drawer).to_be_visible()
     expect(page.locator("#requestDrawerTitle")).to_have_text("Request details")
     expect(drawer.locator("code")).to_have_text("req-abc-123")
+    expect(drawer).to_contain_text("No attempt log found for this request.")
     expect(drawer).to_contain_text("gpt-4o-mini")
     expect(drawer).to_contain_text("llmgateway/light_model")
     expect(drawer).to_contain_text("openai")
@@ -634,6 +653,7 @@ def test_activity_drawer_hides_master_only_fields_for_user_role(page: Page, r5_2
             "status": "completed",
             "duration_ms": 200,
             "cost": 0.001,
+            "cost_source": "token_registry",
         },
     )
 
@@ -642,6 +662,7 @@ def test_activity_drawer_hides_master_only_fields_for_user_role(page: Page, r5_2
     page.locator("#actTableBody tr").first.click()
 
     drawer = page.locator(".req-drawer-overlay")
+    expect(drawer).to_contain_text("Gateway calculation from rates")
     expect(drawer).to_be_visible()
     expect(drawer.locator("code")).to_have_text("req-user-drawer")
     expect(drawer.locator("[data-master-only]")).to_be_hidden()
@@ -921,3 +942,25 @@ def test_overview_sends_client_cost_source_and_key_scope_filters(page: Page, r5_
     query = parse_qs(urlparse(urls[-1]).query)
     assert query["range"] == ["30d"]
     assert "bucket" not in query
+
+
+def test_activity_drawer_groups_route_cost_and_attempts_before_details(page: Page, r5_2_server: str):
+    _login(page.context, r5_2_server, MASTER_KEY)
+    _route_single_usage_record(page, r5_2_server, {
+        "request_id": "route-1", "timestamp": "2026-07-19T10:00:00Z", "operation": "chat",
+        "gateway_model": "original", "model": "final", "provider": "second", "cost": 0,
+        "cost_source": "mixed", "fallback_depth": 1, "prompt_tokens": 120,
+    })
+    _route_json(page, f"{r5_2_server}/v1/api/requests/route-1/attempts", {"attempts": [
+        {"attempt_number": 1, "provider": "first", "model": "initial", "success": False,
+         "error_type": "timeout", "duration_ms": 10},
+        {"attempt_number": 2, "provider": "second", "model": "final", "success": True, "duration_ms": 20},
+    ]})
+    page.goto(f"{r5_2_server}/v1/ui/activity")
+    page.locator("#actTableBody tr").first.click()
+    drawer = page.locator(".req-drawer-overlay")
+    expect(drawer).to_contain_text("Multiple sources")
+    expect(drawer).to_contain_text("timeout")
+    text = drawer.inner_text()
+    assert text.index("original") < text.index("final") < text.index("Multiple sources")
+    assert text.index("Multiple sources") < text.index("Attempt 1") < text.index("Attempt 2") < text.index("Prompt tokens")

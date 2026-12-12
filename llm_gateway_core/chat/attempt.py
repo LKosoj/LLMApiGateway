@@ -1649,8 +1649,7 @@ class FallbackAttempt:
 
         attempt_payload = dict(state.provider_payload_template)
         if ctx.subproviders_ordering and not target.is_anthropic_provider:
-            attempt_payload["provider"] = {"order": ctx.subproviders_ordering}
-            attempt_payload["allow_fallbacks"] = False
+            attempt_payload["provider"] = {"order": ctx.subproviders_ordering, "allow_fallbacks": False}
 
         action, result_val = await self._execute_single_attempt(attempt_payload)
         if action == "success":
@@ -1703,8 +1702,7 @@ class FallbackAttempt:
                     ctx.provider_name,
                 )
                 attempt_payload = dict(state.provider_payload_template)
-                attempt_payload["provider"] = {"order": [sub_provider]}
-                attempt_payload["allow_fallbacks"] = False
+                attempt_payload["provider"] = {"order": [sub_provider], "allow_fallbacks": False}
                 action, result_val = await self._execute_single_attempt(
                     attempt_payload,
                     sub_provider=sub_provider,

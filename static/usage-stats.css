@@ -919,3 +919,6 @@ body.dark-mode .chain-access-denied {
         justify-content: space-between;
     }
 }
+
+.tabs-scroll-hint[data-start="true"]::before { content: "← "; }
+.tabs-scroll-hint[data-end="true"]::after { content: " →"; }

@@ -626,12 +626,19 @@ test("destroy removes behavior and aborts pending work", async () => {
 
 test("scroll hint follows tab overflow and is disconnected on destroy", () => {
   const { tablist, panels } = createFixture();
-  const hint = { classList: { contains: (name) => name === "tabs-scroll-hint" }, hidden: true };
+  const hint = { classList: { contains: (name) => name === "tabs-scroll-hint" }, hidden: true, dataset: {} };
   tablist.nextElementSibling = hint;
   tablist.scrollWidth = 400;
   tablist.clientWidth = 100;
   const controller = createTabs(tablist, { panels });
   assert.equal(hint.hidden, false);
+  assert.deepEqual(hint.dataset, { start: "false", end: "true" });
+  tablist.scrollLeft = 150;
+  tablist.dispatch("scroll");
+  assert.deepEqual(hint.dataset, { start: "true", end: "true" });
+  tablist.scrollLeft = 300;
+  tablist.dispatch("scroll");
+  assert.deepEqual(hint.dataset, { start: "true", end: "false" });
   tablist.scrollWidth = 100;
   tablist.dispatch("scroll");
   assert.equal(hint.hidden, true);

@@ -297,8 +297,8 @@ class FallbackModelEvalServiceTests(unittest.TestCase):
         self.assertTrue(all(post["headers"].get("X-Eval") == "yes" for post in model_one_posts))
         self.assertTrue(all(post["headers"].get("Authorization") != "ignored" for post in model_one_posts))
         self.assertTrue(all(post["json"].get("top_p") == 0.9 for post in model_one_posts))
-        self.assertTrue(all(post["json"].get("provider") == {"order": ["SubProviderA"]} for post in model_one_posts))
-        self.assertTrue(all(post["json"].get("allow_fallbacks") is False for post in model_one_posts))
+        self.assertTrue(all(post["json"].get("provider") == {"order": ["SubProviderA"], "allow_fallbacks": False} for post in model_one_posts))
+        self.assertTrue(all("allow_fallbacks" not in post["json"] for post in model_one_posts))
         health_posts = [
             post for post in fake_client.posts
             if "Reply with exactly OK" in _first_message_text(post["json"])

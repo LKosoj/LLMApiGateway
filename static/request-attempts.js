@@ -101,6 +101,10 @@
                     return;
                 }
                 const data = await response.json();
+                if (!data.attempts || data.attempts.length === 0) {
+                    showNote(i18n.t('common:attempts.empty'));
+                    return;
+                }
                 const list = document.createElement('ol');
                 list.className = 'req-attempt-list';
                 (data.attempts || []).forEach((attempt) => list.appendChild(renderAttempt(i18n, attempt)));

@@ -56,3 +56,51 @@ test('fallback changes include strategy, retries, order and deletion without sec
     assert.doesNotMatch(JSON.stringify(result), /secret/);
     assert.deepEqual(summarizeChanges(before, before), {added: [], changed: [], removed: []});
 });
+
+test('affected model names and routes show additions, removals and renames without secrets', async () => {
+    const {summarizeAffectedModels} = await import('../src/core.mjs');
+    const before = {rules: [{gateway_model_name: 'old', fallback_models: [{provider: 'p', model: 'one', apikey: 'secret'}]},
+        {gateway_model_name: 'same', fallback_models: [{provider: 'p', model: 'two'}]}]};
+    const after = {rules: [{gateway_model_name: 'new', fallback_models: [{provider: 'p', model: 'one'}]},
+        {gateway_model_name: 'same', fallback_models: [{provider: 'q', model: 'three', apikey: 'secret'}]}]};
+    const result = summarizeAffectedModels(before, after);
+    assert.deepEqual(result, {added: ['same (q/three)', 'new (p/one)'], changed: ['same (p/two, q/three)'], removed: ['old (p/one)', 'same (p/two)']});
+    assert.doesNotMatch(JSON.stringify(result), /secret/);
+    assert.deepEqual(summarizeAffectedModels(before, before), {added: [], changed: [], removed: []});
+});
+
+test('affected routes include reordering, router fallback entries and fusion members', async () => {
+    const {summarizeAffectedModels} = await import('../src/core.mjs');
+    const before = {rules: [{gateway_model_name: 'r', targets: [{gateway_model: 'g', index: 0}]},
+        {gateway_model_name: 'f', panel: [{provider: 'p', model: 'a'}], main_model: {provider: 'p', model: 'b'}, reserve: [{provider: 'p', model: 'c'}]},
+        {gateway_model_name: 's', fallback_models: [{provider: 'p', model: 'a'}, {provider: 'p', model: 'b'}]}]};
+    const after = structuredClone(before);
+    after.rules[0].targets[0].index = 1;
+    after.rules[1].panel[0].model = 'd';
+    after.rules[1].main_model.model = 'e';
+    after.rules[1].reserve[0].model = 'f';
+    after.rules[2].fallback_models.reverse();
+    assert.deepEqual(summarizeAffectedModels(before, after).changed, [
+        'r (g[0], g[1])', 'f (p/a, p/d, p/c, p/f, p/b, p/e)', 's (p/a, p/b)',
+    ]);
+});
+
+
+test('route additions and removals are grouped separately', async () => {
+    const {summarizeAffectedModels} = await import('../src/core.mjs');
+    const before = {rules: [{gateway_model_name: 'm', fallback_models: [{provider: 'p', model: 'one'}]}]};
+    const after = {rules: [{gateway_model_name: 'm', fallback_models: [{provider: 'p', model: 'two'}]}]};
+    const changes = summarizeAffectedModels(before, after);
+    assert.deepEqual(changes.added, ['m (p/two)']);
+    assert.deepEqual(changes.removed, ['m (p/one)']);
+});
+
+test('affected models include router selector and fusion web tools', async () => {
+    const {summarizeAffectedModels} = await import('../src/core.mjs');
+    const before = {rules: [{gateway_model_name: 'm', selector_model: 's1', web_tools: {search_model: 'search1', read_model: 'read1'}}]};
+    const after = {rules: [{gateway_model_name: 'm', selector_model: 's2', web_tools: {search_model: 'search2', read_model: 'read2'}}]};
+    const result = summarizeAffectedModels(before, after);
+    assert.deepEqual(result.changed, ['m (s1, s2, search1, search2, read1, read2)']);
+    assert.deepEqual(result.added, ['m (s2, search2, read2)']);
+    assert.deepEqual(result.removed, ['m (s1, search1, read1)']);
+});

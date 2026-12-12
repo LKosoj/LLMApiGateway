@@ -1128,6 +1128,27 @@ document.addEventListener('DOMContentLoaded', () => {
             ));
     }
 
+    function reliabilityBanners() {
+        if (!isMaster()) return [];
+        const nodes = [];
+        const status = alerts.status?.data;
+        const unavailable = status ? unavailableModelCount(status.rows, status.pauses) : 0;
+        if (unavailable) {
+            nodes.push(bannerNode('unavailable', 'warn',
+                textSpan(i18n.t('overview:alerts.unavailable', { count: formatNumber(unavailable) })),
+                links.link(i18n.t('overview:providers.openFailures'), '/v1/ui/failures')));
+        }
+        const errors = lastPayload?.reliability?.fallback?.error_providers || [];
+        const repeated = errors.filter((row) => numberValue(row.errors) >= 2);
+        if (repeated.length) {
+            const names = repeated.map((row) => `${row.label} (${formatNumber(row.errors)})`).join(', ');
+            nodes.push(bannerNode('repeated-errors', 'warn',
+                textSpan(i18n.t('overview:alerts.repeatedErrors', { names })),
+                links.link(i18n.t('overview:providers.openFailures'), '/v1/ui/failures')));
+        }
+        return nodes;
+    }
+
     function renderBanners() {
         const master = isMaster();
         const nodes = [
@@ -1142,6 +1163,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 : null,
             budgetBanner(),
             limitBanner(),
+            ...reliabilityBanners(),
             ...errorBanners(),
         ].filter(Boolean);
         els.banners.replaceChildren(...nodes);
@@ -1203,7 +1225,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const paused = pauses.some((pause) => pause.provider === row.provider
                 && pause.upstream_key_fingerprint === row.upstream_key_fingerprint
                 && (!pause.model || pause.model === row.model));
-            const down = paused || row.circuit_state === 'open' || row.cooldown_remaining_seconds > 0;
+            const down = paused || row.circuit_state === 'open' || row.cooldown_remaining_seconds > 0
+                || row.health_status === 'invalid';
             unavailable.set(key, down && unavailable.get(key) !== false);
         }
         return [...unavailable.values()].filter(Boolean).length;

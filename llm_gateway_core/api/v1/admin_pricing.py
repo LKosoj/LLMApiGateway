@@ -314,7 +314,7 @@ def patch_provider_pricing(
         ):
             raise PricingPatchError
         models = details.get("models")
-        if "models" in details:
+        if models is not None:
             if not isinstance(models, dict):
                 raise PricingPatchError
             if any(not isinstance(metadata, dict) for metadata in models.values()):
@@ -362,9 +362,14 @@ def patch_provider_pricing(
             metadata = models[model_name]
             if (provider_name, model_name) in rates_by_model:
                 continue
-            metadata.pop("input_rate", None)
-            metadata.pop("output_rate", None)
-            metadata.pop("cached_input_rate", None)
+            nested = metadata.get("pricing")
+            for rates in (metadata, nested if isinstance(nested, dict) else {}):
+                for key in ("input_rate", "input_cost_per_million", "prompt_rate", "prompt_cost_per_million",
+                            "output_rate", "output_cost_per_million", "completion_rate", "completion_cost_per_million",
+                            "cached_input_rate", "cached_input_cost_per_million", "cached_prompt_rate"):
+                    rates.pop(key, None)
+            if isinstance(nested, dict) and not nested:
+                del metadata["pricing"]
             if not metadata:
                 del models[model_name]
 
@@ -378,8 +383,11 @@ def patch_provider_pricing(
         if metadata is None:
             metadata = {}
             models[model_name] = metadata
-        metadata["input_rate"] = input_rate
-        metadata["output_rate"] = output_rate
+        rates = metadata.get("pricing") if isinstance(metadata.get("pricing"), dict) and not any(
+            key in metadata for key in ("input_rate", "output_rate", "prompt_rate", "completion_rate")
+        ) else metadata
+        rates["input_rate"] = input_rate
+        rates["output_rate"] = output_rate
 
     try:
         return json.dumps(

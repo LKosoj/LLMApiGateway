@@ -187,9 +187,10 @@ def test_subprovider_sweep_moves_to_next_subprovider_after_non_retryable_status(
     )
     assert run.result[0] == SUCCESS
     assert run.result[2] == 3
-    assert [(p["provider"], p["allow_fallbacks"]) for p in run.payloads] == [
-        ({"order": ["a"]}, False), ({"order": ["b"]}, False),
+    assert [p["provider"] for p in run.payloads] == [
+        {"order": ["a"], "allow_fallbacks": False}, {"order": ["b"], "allow_fallbacks": False},
     ]
+    assert all("allow_fallbacks" not in p for p in run.payloads)
     assert [(e[0], e[1]) for e in run.events] == [(1, False), (2, True)]
     assert run.sleeps == []
 
