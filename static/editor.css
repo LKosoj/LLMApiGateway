@@ -1614,6 +1614,22 @@ select:focus {
 }
 
 @media (max-width: 640px) {
+    .editor-footer:has(#saveButton[data-editor-dirty="false"]) {
+        gap: 4px;
+        padding: 6px 10px;
+    }
+
+    .editor-footer:has(#saveButton[data-editor-dirty="false"]) .editor-footer-actions {
+        flex-direction: row;
+    }
+
+    .editor-footer:has(#saveButton[data-editor-dirty="false"]) .editor-footer-actions button {
+        flex: 1 1 0;
+        min-width: 0;
+        padding: 6px;
+        overflow-wrap: anywhere;
+    }
+
     .editor-footer {
         flex-direction: column;
         align-items: stretch;

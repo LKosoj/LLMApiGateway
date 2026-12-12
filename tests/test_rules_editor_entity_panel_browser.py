@@ -188,6 +188,30 @@ def test_entity_footer_validation_reflects_dirty_state(
     page.context.close()
 
 
+@pytest.mark.parametrize('locale', ['ru', 'en'])
+def test_mobile_footer_fits_buttons_in_both_states(browser: Browser, editor_server: str, locale: str) -> None:
+    page = _open_editor(browser, editor_server)
+    page.set_viewport_size({'width': 360, 'height': 800})
+    page.evaluate('(locale) => localStorage.setItem("llmgateway:locale", locale)', locale)
+    page.reload()
+    expect(page.locator('#saveButton')).to_have_attribute('data-editor-dirty', 'false')
+
+    def assert_buttons_fit() -> None:
+        for button in page.locator('#editorFooter button:visible').all():
+            assert button.evaluate('el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth')
+
+    assert page.locator('#editorFooter').bounding_box()['height'] < 130
+    assert_buttons_fit()
+    card = page.locator('#rulesList .rule-card').first
+    if 'collapsed' in (card.get_attribute('class') or '').split():
+        card.locator('.accordion-toggle').click()
+    card.locator('.upstream-key-pool-input').first.fill('changed-pool')
+    expect(page.locator('#saveButton')).to_have_attribute('data-editor-dirty', 'true')
+    expect(page.locator('#footerPreviewButton')).to_be_visible()
+    assert_buttons_fit()
+    page.context.close()
+
+
 def test_provider_custom_headers_load_and_save(
     browser: Browser,
     editor_server: str,

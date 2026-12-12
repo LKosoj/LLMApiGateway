@@ -1,6 +1,7 @@
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
@@ -84,17 +85,19 @@ def isolated_gateway_process(
     # Browser tests must never trigger a real HTTP fetch to api.freellmapi.co;
     # a test that wants the real fetch can still override it via `env`.
     launch_env.setdefault("FREE_LLM_CATALOG_ENABLED", "false")
-    proc = subprocess.Popen(
-        [sys.executable, "main.py"],
-        env=launch_env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    try:
-        yield proc
-    finally:
-        stop_gateway_process(proc)
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as output:
+        proc = subprocess.Popen(
+            [sys.executable, "main.py"],
+            env=launch_env,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        proc.gateway_output = output
+        try:
+            yield proc
+        finally:
+            stop_gateway_process(proc)
 
 
 def get_free_port() -> int:
@@ -108,7 +111,8 @@ def stop_gateway_process(proc: subprocess.Popen[str], *, timeout_seconds: float 
     """Stop and reap a gateway subprocess, then close every owned pipe."""
     try:
         pipes = (proc.stdin, proc.stdout, proc.stderr)
-        if proc.poll() is not None and all(pipe is None or pipe.closed for pipe in pipes):
+        if (proc.poll() is not None and all(pipe is None or pipe.closed for pipe in pipes)
+                and getattr(proc, "gateway_output", None) is None):
             proc.wait(timeout=timeout_seconds)
             return ""
 
@@ -126,6 +130,10 @@ def stop_gateway_process(proc: subprocess.Popen[str], *, timeout_seconds: float 
         output = stdout or ""
         if stderr:
             output = f"{output}\n{stderr}" if output else stderr
+        gateway_output = getattr(proc, "gateway_output", None)
+        if gateway_output is not None and not gateway_output.closed:
+            gateway_output.seek(0)
+            output = gateway_output.read()
         return output
     finally:
         for pipe in (proc.stdin, proc.stdout, proc.stderr):

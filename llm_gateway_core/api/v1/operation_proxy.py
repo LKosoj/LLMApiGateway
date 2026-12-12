@@ -287,6 +287,8 @@ async def proxy_multipart_to_downstream(
     http_client: httpx.AsyncClient,
     retry_count: int = 0,
     retry_delay: float = 0.0,
+    *,
+    retry_connect_only: bool = False,
 ):
     sanitized_target_url = sanitize_target_url_for_log(target_url)
     logger.info("Proxying multipart operation request to downstream %s", sanitized_target_url)
@@ -307,7 +309,7 @@ async def proxy_multipart_to_downstream(
                 sanitized_target_url,
                 type(exc).__name__,
             )
-            if attempt_number < total_attempts:
+            if attempt_number < total_attempts and (not retry_connect_only or isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))):
                 await sleep_before_retry(
                     sanitized_target_url,
                     retry_delay,
@@ -325,7 +327,7 @@ async def proxy_multipart_to_downstream(
         )
         if response.status_code >= 400:
             detail = extract_downstream_error_detail(response)
-            if should_retry_operation_status(response.status_code) and attempt_number < total_attempts:
+            if not retry_connect_only and should_retry_operation_status(response.status_code) and attempt_number < total_attempts:
                 await sleep_before_retry(
                     sanitized_target_url,
                     retry_delay,

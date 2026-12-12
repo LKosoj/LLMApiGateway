@@ -3,6 +3,7 @@ import math
 import random
 import re
 from collections.abc import Awaitable, Callable, Mapping
+from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
@@ -1149,11 +1150,16 @@ async def dispatch_chat_request(
                 ),
             )
             if lkgp_memory_key is not None:
-                services.upstream_routing_state.remember_last_good_target(
-                    lkgp_memory_key,
-                    model_fallback_rule.get("provider"),
-                    model_fallback_rule.get("model"),
+                remember = partial(
+                    services.upstream_routing_state.remember_last_good_target,
+                    lkgp_memory_key, model_fallback_rule.get("provider"), model_fallback_rule.get("model"),
                 )
+                if isinstance(response_data, StreamingResponse):
+                    response_data.llmgateway_on_success = remember
+                    if getattr(response_data, "llmgateway_stream_succeeded", False):
+                        remember()
+                else:
+                    remember()
             return final_response
 
         if is_circuit_open_reason(error_detail):

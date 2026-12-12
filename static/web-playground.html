@@ -138,6 +138,19 @@
                 <button type="button" class="tab-button" data-web-tab="deep-research" role="tab" data-i18n="playground:tabs.deepResearch">Deep Research</button>
             </div>
             <p class="tabs-scroll-hint" hidden data-i18n="playground:tabs.scrollHint">Scroll for more tabs</p>
+            <div class="playground-section-picker">
+                <label for="webOperationSelect" data-i18n="playground:tabs.selectWebOperation">Web operation</label>
+                <select id="webOperationSelect">
+                    <option value="search" data-i18n="playground:tabs.search">Search</option>
+                    <option value="read" data-i18n="playground:tabs.read">Read</option>
+                    <option value="tavily-search" data-i18n="playground:tabs.tavilySearch">Tavily Search</option>
+                    <option value="tavily-extract" data-i18n="playground:tabs.tavilyExtract">Tavily Extract</option>
+                    <option value="jina-search" data-i18n="playground:tabs.jinaSearch">Jina Search</option>
+                    <option value="jina-extract" data-i18n="playground:tabs.jinaExtract">Jina Extract</option>
+                    <option value="research" data-i18n="playground:tabs.research">Research</option>
+                    <option value="deep-research" data-i18n="playground:tabs.deepResearch">Deep Research</option>
+                </select>
+            </div>
 
         <section class="playground-panel" data-web-panel="search" role="tabpanel">
             <form class="playground-form" id="searchForm" autocomplete="off">

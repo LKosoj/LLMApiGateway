@@ -276,7 +276,7 @@ def test_docs_and_playground_locale_switch_preserves_snapshots_without_requests(
     assert counters["pdf"] == 3
 
     page.locator("#playgroundSectionSelect").select_option("web")
-    page.locator("[data-web-tab='search']").click()
+    page.locator("#webOperationSelect").select_option("search")
     page.locator("#searchForm .run-button").click()
     search_result = page.locator('[data-result-for="search"]')
     expect(search_result.locator("details.raw-details")).to_have_count(1)
@@ -399,6 +399,8 @@ def test_mobile_tab_scroll_hints_and_video_catalog(page: Page, server: str) -> N
     _change_locale(page, "ru")
     expect(video_group).to_contain_text("Видео")
     page.goto(f"{server}/v1/ui/playground")
+    expect(page.locator("html")).to_have_attribute("data-i18n-state", "ready")
+    _change_locale(page, "ru")
     tabs = page.locator(".playground-section-tabs")
     hint = tabs.locator("+ .tabs-scroll-hint")
     picker = page.locator("#playgroundSectionSelect")
@@ -409,18 +411,56 @@ def test_mobile_tab_scroll_hints_and_video_catalog(page: Page, server: str) -> N
     picker.select_option("web")
     inner = page.locator(".web-operation-tabs")
     inner_hint = inner.locator("+ .tabs-scroll-hint")
-    expect(inner_hint).to_be_visible()
+    web_picker = page.locator("#webOperationSelect")
+    expect(inner).to_be_hidden()
+    expect(inner_hint).to_be_hidden()
+    expect(web_picker).to_be_visible()
+    expect(page.locator('label[for="webOperationSelect"]')).to_have_text("Веб-операция")
+    assert web_picker.locator("option").count() == 8
+    web_picker.select_option("jina-extract")
+    expect(page.locator('[data-web-panel="jina-extract"]')).to_be_visible()
     _change_locale(page, "en")
-    expect(inner_hint).to_have_text("Scroll for more tabs")
-    inner.evaluate("el => { el.scrollLeft = el.scrollWidth; el.dispatchEvent(new Event('scroll')); }")
-    expect(inner_hint).to_be_visible()
-    expect(inner_hint).to_have_attribute("data-start", "true")
-    expect(inner_hint).to_have_attribute("data-end", "false")
-    assert inner_hint.evaluate("el => getComputedStyle(el, '::before').content").strip('"') == "← "
+    expect(page.locator('label[for="webOperationSelect"]')).to_have_text("Web operation")
+    expect(web_picker.locator('option[value="jina-extract"]')).to_have_text("Jina Extract")
     page.set_viewport_size({"width": 1200, "height": 844})
     expect(hint).to_be_hidden()
     expect(picker).to_be_hidden()
     expect(tabs).to_be_visible()
+    expect(inner).to_be_visible()
+    expect(web_picker).to_be_hidden()
+    page.locator('[data-web-tab="research"]').click()
+    page.set_viewport_size({"width": 390, "height": 844})
+    expect(web_picker).to_have_value("research")
+    page.set_viewport_size({"width": 1200, "height": 844})
     page.locator('[data-playground-section-tab="chat"]').click()
     page.set_viewport_size({"width": 390, "height": 844})
     expect(picker).to_have_value("chat")
+
+
+def test_pdf_pending_and_terminal_statuses(page: Page, server: str) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.add_init_script("localStorage.setItem('llmgateway:locale', 'en')")
+    add_session(page, server)
+    page.route(f"{server}/v1/ui/playground/models", lambda route: route.fulfill(json={
+        "pdf_conversions": ["gateway/pdf"],
+    }))
+    calls = []
+
+    def job_route(route):
+        calls.append(route.request.method)
+        status = "pending" if len(calls) == 1 else terminal
+        route.fulfill(json={"id": "job1", "status": status, "downloads": [], "result_available": False})
+
+    page.route(f"{server}/v1/pdf/jobs**", job_route)
+    page.goto(f"{server}/v1/ui/playground")
+    expect(page.locator("#pdfConversionModel option[value='gateway/pdf']")).to_have_count(1)
+    page.locator("#playgroundSectionSelect").select_option("pdf-conversion")
+    page.locator("#pdfConversionModel").select_option("gateway/pdf")
+    page.locator("#pdfConversionFile").set_input_files({"name": "test.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4"})
+    status = page.locator('[data-status-for="pdf-conversion"]')
+    for terminal in ("completed", "complete", "succeeded", "success", " DONE ", "failed", "error", " CANCELLED ", "canceled", "expired"):
+        calls.clear()
+        page.locator("#pdfConversionForm .run-button").click()
+        expected = "Done" if terminal.strip().lower() in {"completed", "complete", "succeeded", "success", "done"} else "Failed"
+        expect(status).to_contain_text(expected, timeout=10000)
+        assert calls == ["POST", "GET"], terminal

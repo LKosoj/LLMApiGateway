@@ -470,6 +470,7 @@ def test_playground_simple_chat_preserves_limited_context_and_resets(page: Page,
 
     page.route(f"{server}/v1/chat/completions", handle_chat)
     page.goto(f"{server}/v1/ui/playground")
+    expect(page.locator("#chatModel option[value='llmgateway/light_model']")).to_have_count(1)
     page.click("[data-playground-section-tab='chat']")
 
     for index in range(1, 12):
@@ -505,7 +506,9 @@ def test_admin_navigation_is_consistent_across_ui_pages(page: Page, server):
     route_empty_analytics_dashboard(page, server)
 
     expected_labels = [
-        "Live now", "Overview", "Quota", "Background jobs", "Topology", "Model failures", "Activity", "Analytics (legacy)", "Rejections", "Rules Editor", "API Keys", "Pricing", "Playground", "Translator Check", "Free LLM Catalog", "Docs",
+        "Live now", "Overview", "Activity", "Background jobs", "Model failures", "Rejections",
+        "Quota", "Analytics (legacy)", "Pricing", "Topology", "Rules Editor", "API Keys",
+        "Playground", "Translator Check", "Free LLM Catalog", "Docs",
     ]
     pages = [
         ("/v1/ui/live", "Live now"),
@@ -953,6 +956,7 @@ def test_playground_pdf_conversion_uses_job_api_and_gateway_downloads(page: Page
     page.route(f"{server}/v1/pdf/jobs/job-123/result?*", handle_job_result)
 
     page.goto(f"{server}/v1/ui/playground")
+    expect(page.locator("#pdfConversionModel option[value='llmgateway/pdf-convert']")).to_have_count(1)
     page.click("[data-playground-section-tab='pdf-conversion']")
     page.set_input_files("#pdfConversionFile", str(source_pdf))
     page.select_option("#pdfConversionOutput", "both")

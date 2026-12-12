@@ -85,6 +85,8 @@ def _task_payload(response: httpx.Response) -> dict:
         raise HTTPException(502, "Video provider returned invalid JSON; task creation may have succeeded") from exc
     if not isinstance(payload, dict):
         raise HTTPException(502, "Video provider returned an invalid task")
+    if isinstance(payload.get("status"), str):
+        payload["status"] = payload["status"].strip().lower()
     upstream_id = payload.get("id")
     if not isinstance(upstream_id, str) or not upstream_id.strip():
         raise HTTPException(502, "Video provider returned no task ID; do not automatically create another task")
@@ -101,7 +103,7 @@ def _public_task(
     usage = payload.get("usage")
     usage = dict(usage) if isinstance(usage, dict) else {}
     provider_billing = result.get("billing")
-    if currency != "USD":
+    if currency != "USD" and (not isinstance(provider_billing, dict) or provider_billing.get("currency") == currency):
         result.pop("billing", None)
     if (
         isinstance(provider_billing, dict)
@@ -170,18 +172,19 @@ async def _account_task(request: Request, owner, payload: dict, job: dict, statu
     if payload.get("status") != "completed":
         await release_operation(owner)
         return JSONResponse(_public_task(payload, job, currency=currency), status_code=status_code)
+    billing_info = payload.get("billing")
+    billed_currency = billing_info.get("currency") if isinstance(billing_info, dict) else None
+    if billed_currency and billed_currency != currency:
+        logger.warning(
+            "Video provider %s billed task %s in %s, but its usage_cost_currency is %s; cost is not recorded",
+            provider, job["id"], billed_currency, currency,
+        )
+        await release_operation(owner)
+        return JSONResponse(_public_task(payload, job, currency=currency), status_code=status_code)
     try:
         amount, estimated = video_cost_details(payload, currency=currency)
     except (ValueError, TypeError, OverflowError) as exc:
         raise HTTPException(502, "Video provider returned an invalid cost") from exc
-    if amount is None:
-        billing_info = payload.get("billing")
-        billed_currency = billing_info.get("currency") if isinstance(billing_info, dict) else None
-        if billed_currency and billed_currency != currency:
-            logger.warning(
-                "Video provider %s billed task %s in %s, but its usage_cost_currency is %s; cost is not recorded",
-                provider, job["id"], billed_currency, currency,
-            )
     billing = job["billing_payload"]
     cost_usd = None
     if amount is not None:

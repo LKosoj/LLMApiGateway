@@ -29,6 +29,30 @@ class _FakeDownstreamResponse:
         return {"error": self.text}
 
 
+@pytest.mark.parametrize(
+    ('failure', 'attempts'),
+    [(httpx.ReadTimeout, 1), (httpx.WriteTimeout, 1), (httpx.ConnectTimeout, 4), (httpx.ConnectError, 4)],
+)
+def test_multipart_connect_only_retries(failure, attempts):
+    client = Mock(spec=httpx.AsyncClient)
+    client.post = AsyncMock(side_effect=failure('failure'))
+    with pytest.raises(HTTPException):
+        run_async(proxy_multipart_to_downstream(
+            'https://provider.example/jobs', {}, {}, [], client, retry_count=3, retry_connect_only=True,
+        ))
+    assert client.post.await_count == attempts
+
+
+def test_multipart_connect_only_does_not_retry_http_error():
+    client = Mock(spec=httpx.AsyncClient)
+    client.post = AsyncMock(return_value=_FakeDownstreamResponse(503, 'failure'))
+    with pytest.raises(HTTPException):
+        run_async(proxy_multipart_to_downstream(
+            'https://provider.example/jobs', {}, {}, [], client, retry_count=3, retry_connect_only=True,
+        ))
+    assert client.post.await_count == 1
+
+
 class OperationProxyErrorDisclosureTests(unittest.TestCase):
     def test_downstream_http_error_detail_does_not_echo_response_body(self):
         response = httpx.Response(

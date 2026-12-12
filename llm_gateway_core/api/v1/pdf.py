@@ -666,6 +666,7 @@ async def create_pdf_job(request: Request):
                     effective_client,
                     retry_count=retry_count,
                     retry_delay=retry_delay,
+                    retry_connect_only=True,
                 )
             response = JSONResponse(
                 content=response_payload,

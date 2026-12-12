@@ -772,7 +772,9 @@ body.dark-mode .playground-result pre.raw-json {
 
 @media (max-width: 700px) {
     .playground-section-tabs,
-    .playground-section-tabs + .tabs-scroll-hint {
+    .playground-section-tabs + .tabs-scroll-hint,
+    .web-operation-tabs,
+    .web-operation-tabs + .tabs-scroll-hint {
         display: none;
     }
 

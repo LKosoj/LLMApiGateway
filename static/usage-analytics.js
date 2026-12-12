@@ -243,6 +243,13 @@
         return formatRate(numberValue(totals.first_attempt_requests) / tracked * 100);
     }
 
+    function rejectionsUnavailable(payload) {
+        const filters = payload.filters || {};
+        return [filters.operation, filters.gateway_model, filters.provider, filters.model,
+            filters.upstream_key_fingerprint, filters.x_title].some(Boolean)
+            || filters.estimated != null;
+    }
+
     function renderKpis(payload) {
         const totals = payload.totals || {};
         const kpis = [
@@ -261,7 +268,7 @@
             [t("usage:kpis.ttftP95"), formatDuration(totals.ttft_p95_ms)],
             [t("usage:kpis.activeLabel"), formatNumber(totals.active_requests)],
             [t("usage:kpis.fallbackErrors"), formatNumber(totals.fallback_errors)],
-            [t("usage:kpis.rejectionsLabel"), formatNumber(totals.rejections)],
+            [t("usage:kpis.rejectionsLabel"), rejectionsUnavailable(payload) ? t("usage:values.notAvailable") : formatNumber(totals.rejections)],
             [t("usage:kpis.estimatedLabel"), formatNumber(totals.estimated_count)],
         ];
         if (payload.lifetime) {
@@ -345,7 +352,7 @@
     }
 
     function renderBarChart(payload) {
-        const bars = ((payload.breakdowns && payload.breakdowns.providers) || [])
+        const bars = ((payload.breakdowns && payload.breakdowns.provider_costs) || [])
             .slice()
             .sort((a, b) => numberValue(b.cost) - numberValue(a.cost) || numberValue(b.requests) - numberValue(a.requests))
             .slice(0, 8);
@@ -372,7 +379,7 @@
             const h = Math.max(2, value / maxValue * chartH);
             const y = pad.top + chartH - h;
             svg.appendChild(svgEl("rect", {x, y, width: barW, height: h, rx: 4, class: "analytics-bar"}));
-            const valueLabel = textNode("text", numberValue(bar.cost) ? formatMoney(bar.cost) : formatNumber(bar.requests), "analytics-chart-label");
+            const valueLabel = textNode("text", formatMoney(bar.cost), "analytics-chart-label");
             valueLabel.setAttribute("x", String(x + barW / 2));
             valueLabel.setAttribute("y", String(Math.max(12, y - 6)));
             valueLabel.setAttribute("text-anchor", "middle");
@@ -485,7 +492,7 @@
             {metric: t("usage:reliability.fallbackAttempts"), value: formatNumber(fallbackSummary.attempts)},
             {metric: t("usage:reliability.fallbackErrors"), value: formatNumber(fallbackSummary.errors)},
             {metric: t("usage:reliability.fallbackSuccess"), value: formatRate(fallbackSummary.success_rate)},
-            {metric: t("usage:reliability.rejectionsMetric"), value: formatNumber(rejections.summary && rejections.summary.rejections)},
+            {metric: t("usage:reliability.rejectionsMetric"), value: rejectionsUnavailable(payload) ? t("usage:values.notAvailable") : formatNumber(rejections.summary && rejections.summary.rejections)},
         ];
         const errorRows = (fallback.error_types || []).slice(0, 4).map(row => ({
             metric: t("usage:format.fallbackMetric", {value: row.label}),
@@ -578,6 +585,12 @@
     }
 
     function renderDashboard(payload) {
+        const warnings = [];
+        const filters = payload.filters || {};
+        if (rejectionsUnavailable(payload)) warnings.push(t("usage:warnings.rejectionsUnavailable"));
+        if (filters.x_title || filters.estimated != null) warnings.push(t("usage:warnings.fallbackFilters"));
+        state.els.warnings.textContent = warnings.join(" ");
+        state.els.warnings.hidden = warnings.length === 0;
         state.els.dashboard.hidden = false;
         renderKpis(payload);
         renderLineChart(payload);
@@ -715,6 +728,7 @@
             rawDetail: document.getElementById("analyticsRawDetail"),
             requestId: document.getElementById("analyticsRequestId"),
             dashboard: document.getElementById("analyticsDashboard"),
+            warnings: document.getElementById("analyticsWarnings"),
             kpis: document.getElementById("analyticsKpis"),
             lineChart: document.getElementById("analyticsLineChart"),
             barChart: document.getElementById("analyticsBarChart"),

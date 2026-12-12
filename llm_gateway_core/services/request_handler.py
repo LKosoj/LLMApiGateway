@@ -1266,6 +1266,7 @@ def _stream_chunk_has_response_content(chunk_json: object) -> bool:
             if isinstance(delta, dict):
                 for key in (
                     "content",
+                    "refusal",
                     "reasoning",
                     "reasoning_content",
                     "reasoning_details",
@@ -1325,6 +1326,8 @@ async def _make_streaming_request(
     error_detail = None
     observed_usage: dict = {}
     upstream_done = False
+    stream_success = False
+    incomplete_finish = False
     observed_indices: set[int] = set()
     finished_indices: set[int] = set()
     invalid_choice_index = False
@@ -1334,7 +1337,7 @@ async def _make_streaming_request(
 
     def inspect_events(events: tuple[SSEEvent, ...]) -> bool:
         nonlocal error_detail, error_in_stream, saw_real_data_chunk
-        nonlocal upstream_done, first_content_at, invalid_choice_index
+        nonlocal upstream_done, stream_success, incomplete_finish, first_content_at, invalid_choice_index
 
         for event in events:
             try:
@@ -1352,6 +1355,8 @@ async def _make_streaming_request(
                 return True
 
             if chunk_json == "[DONE]":
+                if not upstream_done:
+                    stream_success = not incomplete_finish
                 upstream_done = True
                 if not saw_real_data_chunk:
                     error_detail = "Stream ended before any content chunks were received."
@@ -1385,10 +1390,15 @@ async def _make_streaming_request(
                 error_in_stream = True
                 return True
 
+            if isinstance(chunk_json, dict) and chunk_json.get("type") == "message_delta":
+                delta = chunk_json.get("delta")
+                if isinstance(delta, dict) and delta.get("stop_reason") in ("max_tokens", "refusal"):
+                    incomplete_finish = True
             if isinstance(chunk_json, dict) and chunk_json.get("type") in {
-                "response.completed", "response.incomplete",
+                "response.completed", "response.incomplete", "message_stop",
             }:
                 upstream_done = True
+                stream_success = not incomplete_finish and chunk_json.get("type") != "response.incomplete"
             if isinstance(chunk_json, dict) and isinstance(chunk_json.get("choices"), list):
                 for choice in chunk_json["choices"]:
                     if isinstance(choice, dict):
@@ -1397,6 +1407,8 @@ async def _make_streaming_request(
                             observed_indices.add(index)
                             if choice.get("finish_reason"):
                                 finished_indices.add(index)
+                                if choice["finish_reason"] in ("length", "content_filter"):
+                                    incomplete_finish = True
                         else:
                             invalid_choice_index = True
             if _stream_chunk_has_response_content(chunk_json):
@@ -1651,9 +1663,16 @@ async def _make_streaming_request(
                 upstream_usage=observed_usage or None,
             )
 
+        def remember_stream_success():
+            if stream_success and not error_in_stream:
+                streaming_response.llmgateway_stream_succeeded = True
+                callback = getattr(streaming_response, "llmgateway_on_success", None)
+                if callback is not None:
+                    callback()
+
         async def combined_generator():
             nonlocal error_in_stream, error_detail, saw_real_data_chunk
-            nonlocal upstream_done, terminal_clip_bytes
+            nonlocal upstream_done, stream_success, terminal_clip_bytes
             try:
                 try:
                     # The terminal can only land at the end of the primed
@@ -1665,6 +1684,8 @@ async def _make_streaming_request(
                             terminal_clip_bytes,
                             stream_request_id,
                         )
+                    if upstream_done:
+                        remember_stream_success()
                     if payload:
                         yield payload
                 finally:
@@ -1710,6 +1731,8 @@ async def _make_streaming_request(
                                     stream_request_id,
                                 )
 
+                        if upstream_done:
+                            remember_stream_success()
                         if payload:
                             yield payload
                     finally:
@@ -1733,6 +1756,8 @@ async def _make_streaming_request(
                     else:
                         framer_retention.consume(tail.consumed_bytes)
                         inspect_events(tail.events)
+                        if upstream_done:
+                            remember_stream_success()
 
                 # Some OpenAI-compatible upstreams (MiniMax, for one) close the
                 # body right after the terminal finish_reason chunk and never
@@ -1755,6 +1780,8 @@ async def _make_streaming_request(
                         "chunk without sending [DONE]; synthesizing the marker."
                     )
                     upstream_done = True
+                    stream_success = not incomplete_finish
+                    remember_stream_success()
                     yield b"data: [DONE]\n\n"
                 logging.info("Finished upstream stream observation.")
             finally:

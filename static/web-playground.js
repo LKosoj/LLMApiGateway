@@ -371,6 +371,7 @@
 
     function setupPlaygroundTabs() {
         const sectionSelect = document.getElementById("playgroundSectionSelect");
+        const webSelect = document.getElementById("webOperationSelect");
         const sectionTabList = SECTION_BUTTONS[0]?.closest('[role="tablist"]');
         const webTabList = WEB_TAB_BUTTONS[0]?.closest('[role="tablist"]');
         [sectionTabList, webTabList].forEach((list) => {
@@ -410,6 +411,7 @@
             }
         };
         const activateWebTab = (context) => {
+            webSelect.value = context.key;
             WEB_TAB_BUTTONS.forEach((button) => {
                 button.classList.toggle("active", button === context.tab);
             });
@@ -426,13 +428,16 @@
         sectionSelect.addEventListener("change", () => {
             void sectionTabs.activate(sectionSelect.value);
         });
-        window.gatewayUi.createTabs(webTabList, {
+        const webTabs = window.gatewayUi.createTabs(webTabList, {
             activation: "manual",
             getKey: (button) => button.dataset.webTab,
             initialKey: "search",
             onActivate: activateWebTab,
             onReselect: activateWebTab,
             panels: webPanels,
+        });
+        webSelect.addEventListener("change", () => {
+            void webTabs.activate(webSelect.value);
         });
     }
 
@@ -1784,7 +1789,7 @@
             setResult(kind, renderPdfJob(job, model));
 
             let consecutiveNetworkErrors = 0;
-            while (job.status === "queued" || job.status === "running") {
+            while (["pending", "queued", "running"].includes(String(job.status || "").trim().toLowerCase())) {
                 const delayMs = consecutiveNetworkErrors > 0
                     ? Math.min(PDF_BACKOFF_MAX_MS, PDF_POLL_INTERVAL_MS * (2 ** (consecutiveNetworkErrors - 1)))
                     : PDF_POLL_INTERVAL_MS;
@@ -1816,7 +1821,7 @@
             }
 
             const durationMs = Math.round(performance.now() - startedAt);
-            if (job.status === "failed") {
+            if (!["completed", "complete", "succeeded", "success", "done"].includes(String(job.status || "").trim().toLowerCase())) {
                 const detail = job.error ? JSON.stringify(job.error) : (job.message || "Conversion failed");
                 setStatus(
                     kind,

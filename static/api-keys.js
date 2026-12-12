@@ -37,6 +37,8 @@
     const cancelKeyBtn = document.getElementById("cancelKeyBtn");
     const keysSearchInput = document.getElementById("keysSearchInput");
     const sortButtons = Array.from(document.querySelectorAll(".keys-sort-btn"));
+    const sortSelect = document.getElementById("keysSortSelect");
+    const keyFields = document.getElementById("keyFields");
 
     let editingKeyId = null;
     let availableModels = [];
@@ -428,6 +430,7 @@
     }
 
     function updateSortButtonsUI() {
+        sortSelect.value = `${sortField}:${sortDirection}`;
         for (const button of sortButtons) {
             const isActive = button.dataset.sortField === sortField;
             button.classList.toggle("active", isActive);
@@ -642,9 +645,7 @@
     }
 
     function setFormLoading(loading) {
-        modalOverlay.querySelectorAll('input, select, textarea').forEach((input) => {
-            input.disabled = loading;
-        });
+        keyFields.disabled = loading;
         saveKeyBtn.disabled = loading;
     }
 
@@ -833,6 +834,7 @@
             };
             let response;
             setSaveLabel(true);
+            keyFields.disabled = true;
             if (editingKeyId === null) {
                 response = await apiFetch("/v1/admin/api-keys", {
                     method: "POST",
@@ -900,6 +902,7 @@
             }
         } finally {
             if (generation === modalGeneration) {
+                keyFields.disabled = false;
                 saveKeyBtn.disabled = false;
                 setSaveLabel(false);
             }
@@ -969,6 +972,11 @@
             applyFiltersAndRender();
         });
     }
+    sortSelect.addEventListener("change", () => {
+        [sortField, sortDirection] = sortSelect.value.split(":");
+        updateSortButtonsUI();
+        applyFiltersAndRender();
+    });
     updateSortButtonsUI();
 
     Theme.attachToggle("darkModeToggle");

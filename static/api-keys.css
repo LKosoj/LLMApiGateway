@@ -51,6 +51,9 @@
     color: var(--accent-text);
 }
 
+#keysSortSelect { display: none; }
+#keyFields { border: 0; padding: 0; margin: 0; min-width: 0; }
+
 .sort-indicator {
     font-size: 11px;
 }
@@ -277,6 +280,16 @@
 }
 
 @media (max-width: 700px) {
+    .keys-sort-btn { display: none; }
+    #keysSortSelect {
+        display: block;
+        flex: 1;
+        min-height: 44px;
+        color: inherit;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-md);
+    }
     .keys-toolbar,
     .keys-filters,
     .modal-buttons {

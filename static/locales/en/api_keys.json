@@ -116,7 +116,13 @@
     "label": "Sort by:",
     "name": "Name",
     "created": "Created",
-    "lastUsed": "Last used"
+    "lastUsed": "Last used",
+    "nameAsc": "Name ↑",
+    "nameDesc": "Name ↓",
+    "createdAsc": "Created ↑",
+    "createdDesc": "Created ↓",
+    "lastUsedAsc": "Last used ↑",
+    "lastUsedDesc": "Last used ↓"
   },
   "conflict": {
     "comparison": "Your changes → current values",

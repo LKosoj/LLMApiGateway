@@ -101,6 +101,10 @@
     gap: 18px;
 }
 
+.analytics-dashboard[hidden] {
+    display: none;
+}
+
 .analytics-kpis {
     display: grid;
     grid-template-columns: repeat(5, minmax(130px, 1fr));

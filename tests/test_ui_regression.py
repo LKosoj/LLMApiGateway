@@ -239,12 +239,19 @@ def test_web_playground_mobile_layout_and_labels_are_clean(page: Page, server):
 
     for viewport_width in (390, 1440):
         page.set_viewport_size({"width": viewport_width, "height": 1000})
-        page.locator('[data-playground-section-tab="web"]').click()
+        def choose(key, *, web=False, width=viewport_width):
+            if width == 390:
+                page.locator("#webOperationSelect" if web else "#playgroundSectionSelect").select_option(key)
+            else:
+                tab = "data-web-tab" if web else "data-playground-section-tab"
+                page.locator(f'[{tab}="{key}"]').click()
+
+        choose("web")
         for key, form_id in web_forms.items():
-            page.locator(f'[data-web-tab="{key}"]').click()
+            choose(key, web=True)
             assert_active_form_layout(form_id, viewport_width)
         for key, form_id in section_forms.items():
-            page.locator(f'[data-playground-section-tab="{key}"]').click()
+            choose(key)
             assert_active_form_layout(form_id, viewport_width)
 
         if viewport_width == 390:

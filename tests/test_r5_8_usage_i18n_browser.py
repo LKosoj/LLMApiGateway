@@ -421,6 +421,7 @@ def test_usage_analytics_topology_locale_rerender_is_snapshot_only_and_state_saf
         expect(recent_status_cells.nth(4)).to_have_attribute("lang", "und")
         expect(recent_status_cells.nth(4)).to_have_attribute("dir", "auto")
         page.set_viewport_size({"width": 390, "height": 900})
+        page.locator("#analyticsFiltersToggle").click()
         page.select_option("#analyticsProvider", "provider-a")
         _wait_for_count(counters, "analytics", 2, page)
         expect(recent_status_cells).to_have_count(5)
@@ -671,5 +672,50 @@ def test_mobile_analytics_filters_preserve_values(browser, usage_i18n_server, la
         expect(button).to_be_hidden()
         expect(page.locator("#analyticsEstimated")).to_be_visible()
         expect(page.locator(".usage-heading-full")).to_be_visible()
+    finally:
+        context.close()
+
+
+def test_cost_split_and_filter_warnings(browser, usage_i18n_server):
+    base_url = usage_i18n_server
+    context = browser.new_context()
+    try:
+        _login(context, base_url)
+        page = context.new_page()
+        page.add_init_script("localStorage.setItem('llmgateway:locale', 'en')")
+        payload = _analytics_payload()
+        payload['breakdowns']['providers'] = [{'label': 'A', 'cost': 1, 'requests': 1}]
+        payload['breakdowns']['provider_costs'] = [{'label': 'A', 'cost': 0.5}, {'label': 'B', 'cost': 0.5}]
+        def analytics_route(route):
+            query = parse_qs(urlparse(route.request.url).query)
+            payload['filters']['estimated'] = query.get('estimated', [None])[0] == 'true' if 'estimated' in query else None
+            payload['warnings'] = (["Rejection analytics are hidden while usage routing filters are active because rejection events are not stored with those fields."] if 'estimated' in query else [])
+            route.fulfill(json=payload)
+
+        page.route('**/v1/api/analytics-dashboard*', analytics_route)
+        page.goto(f'{base_url}/v1/ui/usage-stats')
+        expect(page.locator('#analyticsDashboard')).to_be_visible()
+        chart = page.locator('#analyticsBarChart')
+        expect(chart.locator('rect')).to_have_count(2)
+        expect(chart).to_contain_text('A')
+        expect(chart).to_contain_text('B')
+        assert chart.locator('text').all_text_contents().count('$0.5000') == 2
+        expect(page.locator('#analyticsWarnings')).to_be_hidden()
+        page.locator('#analyticsEstimated').select_option('true')
+        expect(page.locator('#analyticsWarnings')).to_contain_text('X-Title and estimated-data filters')
+        expect(page.locator('#analyticsWarnings')).to_contain_text('Rejected request data is unavailable')
+        expect(page.locator('#analyticsReliabilityTable')).to_contain_text('N/A')
+        expect(page.locator('#analyticsKpis')).to_contain_text('N/A')
+        page.evaluate("async () => gatewayI18n.changeLanguage('ru')")
+        expect(page.locator('#analyticsWarnings')).to_contain_text('Фильтры X-Title')
+        expect(page.locator('#analyticsReliabilityTable')).to_contain_text('Нет данных')
+        page.evaluate("async () => gatewayI18n.changeLanguage('en')")
+        page.locator('#analyticsEstimated').select_option('')
+        expect(page.locator('#analyticsWarnings')).to_be_hidden()
+        page.locator('#analyticsEstimated').select_option('true')
+        expect(page.locator('#analyticsWarnings')).to_be_visible()
+        page.route('**/v1/api/analytics-dashboard*', lambda route: route.fulfill(status=503, json={}))
+        page.locator('#analyticsRefreshButton').click()
+        expect(page.locator('#analyticsDashboard')).to_be_hidden()
     finally:
         context.close()

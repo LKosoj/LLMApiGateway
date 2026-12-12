@@ -73,6 +73,10 @@
     "latestRecords": "Latest Usage Records",
     "fallbackChains": "Fallback Chains"
   },
+  "warnings": {
+    "rejectionsUnavailable": "Rejected request data is unavailable for the selected filters because those fields are not stored with rejections.",
+    "fallbackFilters": "X-Title and estimated-data filters do not apply to fallback statistics."
+  },
   "fallbackTabs": {
     "summaryTab": "Summary",
     "chainsTab": "Chains",

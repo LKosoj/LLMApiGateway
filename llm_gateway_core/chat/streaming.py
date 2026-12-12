@@ -1145,6 +1145,7 @@ async def _openai_sse_data(source_iterator):
 class _DirectChatStreamObservationBuilder:
     __slots__ = (
         "_anthropic_usage",
+        "_anthropic_final_output",
         "_completion_text_parts",
         "_cost_rate_registry",
         "_dialect",
@@ -1176,6 +1177,7 @@ class _DirectChatStreamObservationBuilder:
         self._cost_rate_registry = cost_rate_registry
         self._openai_usage_payload: Mapping[str, object] | None = None
         self._anthropic_usage: dict[str, object] = {}
+        self._anthropic_final_output = False
         self._estimated_prompt_tokens = estimated_prompt_tokens
         self._prompt_tokens_estimator = prompt_tokens_estimator
         self._completion_text_parts: list[str] = []
@@ -1210,6 +1212,13 @@ class _DirectChatStreamObservationBuilder:
             content = delta.get("content")
             if isinstance(content, str) and content:
                 self._completion_text_parts.append(content)
+            calls = delta.get("tool_calls")
+            if isinstance(calls, list):
+                for call in calls:
+                    function = call.get("function") if isinstance(call, Mapping) else None
+                    arguments = function.get("arguments") if isinstance(function, Mapping) else None
+                    if isinstance(arguments, str) and arguments:
+                        self._completion_text_parts.append(arguments)
             reasoning_content = delta.get("reasoning_content")
             if isinstance(reasoning_content, str) and reasoning_content:
                 self._completion_text_parts.append(reasoning_content)
@@ -1308,8 +1317,7 @@ class _DirectChatStreamObservationBuilder:
                         - _strict_token(partial_usage.get("cache_read_input_tokens", 0))
                         - _strict_token(partial_usage.get("cache_creation_input_tokens", 0)),
                     )
-            output_tokens = partial_usage.get("output_tokens")
-            if not output_tokens and self._completion_text_parts:
+            if not self._anthropic_final_output and self._completion_text_parts:
                 partial_usage["output_tokens"] = estimate_token_count(
                     "".join(self._completion_text_parts),
                     self._model,
@@ -1393,6 +1401,8 @@ class _DirectChatStreamObservationBuilder:
             if not isinstance(usage, Mapping):
                 raise AccountingValidationError
             self._anthropic_usage.update(usage)
+            if event_name == "message_delta" and "output_tokens" in usage:
+                self._anthropic_final_output = True
         if event_name == "message_stop":
             if self._translated_usage is not None:
                 translated, upstream_usage = self._translated_usage()
@@ -2388,6 +2398,32 @@ def _format_responses_sse_event(payload: dict) -> bytes:
     return f"data: {event_json}\n\n".encode()
 
 
+def _responses_created_event(response_id: str, created_at: int | None, model: str) -> bytes:
+    return _format_responses_sse_event({
+        "type": "response.created",
+        "response": {"id": response_id, "object": "response", "created_at": created_at,
+                     "status": "in_progress", "model": model, "output": []},
+    })
+
+
+def _responses_message_part_events(
+    response_id: str, output_index: int, item_id: str, kind: str, content_index: int,
+) -> list[bytes]:
+    events = []
+    if content_index == 0:
+        events.append(_format_responses_sse_event({
+            "type": "response.output_item.added", "response_id": response_id,
+            "output_index": output_index, "item": {"id": item_id, "type": "message",
+            "role": "assistant", "status": "in_progress", "content": []},
+        }))
+    part = {"type": "output_text", "text": "", "annotations": []} if kind == "text" else {"type": "refusal", "refusal": ""}
+    events.append(_format_responses_sse_event({
+        "type": "response.content_part.added", "response_id": response_id, "item_id": item_id,
+        "output_index": output_index, "content_index": content_index, "part": part,
+    }))
+    return events
+
+
 def _openai_stream_to_responses(
     response: StreamingResponse,
     requested_model: str,
@@ -2401,6 +2437,7 @@ def _openai_stream_to_responses(
         usage = _build_openai_usage_to_responses_usage({})
         next_output_index = 0
         reasoning_output_index: int | None = None
+        reasoning_message_id = f"msg_{uuid4().hex}"
         text_output_index: int | None = None
         message_id = f"msg_{uuid4().hex}"
         content_types: list[str] = []
@@ -2418,11 +2455,10 @@ def _openai_stream_to_responses(
         finish_reason = None
 
         def process_openai_chunk(chunk_json: dict) -> list[bytes]:
-            nonlocal response_id, created_at, usage, failed, saw_terminal, finish_reason
+            nonlocal created_at, usage, failed, saw_terminal, finish_reason
             nonlocal next_output_index, reasoning_output_index, text_output_index
 
             output_events: list[bytes] = []
-            response_id = chunk_json.get("id", response_id)
             if created_at is None:
                 created_at = chunk_json.get("created")
 
@@ -2468,6 +2504,7 @@ def _openai_stream_to_responses(
                 if reasoning_output_index is None:
                     reasoning_output_index = next_output_index
                     next_output_index += 1
+                    output_events.extend(_responses_message_part_events(response_id, reasoning_output_index, reasoning_message_id, "text", 0))
                 reasoning_parts.append(str(reasoning_text))
                 output_events.append(
                     _format_responses_sse_event(
@@ -2476,6 +2513,7 @@ def _openai_stream_to_responses(
                             "response_id": response_id,
                             "output_index": reasoning_output_index,
                             "content_index": 0,
+                            "item_id": reasoning_message_id,
                             "delta": reasoning_text,
                             "annotations": ["thought"],
                         }
@@ -2488,6 +2526,7 @@ def _openai_stream_to_responses(
                     text_output_index = next_output_index
                     next_output_index += 1
                 if "text" not in content_types:
+                    output_events.extend(_responses_message_part_events(response_id, text_output_index, message_id, "text", len(content_types)))
                     content_types.append("text")
                 text_parts.append(str(content_text))
                 output_events.append(
@@ -2509,6 +2548,7 @@ def _openai_stream_to_responses(
                     text_output_index = next_output_index
                     next_output_index += 1
                 if "refusal" not in content_types:
+                    output_events.extend(_responses_message_part_events(response_id, text_output_index, message_id, "refusal", len(content_types)))
                     content_types.append("refusal")
                 refusal_parts.append(refusal)
                 output_events.append(_format_responses_sse_event({
@@ -2581,6 +2621,7 @@ def _openai_stream_to_responses(
 
             return output_events
 
+        created = False
         async for data in _openai_sse_data(source_iterator):
             if data.strip() == "[DONE]":
                 saw_terminal = True
@@ -2589,11 +2630,19 @@ def _openai_stream_to_responses(
                 chunk_json = sanitize_payload(json.loads(data))
             except (ValueError, TypeError):
                 continue
+            if not created:
+                response_id = chunk_json.get("id") or response_id
+                created_at = chunk_json.get("created")
+                yield _responses_created_event(response_id, created_at, requested_model)
+                created = True
             for event in process_openai_chunk(chunk_json):
                 yield event
             if failed:
                 yield b"data: [DONE]\n\n"
                 return
+
+        if not created:
+            yield _responses_created_event(response_id, created_at, requested_model)
 
         if not saw_terminal:
             logger.warning(
@@ -2627,15 +2676,16 @@ def _openai_stream_to_responses(
                 (
                     reasoning_output_index,
                     {
-                        "id": f"msg_{uuid4().hex}",
+                        "id": reasoning_message_id,
                         "type": "message",
                         "role": "assistant",
+                        "phase": "commentary",
                         "status": "completed",
                         "content": [
                             {
                                 "type": "output_text",
                                 "text": "".join(reasoning_parts),
-                                "annotations": ["thought"],
+                                "annotations": [],
                             }
                         ],
                     },

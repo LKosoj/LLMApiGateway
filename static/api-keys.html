@@ -49,6 +49,14 @@
                 <button type="button" id="sortByLastUsed" class="keys-sort-btn" data-sort-field="lastUsed">
                     <span data-i18n="api_keys:sort.lastUsed">Last used</span><span class="sort-indicator" aria-hidden="true"></span>
                 </button>
+                <select id="keysSortSelect" data-i18n-aria-label="api_keys:sort.groupLabel" aria-label="Sort API keys">
+                    <option value="name:asc" data-i18n="api_keys:sort.nameAsc">Name ↑</option>
+                    <option value="name:desc" data-i18n="api_keys:sort.nameDesc">Name ↓</option>
+                    <option value="created:asc" data-i18n="api_keys:sort.createdAsc">Created ↑</option>
+                    <option value="created:desc" data-i18n="api_keys:sort.createdDesc">Created ↓</option>
+                    <option value="lastUsed:asc" data-i18n="api_keys:sort.lastUsedAsc">Last used ↑</option>
+                    <option value="lastUsed:desc" data-i18n="api_keys:sort.lastUsedDesc">Last used ↓</option>
+                </select>
             </div>
         </div>
 
@@ -70,6 +78,7 @@
                 <span data-i18n="api_keys:modal.keyNotice.description">— the full value is available to master admins in this modal.</span>
                 <div style="margin-top:6px;"><code id="newKeyValue"></code></div>
             </div>
+            <fieldset id="keyFields">
             <div class="modal-field">
                 <label for="fieldName" data-i18n="api_keys:modal.fields.name">Name</label>
                 <input type="text" id="fieldName" placeholder="e.g. team-backend" data-i18n-placeholder="api_keys:modal.placeholders.name">
@@ -130,6 +139,7 @@
                     <input type="checkbox" id="fieldResetSpent"> <span data-i18n="api_keys:modal.fields.resetSpent">Reset spent_usd to 0</span>
                 </label>
             </div>
+            </fieldset>
             <div class="modal-buttons">
                 <button id="cancelKeyBtn" data-i18n="api_keys:modal.actions.close">Close</button>
                 <button id="saveKeyBtn" class="primary" data-i18n="api_keys:modal.actions.save">Save</button>

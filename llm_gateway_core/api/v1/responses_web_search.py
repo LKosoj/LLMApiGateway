@@ -217,12 +217,15 @@ def responses_chat_to_sse(response_data: dict, requested_model: str) -> Streamin
     and ``data: [DONE]``.
     """
     from ...chat.dialects import _openai_response_to_responses
-    from ...chat.streaming import _format_responses_sse_event
+    from ...chat.streaming import (
+        _format_responses_sse_event, _responses_created_event, _responses_message_part_events,
+    )
 
     completed = _openai_response_to_responses(response_data, requested_model)
     response_id = completed.get("id")
 
     async def generate():
+        yield _responses_created_event(response_id, completed.get("created_at"), requested_model)
         for index, item in enumerate(completed.get("output") or []):
             if not isinstance(item, dict):
                 continue
@@ -254,28 +257,33 @@ def responses_chat_to_sse(response_data: dict, requested_model: str) -> Streamin
                         }
                     )
             elif item.get("type") == "message":
-                text, annotations = _message_delta(item)
-                if text:
-                    event = {
-                        "type": "response.output_text.delta",
-                        "response_id": response_id,
-                        "output_index": index,
-                        "content_index": 0,
-                        "delta": text,
-                    }
-                    if annotations:
-                        event["annotations"] = annotations
-                    yield _format_responses_sse_event(event)
                 for content_index, part in enumerate(item.get("content") or []):
-                    if isinstance(part, dict) and part.get("type") == "refusal" and part.get("refusal"):
-                        refusal = part["refusal"]
-                        yield _format_responses_sse_event({
-                            "type": "response.refusal.delta", "response_id": response_id, "item_id": item.get("id"),
-                            "output_index": index, "content_index": content_index, "delta": refusal,
-                        })
+                    if not isinstance(part, dict) or part.get("type") not in ("output_text", "refusal"):
+                        continue
+                    kind = "text" if part["type"] == "output_text" else "refusal"
+                    for event in _responses_message_part_events(
+                        response_id, index, item.get("id"), kind, content_index,
+                    ):
+                        yield event
+                    value = part.get("text" if kind == "text" else "refusal")
+                    if not value:
+                        continue
+                    event = {
+                        "type": "response.output_text.delta" if kind == "text" else "response.refusal.delta",
+                        "response_id": response_id, "item_id": item.get("id"),
+                        "output_index": index, "content_index": content_index, "delta": value,
+                    }
+                    if kind == "text" and part.get("annotations"):
+                        event["annotations"] = part["annotations"]
+                        if part["annotations"] == ["thought"]:
+                            # The SDK accepts the marker on deltas, but completed text requires citation objects.
+                            item["phase"] = "commentary"
+                            part["annotations"] = []
+                    yield _format_responses_sse_event(event)
+                    if kind == "refusal":
                         yield _format_responses_sse_event({
                             "type": "response.refusal.done", "response_id": response_id, "item_id": item.get("id"),
-                            "output_index": index, "content_index": content_index, "refusal": refusal,
+                            "output_index": index, "content_index": content_index, "refusal": value,
                         })
             yield _format_responses_sse_event(
                 {
@@ -534,20 +542,3 @@ def _restore_provider(request: Request, snapshot: tuple[object, object, object])
     from ...services.active_requests import update_active_request_from_state
 
     update_active_request_from_state(request)
-
-
-def _message_delta(item: dict) -> tuple[str, list | None]:
-    content = item.get("content")
-    if not isinstance(content, list):
-        return "", None
-    texts: list[str] = []
-    annotations = None
-    for part in content:
-        if not isinstance(part, dict) or part.get("type") != "output_text":
-            continue
-        text = part.get("text")
-        if isinstance(text, str) and text:
-            texts.append(text)
-        if annotations is None and isinstance(part.get("annotations"), list) and part["annotations"]:
-            annotations = part["annotations"]
-    return "".join(texts), annotations

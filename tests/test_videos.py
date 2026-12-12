@@ -518,6 +518,53 @@ def test_billing_in_unexpected_currency_is_logged(tmp_path, caplog):
     )
 
 
+@pytest.mark.parametrize('cost', [4, 0])
+def test_video_rejects_mismatched_billing_currency_even_with_usage_cost(tmp_path, caplog, cost):
+    async def scenario():
+        def handler(request):
+            if request.url.host == 'bettertoken.example':
+                return httpx.Response(422, json={'error': 'refused'})
+            return httpx.Response(200, json={
+                'id': 'job', 'status': 'completed', 'usage': {'cost': cost},
+                'billing': {'currency': 'USD', 'net_amount': 4, 'status': 'settled'},
+            })
+
+        async with video_client(tmp_path, handler) as (client, services, events):
+            result = (await client.post('/v1/videos', json=BODY)).json()
+            assert result['usage']['cost'] is None
+            assert result['billing']['currency'] == 'USD'
+            assert events == []
+            services.accounting_service.release.assert_awaited_once()
+
+    with caplog.at_level('WARNING', logger=videos.logger.name):
+        asyncio.run(scenario())
+    assert 'billed task' in caplog.text and 'USD' in caplog.text and 'RUB' in caplog.text
+
+
+def test_video_normalizes_completed_for_live_jobs_download_and_accounting(tmp_path):
+    async def scenario():
+        def handler(request):
+            if request.method == 'POST':
+                return httpx.Response(202, json={'id': 'job', 'status': 'queued'})
+            if request.url.path.endswith('/content'):
+                return httpx.Response(200, content=b'video')
+            return httpx.Response(200, json={'id': 'job', 'status': ' COMPLETED ', 'usage': {'cost': 0}})
+
+        async with video_client(tmp_path, handler) as (client, services, events):
+            task = (await client.post('/v1/videos', json=BODY)).json()
+            assert len(services.active_requests_registry.list_records()) == 1
+            result = (await client.get(task['polling_url'])).json()
+            assert result['status'] == 'completed' and result['usage']['cost'] == 0
+            assert services.active_requests_registry.list_records() == []
+            job = await services.video_jobs_db.get(task['id'], 'key:7')
+            assert job['status'] == 'completed'
+            assert (await client.get(task['content_url'])).content == b'video'
+            assert len(events) == 2
+            assert events[0].billing_fingerprint == events[1].billing_fingerprint
+
+    asyncio.run(scenario())
+
+
 def test_unsettled_billing_uses_reserved_amount():
     billing = {'currency': 'RUB', 'status': 'held', 'net_amount': '0', 'reserved_amount': '21.7'}
     assert video_cost({'billing': billing}, currency='RUB') == 21.7

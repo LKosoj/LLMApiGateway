@@ -1291,6 +1291,8 @@ def _translate_responses_request(responses_payload: dict) -> tuple[dict, str, li
 
     text_config = responses_payload.get("text")
     if isinstance(text_config, dict):
+        if "verbosity" in text_config:
+            openai_payload["verbosity"] = copy.deepcopy(text_config["verbosity"])
         text_format = text_config.get("format")
         if isinstance(text_format, dict) and text_format.get("type") not in (None, "text"):
             fmt = copy.deepcopy(text_format)

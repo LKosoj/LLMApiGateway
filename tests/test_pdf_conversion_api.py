@@ -5,6 +5,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
 from fastapi.testclient import TestClient
 
 import main
@@ -367,6 +368,21 @@ class PdfConversionApiTests(unittest.TestCase):
         fake_http_client.get.assert_awaited_once()
         self.assertEqual(fake_http_client.get.await_args.args[0], "https://converter.example/pdf/api/jobs/job-1")
         tokens_usage_db.insert_usage.assert_not_called()
+
+    def test_create_job_does_not_upload_again_after_lost_response(self):
+        with self._client(None) as (client, _dispatcher, http_client):
+            http_client.post.side_effect = httpx.ReadTimeout("response lost after upload")
+            with patch.object(pdf_api, "normalize_retry_settings", return_value=(3, 0)):
+                response = client.post(
+                    "/v1/pdf/jobs",
+                    files=[
+                        ("file", ("source.pdf", PDF_BYTES, "application/pdf")),
+                        ("model", (None, "gateway/pdf-converter")),
+                    ],
+                    headers={"Authorization": "Bearer test-gateway-key"},
+                )
+        self.assertEqual(response.status_code, 503)
+        http_client.post.assert_awaited_once()
 
     def test_pdf_create_job_without_usage_does_not_record_usage(self):
         downstream_payload = {

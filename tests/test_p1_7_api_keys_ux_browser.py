@@ -577,8 +577,11 @@ def test_create_finishes_after_modal_reopened(page: Page, server: str) -> None:
     page.locator('#fieldName').fill('first')
     page.locator('#saveKeyBtn').click()
     expect(page.locator('#saveKeyBtn')).to_be_disabled()
+    expect(page.locator('#fieldName')).to_be_disabled()
+    expect(page.locator('#fieldBudgetPeriod')).to_be_disabled()
     page.locator('#keyModal').press('Escape')
     page.locator('#createKeyBtn').click()
+    expect(page.locator('#fieldName')).to_be_enabled()
     page.locator('#fieldName').fill('second')
     page.evaluate('window.releaseCreate()')
     expect(page.locator('#fieldName')).to_have_value('second')
@@ -663,3 +666,33 @@ def test_failed_edit_after_modal_reopened_keeps_new_draft(page: Page, server: st
     expect(page.locator('#fieldName')).to_have_value('draft')
     expect(page.locator('tr[data-key-id="13"]')).to_contain_text('original')
     expect(page.locator('#modalErrorDetail')).not_to_be_visible()
+
+
+def test_save_error_restores_fields_without_enabling_previously_disabled_input(page: Page, server: str) -> None:
+    _setup_session(page, server)
+    page.route(f'{server}/v1/admin/api-keys**', lambda route: route.fulfill(
+        status=500 if route.request.method == 'POST' else 200,
+        json={'detail': 'failed'} if route.request.method == 'POST' else {'keys': []},
+    ))
+    page.route(f'{server}/v1/models', lambda route: route.fulfill(json={'data': []}))
+    page.goto(f'{server}/v1/ui/api-keys')
+    page.locator('#createKeyBtn').click()
+    page.locator('#fieldName').fill('draft')
+    page.locator('#fieldBudget').evaluate('(el) => { el.disabled = true; }')
+    page.locator('#saveKeyBtn').click()
+    expect(page.locator('#modalError')).to_be_visible()
+    expect(page.locator('#fieldName')).to_be_enabled()
+    expect(page.locator('#fieldBudget')).to_be_disabled()
+
+
+def test_mobile_sort_select_stays_in_sync_with_buttons(page: Page, server: str) -> None:
+    _setup_session(page, server)
+    page.route(f'{server}/v1/admin/api-keys**', lambda route: route.fulfill(json={'keys': []}))
+    page.goto(f'{server}/v1/ui/api-keys')
+    page.locator('#sortByCreated').click()
+    page.set_viewport_size({'width': 360, 'height': 800})
+    expect(page.locator('#sortByCreated')).to_be_hidden()
+    expect(page.locator('#keysSortSelect')).to_have_value('created:asc')
+    page.locator('#keysSortSelect').select_option('lastUsed:desc')
+    page.set_viewport_size({'width': 1280, 'height': 800})
+    expect(page.locator('#sortByLastUsed')).to_have_attribute('data-sort-direction', 'desc')

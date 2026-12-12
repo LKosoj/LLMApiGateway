@@ -256,6 +256,8 @@ def test_isolated_gateway_process_copies_env_and_uses_canonical_launch(
     captured_kwargs = captured["kwargs"]
     assert isinstance(captured_kwargs, dict)
     assert captured_kwargs["env"] is not inherited_env
+    captured_output = captured_kwargs.pop("stdout")
+    assert captured_output.closed
     assert captured["kwargs"] == {
         "env": {
             "GATEWAY_DB_DIR": str(expected_db_path),
@@ -263,7 +265,6 @@ def test_isolated_gateway_process_copies_env_and_uses_canonical_launch(
             "FREE_LLM_CATALOG_ENABLED": "false",
             "KEEP": "value",
         },
-        "stdout": subprocess.PIPE,
         "stderr": subprocess.STDOUT,
         "text": True,
     }
@@ -291,6 +292,17 @@ def test_isolated_gateway_process_cleans_up_when_body_raises(
             raise RuntimeError("fixture body failed")
 
     assert stopped == [proc]
+
+
+def test_isolated_gateway_process_keeps_large_startup_output_for_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    (tmp_path / 'main.py').write_text("print('x' * 1000000); print('startup diagnostic')")
+    monkeypatch.chdir(tmp_path)
+    with isolated_gateway_process(env={}, temp_path=tmp_path) as proc:
+        assert proc.wait(timeout=10) == 0
+        with pytest.raises(pytest.fail.Exception, match='startup diagnostic'):
+            wait_for_gateway('http://127.0.0.1:1', proc, retries=1, delay_seconds=0)
 
 
 def test_isolated_gateway_process_rejects_checkout_db_directory(
