@@ -161,6 +161,214 @@
         });
     }
 
+    function pythonLiteral(value, indent = 0) {
+        const pad = "    ".repeat(indent + 1);
+        const closePad = "    ".repeat(indent);
+        if (value === null || value === undefined) return "None";
+        if (value === true) return "True";
+        if (value === false) return "False";
+        if (typeof value === "number") return String(value);
+        if (typeof value === "string") return JSON.stringify(value);
+        if (Array.isArray(value)) {
+            if (value.length === 0) return "[]";
+            return `[\n${value.map((item) => `${pad}${pythonLiteral(item, indent + 1)},`).join("\n")}\n${closePad}]`;
+        }
+        const entries = Object.entries(value);
+        if (entries.length === 0) return "{}";
+        return `{\n${entries.map(([key, item]) => (
+            `${pad}${JSON.stringify(key)}: ${pythonLiteral(item, indent + 1)},`
+        )).join("\n")}\n${closePad}}`;
+    }
+
+    // Ключ шлюза в сниппеты не попадает никогда: вместо него плейсхолдер LLM_GATEWAY_API_KEY.
+    function buildCurlSnippet(descriptor) {
+        const url = `${window.location.origin}${descriptor.path}`;
+        const shellQuote = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
+        const lines = [`curl -N -X ${descriptor.method} ${shellQuote(url)}`];
+        lines.push('  -H "Authorization: Bearer $LLM_GATEWAY_API_KEY"');
+        Object.entries(descriptor.headers || {}).forEach(([name, value]) => {
+            lines.push(`  -H ${shellQuote(`${name}: ${value}`)}`);
+        });
+        if (descriptor.body !== undefined && descriptor.method !== "GET") {
+            lines.push(`  -d ${shellQuote(JSON.stringify(descriptor.body, null, 2))}`);
+        }
+        return lines.join(" \\\n");
+    }
+
+    function buildPythonSnippet(descriptor) {
+        const url = `${window.location.origin}${descriptor.path}`;
+        const headers = {...(descriptor.headers || {})};
+        const headerLines = Object.entries(headers)
+            .map(([name, value]) => `        ${JSON.stringify(name)}: ${JSON.stringify(value)},`);
+        const call = descriptor.method === "GET" ? "get" : "post";
+        const lines = [
+            "import os",
+            "",
+            "import requests",
+            "",
+            `response = requests.${call}(`,
+            `    ${JSON.stringify(url)},`,
+            "    headers={",
+            '        "Authorization": f"Bearer {os.environ[\'LLM_GATEWAY_API_KEY\']}",',
+            ...headerLines,
+            "    },",
+        ];
+        if (descriptor.body !== undefined && descriptor.method !== "GET") {
+            lines.push(`    json=${pythonLiteral(descriptor.body, 1)},`);
+        }
+        lines.push(")", "print(response.status_code)", "print(response.text)");
+        return lines.join("\n");
+    }
+
+    function ensureRequestInfoBox(kind) {
+        let box = document.querySelector(`[data-info-for="${kind}"]`);
+        if (box) return box;
+        const resultEl = document.querySelector(`[data-result-for="${kind}"]`);
+        if (!resultEl) return null;
+        box = document.createElement("div");
+        box.className = "playground-request-info";
+        box.dataset.infoFor = kind;
+        resultEl.before(box);
+        return box;
+    }
+
+    function infoSpan(key, values = {}) {
+        const span = document.createElement("span");
+        span.dataset.playgroundI18n = key;
+        span.dataset.playgroundI18nValues = JSON.stringify(values);
+        span.textContent = translate(key, values);
+        return span;
+    }
+
+    function infoLine(className, key, values) {
+        const line = document.createElement("div");
+        line.className = className;
+        line.appendChild(infoSpan(key, values));
+        return line;
+    }
+
+    async function copyText(text, notice) {
+        try {
+            await navigator.clipboard.writeText(text);
+            notice.replaceChildren(infoSpan("copy.done"));
+        } catch (error) {
+            console.error("Clipboard write failed:", error);
+            notice.replaceChildren(infoSpan("copy.failed"));
+        }
+    }
+
+    function renderAttempts(container, requestId, payload) {
+        const attempts = Array.isArray(payload && payload.attempts) ? payload.attempts : [];
+        container.replaceChildren();
+        container.dataset.state = "ready";
+        if (attempts.length === 0) {
+            container.appendChild(infoLine("route-line", "route.noData"));
+            return;
+        }
+        const winner = [...attempts].reverse().find((attempt) => attempt.success);
+        if (winner) {
+            container.appendChild(infoLine("route-line route-answered", "route.answered", {
+                provider: String(winner.provider ?? ""),
+                model: String(winner.model ?? ""),
+                gateway_model: String(winner.gateway_model ?? ""),
+            }));
+        } else {
+            container.appendChild(infoLine("route-line route-no-success", "route.noSuccess"));
+        }
+        container.appendChild(infoLine("route-line route-count", "route.attemptsCount", {count: attempts.length}));
+        const list = document.createElement("ol");
+        list.className = "route-attempts";
+        attempts.forEach((attempt) => {
+            const item = document.createElement("li");
+            const base = {
+                provider: String(attempt.provider ?? ""),
+                model: String(attempt.model ?? ""),
+                ms: Number(attempt.duration_ms) || 0,
+            };
+            item.appendChild(attempt.success
+                ? infoSpan("route.attemptOk", base)
+                : infoSpan("route.attemptFail", {...base, error: String(attempt.error_type || attempt.error_message || "error")}));
+            list.appendChild(item);
+        });
+        container.appendChild(list);
+    }
+
+    // Попытки пишутся в БД пакетом (WriteBatcher, ~0.5 с), поэтому сразу после ответа
+    // /attempts может вернуть 404. Повторяем только при 404, ограниченное число раз.
+    const ATTEMPTS_RETRIES = 3;
+    const ATTEMPTS_RETRY_DELAY_MS = 700;
+
+    async function fetchAttempts(requestId) {
+        const url = `/v1/api/requests/${encodeURIComponent(requestId)}/attempts`;
+        let response = await apiFetch(url);
+        for (let retry = 0; retry < ATTEMPTS_RETRIES && response.status === 404; retry += 1) {
+            await new Promise((resolve) => setTimeout(resolve, ATTEMPTS_RETRY_DELAY_MS));
+            response = await apiFetch(url);
+        }
+        return response;
+    }
+
+    async function loadRouteInfo(container, requestId) {
+        container.dataset.state = "loading";
+        container.replaceChildren(infoLine("route-line", "route.loading"));
+        try {
+            const response = await fetchAttempts(requestId);
+            if (response.status === 404) {
+                container.dataset.state = "empty";
+                container.replaceChildren(infoLine("route-line", "route.noData"));
+                return;
+            }
+            if (!response.ok) {
+                container.dataset.state = "error";
+                container.replaceChildren(infoLine("route-line", "route.loadFailed", {status: response.status}));
+                return;
+            }
+            renderAttempts(container, requestId, await response.json());
+        } catch (error) {
+            console.error("Failed to load request attempts:", error);
+            container.dataset.state = "error";
+            container.replaceChildren(infoLine("route-line", "route.loadFailed", {status: 0}));
+        }
+    }
+
+    // Показывает под запросом: кто реально ответил (по X-Request-ID) и кнопки копирования curl/Python.
+    function showRequestInfo(kind, descriptor, requestId) {
+        const box = ensureRequestInfoBox(kind);
+        if (!box) return;
+        box.hidden = false;
+        box.replaceChildren();
+
+        const route = document.createElement("div");
+        route.className = "playground-route";
+        route.dataset.routeFor = kind;
+        const routeTitle = document.createElement("strong");
+        routeTitle.appendChild(infoSpan("route.title"));
+        box.append(routeTitle, route);
+
+        const tools = document.createElement("div");
+        tools.className = "playground-copy-tools";
+        const notice = document.createElement("span");
+        notice.className = "playground-copy-notice";
+        notice.setAttribute("role", "status");
+        [["curl", buildCurlSnippet], ["python", buildPythonSnippet]].forEach(([name, build]) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "secondary-button";
+            button.dataset.copyKind = name;
+            button.appendChild(infoSpan(`copy.${name}`));
+            button.addEventListener("click", () => copyText(build(descriptor), notice));
+            tools.appendChild(button);
+        });
+        tools.appendChild(notice);
+        box.appendChild(tools);
+
+        if (requestId) {
+            void loadRouteInfo(route, requestId);
+        } else {
+            route.appendChild(infoLine("route-line", "route.noData"));
+        }
+    }
+
     function setupPlaygroundTabs() {
         const sectionTabList = SECTION_BUTTONS[0]?.closest('[role="tablist"]');
         const webTabList = WEB_TAB_BUTTONS[0]?.closest('[role="tablist"]');
@@ -1227,6 +1435,12 @@
                 body: JSON.stringify(body),
             };
             const response = await apiFetch(requestUrl, options);
+            showRequestInfo(kind, {
+                method: options.method,
+                path: requestUrl,
+                headers: isGet ? {} : {"Content-Type": "application/json"},
+                body: isGet ? undefined : body,
+            }, response.headers.get("X-Request-ID"));
             const text = await response.text();
             let payload;
             try {
@@ -1339,6 +1553,7 @@
             requestHeaders["X-LLMGateway-Provider"] = provider;
         }
 
+        let chatRequestId = null;
         try {
             const response = await apiFetch("/v1/chat/completions", {
                 method: "POST",
@@ -1346,6 +1561,7 @@
                 body: JSON.stringify(requestBody),
                 signal: controller.signal,
             });
+            chatRequestId = response.headers.get("X-Request-ID");
 
             if (isFusionModel) {
                 if (!response.ok) {
@@ -1409,6 +1625,12 @@
             button.disabled = false;
             if (streamControls) streamControls.hidden = true;
             activeChatAbortController = null;
+            showRequestInfo("chat", {
+                method: "POST",
+                path: "/v1/chat/completions",
+                headers: requestHeaders,
+                body: requestBody,
+            }, chatRequestId);
         }
     }
 

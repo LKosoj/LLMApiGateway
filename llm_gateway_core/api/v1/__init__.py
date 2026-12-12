@@ -17,8 +17,13 @@ from .free_llm_catalog import free_llm_catalog_router
 from . import admin_subscription_quotas
 from .admin_translator_debug import translator_debug_router
 from .admin_topology import router as admin_topology_router
+from .entity_cards import router as entity_cards_router
 from .admin_pricing import admin_pricing_router
 from .admin_rejections import admin_rejections_router
+from .admin_provider_limits import admin_provider_limits_router
+from .admin_jobs import admin_jobs_router
+from .provider_test import provider_test_router
+from .request_trace import request_trace_router
 
 # Aggregate all routers for v1
 router = APIRouter()
@@ -45,7 +50,12 @@ router.include_router(free_llm_catalog_router, prefix="", tags=["Free LLM Catalo
 router.include_router(admin_subscription_quotas.router, tags=["Admin Upstream Quotas"])
 router.include_router(translator_debug_router, prefix="", tags=["Translator Debugger V1"])
 router.include_router(admin_topology_router, prefix="", tags=["Topology V1"])
+router.include_router(entity_cards_router, prefix="", tags=["Entity Cards"])
 router.include_router(admin_pricing_router, tags=["Admin Pricing V1"])
 router.include_router(admin_rejections_router, tags=["Admin Rejections V1"])
+router.include_router(admin_provider_limits_router, tags=["Admin Provider Limits V1"])
+router.include_router(admin_jobs_router, tags=["Admin Jobs V1"])
+router.include_router(provider_test_router, tags=["Admin Provider Test V1"])
+router.include_router(request_trace_router, tags=["Request Trace V1"])
 
 # You could add other v1 routers here

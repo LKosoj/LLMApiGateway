@@ -25,6 +25,7 @@ from ...config.loader import (
     UpstreamQuotaConfig,
 )
 from ...config.schema_validation import validate_custom_headers
+from ...config.schemas import CircuitBreakerConfig
 from ...config.config_store import ConfigFile, ConfigSourceBundle
 from ...services.fallback_model_evals import FallbackModelEvalAlreadyRunning
 from ...services.openrouter_free_models import OpenRouterFreeModelsNotConfigured
@@ -135,6 +136,7 @@ class StructuredProviderItem(BaseModel):
     upstream_limits: UpstreamQuotaConfig | None = None
     switch_on_leading_ideograph: bool | None = None
     prompt_cache: Literal["auto", "off"] | None = None
+    circuit_breaker: CircuitBreakerConfig | None = None
     auth: dict[str, Any] | None = None
 
     @field_validator("name")
@@ -366,6 +368,8 @@ def _serialize_structured_providers(providers: list[StructuredProviderItem]) -> 
             provider_payload["switch_on_leading_ideograph"] = True
         if provider.prompt_cache is not None:
             provider_payload["prompt_cache"] = provider.prompt_cache
+        if provider.circuit_breaker is not None:
+            provider_payload["circuit_breaker"] = provider.circuit_breaker.model_dump()
         if provider.auth is not None:
             provider_payload["auth"] = provider.auth
         payload.append({provider.name: provider_payload})

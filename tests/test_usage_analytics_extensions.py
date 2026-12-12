@@ -457,3 +457,41 @@ def test_extract_request_fallback_depth_counts_failed_attempts() -> None:
     assert extract_request_fallback_depth(clean) == 0
     assert extract_request_fallback_depth(_fake_request()) is None
     assert extract_request_fallback_depth(None) is None
+
+
+# ── requests to models without a price ───────────────────────────────────────
+
+
+def test_dashboard_counts_cost_unavailable_requests_and_top_models(
+    source_db: TokensUsageDB,
+) -> None:
+    unpriced = replace(_usage(cost=0.0), cost_unavailable=True)
+    events = [
+        replace(_charge("evt-nocost-1", usage=unpriced), model="model-x"),
+        replace(_charge("evt-nocost-2", usage=unpriced), model="model-x"),
+        replace(_charge("evt-nocost-3", usage=unpriced, provider="provider-b"), model="model-y"),
+        _charge("evt-priced"),
+    ]
+    for event in events:
+        assert source_db.accept_accounting_event(event).status is SourceStatus.ACCEPTED
+
+    summary = _dashboard(source_db)["summary"]
+    assert summary["cost_unavailable_requests"] == 3
+    assert summary["cost_unavailable_models"] == [
+        {"provider": "provider-a", "model": "model-x", "requests": 2},
+        {"provider": "provider-b", "model": "model-y", "requests": 1},
+    ]
+    # Cost accounting itself is untouched by the counter.
+    assert summary["cost"] == pytest.approx(0.25)
+    # The count follows the same filters as the rest of the dashboard.
+    filtered = _dashboard(source_db, provider="provider-b")["summary"]
+    assert filtered["cost_unavailable_requests"] == 1
+
+
+def test_dashboard_cost_unavailable_is_zero_when_all_models_priced(
+    source_db: TokensUsageDB,
+) -> None:
+    assert source_db.accept_accounting_event(_charge("evt-ok")).status is SourceStatus.ACCEPTED
+    summary = _dashboard(source_db)["summary"]
+    assert summary["cost_unavailable_requests"] == 0
+    assert summary["cost_unavailable_models"] == []

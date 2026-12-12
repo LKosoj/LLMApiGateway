@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en" data-i18n-page="model-card">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title data-i18n="model_card:pageTitle">LLM Gateway - Model</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="stylesheet" href="/static/theme.css">
+    <link rel="stylesheet" href="/static/report.css">
+    <link rel="stylesheet" href="/static/entity-card.css">
+    <link rel="stylesheet" href="/static/shared-nav.css">
+    <script src="/static/theme.js"></script>
+</head>
+<body>
+    <div class="top-nav">
+        <div class="top-nav-content">
+            <nav class="gateway-nav-mount" data-gateway-nav hidden></nav>
+            <div class="gateway-nav-actions">
+                <label class="gateway-locale-label" for="localeSelect" data-i18n="common:languageLabel">Language</label>
+                <select id="localeSelect" class="gateway-locale-select" data-locale-select></select>
+                <button id="darkModeToggle" type="button" aria-label="Switch to dark mode" data-i18n-aria-label="common:theme.switchToDark" class="theme-toggle">
+                    <span class="icon-placeholder"></span>
+                </button>
+            </div>
+        </div>
+        <div class="gateway-locale-error" role="alert" data-locale-error hidden></div>
+    </div>
+
+    <main class="rp-page">
+        <div class="rp-head">
+            <div>
+                <h1 id="cardTitle" tabindex="-1"></h1>
+                <p data-i18n="model_card:intro">One gateway model: its chain of providers, which one goes first now and why, reliability and spend.</p>
+            </div>
+            <div class="rp-actions">
+                <span id="updatedAt" class="rp-updated" aria-live="polite"></span>
+                <select id="rangeSelect" class="rp-select" aria-label="Period" data-i18n-aria-label="model_card:rangeLabel">
+                    <option value="24h" data-i18n="model_card:ranges.24h">Last 24 hours</option>
+                    <option value="7d" data-i18n="model_card:ranges.7d">Last 7 days</option>
+                    <option value="30d" data-i18n="model_card:ranges.30d">Last 30 days</option>
+                </select>
+                <button id="refreshBtn" type="button" class="rp-btn" data-i18n="model_card:actions.refresh">Refresh</button>
+            </div>
+        </div>
+
+        <div id="messageArea" class="error-banner" hidden></div>
+        <pre id="messageDetail" data-i18n-raw-detail hidden></pre>
+
+        <div id="cardLinks" class="ec-links"></div>
+
+        <section class="rp-kpis">
+            <div class="rp-kpi" id="kpiRequests">
+                <div class="rp-kpi-label" data-i18n="model_card:kpis.requests">Requests</div>
+                <div class="rp-kpi-value" data-kpi-value>—</div>
+                <div class="rp-kpi-note" data-kpi-note></div>
+            </div>
+            <div class="rp-kpi" id="kpiErrors">
+                <div class="rp-kpi-label" data-i18n="model_card:kpis.errors">Failed attempts</div>
+                <div class="rp-kpi-value" data-kpi-value>—</div>
+                <div class="rp-kpi-note" data-kpi-note></div>
+            </div>
+            <div class="rp-kpi" id="kpiCost">
+                <div class="rp-kpi-label" data-i18n="model_card:kpis.cost">Spend</div>
+                <div class="rp-kpi-value" data-kpi-value>—</div>
+                <div class="rp-kpi-note" data-kpi-note></div>
+            </div>
+            <div class="rp-kpi" id="kpiDuration">
+                <div class="rp-kpi-label" data-i18n="model_card:kpis.duration">Average duration</div>
+                <div class="rp-kpi-value" data-kpi-value>—</div>
+                <div class="rp-kpi-note" data-kpi-note></div>
+            </div>
+        </section>
+
+        <section class="rp-panel">
+            <div class="rp-panel-head">
+                <h2 data-i18n="model_card:targets.heading">targets</h2>
+                <span class="rp-hint" data-i18n="model_card:targets.hint">hint</span>
+            </div>
+            <div class="rp-table-wrap">
+                <table class="rp-table">
+                    <thead>
+                        <tr>
+                            <th data-i18n="model_card:targets.columns.position">position</th>
+                            <th data-i18n="model_card:targets.columns.target">target</th>
+                            <th data-i18n="model_card:targets.columns.state">state</th>
+                            <th data-i18n="model_card:targets.columns.speed">speed</th>
+                            <th data-i18n="model_card:targets.columns.price">price</th>
+                            <th data-i18n="model_card:targets.columns.requests">requests</th>
+                            <th data-i18n="model_card:targets.columns.actions">actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="targetsBody"></tbody>
+                </table>
+            </div>
+            <div id="targetsEmpty" class="rp-empty" data-i18n="model_card:targets.empty" hidden>Empty.</div>
+        </section>
+        <section class="rp-panel" id="previewPanel" hidden>
+            <div class="rp-panel-head">
+                <h2 data-i18n="model_card:preview.heading">preview</h2>
+                <span class="rp-hint" data-i18n="model_card:preview.hint">hint</span>
+            </div>
+            <div id="previewBody" class="rp-panel-body"></div>
+        </section>
+        <section class="rp-panel">
+            <div class="rp-panel-head">
+                <h2 data-i18n="model_card:settings.heading">settings</h2>
+                <span class="rp-hint" data-i18n="model_card:settings.hint">hint</span>
+            </div>
+            <div id="settingsFacts" class="rp-facts"></div>
+        </section>
+        <section class="rp-panel" id="graphPanel" hidden>
+            <div class="rp-panel-head">
+                <h2 data-i18n="model_card:graph.heading">graph</h2>
+                <span class="rp-hint" data-i18n="model_card:graph.hint">hint</span>
+            </div>
+            <div id="graphMount" class="ec-graph" role="group" data-i18n-aria-label="model_card:graph.aria" aria-label="Topology of this model"></div>
+        </section>
+        <section class="rp-panel">
+            <div class="rp-panel-head">
+                <h2 data-i18n="model_card:upstream.heading">upstream</h2>
+                <span class="rp-hint" data-i18n="model_card:upstream.hint">hint</span>
+            </div>
+            <div class="rp-table-wrap">
+                <table class="rp-table">
+                    <thead>
+                        <tr>
+                            <th data-i18n="model_card:upstream.columns.target">target</th>
+                            <th data-i18n="model_card:upstream.columns.key">key</th>
+                            <th data-i18n="model_card:upstream.columns.attempts">attempts</th>
+                            <th data-i18n="model_card:upstream.columns.errors">errors</th>
+                            <th data-i18n="model_card:upstream.columns.success">success</th>
+                            <th data-i18n="model_card:upstream.columns.topError">topError</th>
+                            <th data-i18n="model_card:upstream.columns.duration">duration</th>
+                        </tr>
+                    </thead>
+                    <tbody id="upstreamBody"></tbody>
+                </table>
+            </div>
+            <div id="upstreamEmpty" class="rp-empty" data-i18n="model_card:upstream.empty" hidden>Empty.</div>
+        </section>
+    </main>
+
+    <div id="confirmOverlay" class="ec-overlay" hidden>
+        <div class="ec-modal">
+            <h2 id="confirmTitle" tabindex="-1"></h2>
+            <p id="confirmText"></p>
+            <div class="ec-modal-actions">
+                <button type="button" class="rp-btn" data-dialog-close data-i18n="model_card:confirm.cancel">Cancel</button>
+                <button id="confirmOk" type="button" class="rp-btn rp-btn-primary" data-i18n="model_card:confirm.ok">Confirm</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/vendor/ui-runtime.bundle.js"></script>
+    <script src="/static/shared-auth.js"></script>
+    <script src="/static/shared-nav.js"></script>
+    <script src="/static/report.js"></script>
+    <script src="/static/entity-card.js"></script>
+    <script src="/static/model-card.js"></script>
+</body>
+</html>

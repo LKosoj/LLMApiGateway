@@ -5,6 +5,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const PAUSES_ENDPOINT = '/v1/admin/upstream-pauses';
     const RESUME_ENDPOINT = '/v1/admin/upstream-pauses/resume';
     const HEALTH_RUN_ENDPOINT = '/v1/api/upstream-health/run';
+    const COOLDOWN_CLEAR_ENDPOINT = '/v1/admin/upstream-cooldowns/clear';
     const CHAINS_LIMIT = 10;
     const CHAINS_DEBOUNCE_MS = 250;
     const RANGE_SLOTS = {
@@ -21,7 +22,7 @@ document.addEventListener('DOMContentLoaded', () => {
         'read_timeout', 'connect_timeout', 'connect_error', 'context_overflow',
         'empty_completion', 'format_ignored', 'unparsed_tool_call_dialect',
         'upstream_provider_error', 'leading_ideograph', 'mixed_script_word',
-        'stream_probe_overflow', 'schema_mismatch',
+        'stream_probe_overflow', 'schema_mismatch', 'circuit_open',
     ]);
     const OPERATION_LABEL_KEYS = {
         chat: 'common:operations.chat',
@@ -79,6 +80,11 @@ document.addEventListener('DOMContentLoaded', () => {
         modelDetailClose: document.getElementById('modelDetailClose'),
         messageArea: document.getElementById('messageArea'),
         messageDetail: document.getElementById('messageDetail'),
+        drawerMount: document.getElementById('requestDrawerMount'),
+        confirmOverlay: document.getElementById('confirmOverlay'),
+        confirmTitle: document.getElementById('confirmTitle'),
+        confirmText: document.getElementById('confirmText'),
+        confirmOk: document.getElementById('confirmOk'),
     };
     const pageStatus = window.gatewayUi.createStatus(els.messageArea, {
         rawDetailElement: els.messageDetail,
@@ -104,6 +110,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let chainsDebounceTimer = null;
     let unsubscribeLocale = null;
     let stopped = false;
+    let requestDrawer = null;
 
     function formatNumber(value) {
         return i18n.formatNumber(numberValue(value));
@@ -272,6 +279,88 @@ document.addEventListener('DOMContentLoaded', () => {
         setDelta(els.kpiFailedAttempts, summary.errors, previous ? numberValue(previousSummary.errors) : null, true);
     }
 
+    function providerLink(provider) {
+        return window.gatewayLinks.link(
+            i18n.t('failures:links.provider'),
+            window.gatewayLinks.providerUrl(provider),
+            'rp-btn rp-btn-sm',
+        );
+    }
+
+    function hasOpenCircuit(row) {
+        return row.circuit_state === 'open' || row.circuit_state === 'half_open';
+    }
+
+    // Подтверждение действия в модальном окне: true только по кнопке «Подтвердить».
+    const confirmAction = (() => {
+        let resolveAnswer = null;
+        let confirmed = false;
+        let origin = null;
+        const dialog = window.gatewayUi.createDialog({
+            overlay: els.confirmOverlay,
+            dialog: els.confirmOverlay.querySelector('.ec-modal'),
+            inertRoots: Array.from(document.querySelectorAll('.top-nav, .rp-page, [data-gateway-nav-overlay]')),
+            labelledBy: 'confirmTitle',
+            openClass: 'visible',
+            restoreFocus: () => origin,
+            onClose: () => {
+                const answer = resolveAnswer;
+                resolveAnswer = null;
+                if (answer) answer(confirmed);
+            },
+        });
+        els.confirmOk.addEventListener('click', () => {
+            confirmed = true;
+            dialog.close('submit');
+        });
+        return (title, text) => {
+            confirmed = false;
+            origin = document.activeElement;
+            els.confirmTitle.textContent = title;
+            els.confirmText.textContent = text;
+            return new Promise((resolve) => {
+                resolveAnswer = resolve;
+                dialog.open();
+            });
+        };
+    })();
+
+    async function clearCooldown(row, button) {
+        const ok = await confirmAction(
+            i18n.t('failures:confirm.cooldownTitle'),
+            i18n.t('failures:confirm.cooldownText', { provider: row.provider, model: row.model }),
+        );
+        if (!ok) return;
+        button.disabled = true;
+        try {
+            await postJson(COOLDOWN_CLEAR_ENDPOINT, {
+                provider: row.provider,
+                key_fingerprint: row.upstream_key_fingerprint,
+                model: row.model || null,
+            });
+            await load();
+        } catch (error) {
+            button.disabled = false;
+            reportFailure(error);
+        }
+    }
+
+    async function resetCircuit(provider, button) {
+        const ok = await confirmAction(
+            i18n.t('failures:confirm.circuitTitle'),
+            i18n.t('failures:confirm.circuitText', { provider }),
+        );
+        if (!ok) return;
+        button.disabled = true;
+        try {
+            await postJson(`/v1/admin/providers/${encodeURIComponent(provider)}/circuit/reset`, {});
+            await load();
+        } catch (error) {
+            button.disabled = false;
+            reportFailure(error);
+        }
+    }
+
     function resumeButton(pause) {
         const button = el('button', 'rp-btn rp-btn-sm', i18n.t('failures:actions.resume'));
         button.type = 'button';
@@ -331,7 +420,21 @@ document.addEventListener('DOMContentLoaded', () => {
                     cardButton(i18n.t('failures:actions.checkNow'), (button) => void checkTarget(row, button)),
                     cardButton(i18n.t('failures:actions.pause'), () => openPauseForm(row)),
                 );
+                if (kind === 'cooldown') {
+                    actions.appendChild(cardButton(
+                        i18n.t('failures:actions.clearCooldown'),
+                        (button) => void clearCooldown(row, button),
+                    ));
+                }
+                if (hasOpenCircuit(row)) {
+                    meta.appendChild(badge(i18n.t('failures:down.circuitOpen'), 'bad'));
+                    actions.appendChild(cardButton(
+                        i18n.t('failures:actions.resetCircuit'),
+                        (button) => void resetCircuit(row.provider, button),
+                    ));
+                }
             }
+            actions.appendChild(providerLink(row.provider));
             return card;
         }));
     }
@@ -467,6 +570,19 @@ document.addEventListener('DOMContentLoaded', () => {
             const targetCell = el('div');
             targetCell.appendChild(open);
             if (row.operation) targetCell.appendChild(el('div', 'rp-muted', operationLabel(row.operation)));
+            const rowActions = el('div', 'rp-muted');
+            rowActions.setAttribute('data-row-actions', '');
+            rowActions.appendChild(window.gatewayLinks.link(
+                i18n.t('failures:links.provider'),
+                window.gatewayLinks.providerUrl(row.provider),
+            ));
+            if (row.top_error_type === 'circuit_open') {
+                rowActions.appendChild(cardButton(
+                    i18n.t('failures:actions.resetCircuit'),
+                    (button) => void resetCircuit(row.provider, button),
+                ));
+            }
+            targetCell.appendChild(rowActions);
             const tr = document.createElement('tr');
             tr.append(
                 headCell(targetCell),
@@ -509,6 +625,37 @@ document.addEventListener('DOMContentLoaded', () => {
         return chain;
     }
 
+    function buildChainDrawerBody(record) {
+        const RD = window.RequestDrawer;
+        const na = () => i18n.t('failures:values.notAvailable');
+        const section = RD.createSection(null);
+        section.appendChild(RD.createField(
+            i18n.t('failures:drawer.fields.requestId'),
+            record.request_id
+                ? RD.createCopyableValue(String(record.request_id), i18n.t('common:actions.copy'), i18n.t('common:actions.copied'))
+                : na(),
+        ));
+        section.appendChild(RD.createField(
+            i18n.t('failures:drawer.fields.outcome'),
+            RD.createStatusPill(
+                i18n.t(record.success ? 'failures:chains.rescuedBadge' : 'failures:chains.notRescuedBadge'),
+                record.success ? 'success' : 'rejected',
+            ),
+        ));
+        section.appendChild(RD.createField(
+            i18n.t('failures:drawer.fields.time'),
+            i18n.formatDate(new Date(record.timestamp), { dateStyle: 'medium', timeStyle: 'medium' }),
+        ));
+        section.appendChild(RD.createField(i18n.t('failures:drawer.fields.requestedModel'), record.gateway_model || na()));
+        section.appendChild(RD.createField(i18n.t('failures:drawer.fields.operation'), operationLabel(record.operation || 'chat')));
+        section.appendChild(RD.createField(i18n.t('failures:drawer.fields.client'), record.x_title || na()));
+        section.appendChild(RD.createField(i18n.t('failures:drawer.fields.duration'), formatSeconds(record.total_duration_ms)));
+        const frag = document.createDocumentFragment();
+        frag.appendChild(section);
+        frag.appendChild(window.RequestAttempts.createSection({ apiFetch, requestId: record.request_id, i18n }));
+        return frag;
+    }
+
     function chainsUrl() {
         const params = new URLSearchParams({
             limit: String(CHAINS_LIMIT),
@@ -548,6 +695,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 cell(i18n.t('failures:chains.columns.requested'), requested),
                 cell(i18n.t('failures:chains.columns.chain'), chainHops(record.attempts || [])),
             );
+            tr.dataset.clickable = 'true';
+            tr.dataset.requestId = String(record.request_id || '');
+            tr.tabIndex = 0;
+            tr.setAttribute('role', 'button');
+            tr.setAttribute('aria-label', i18n.t('failures:chains.openRequest', { requestId: record.request_id }));
+            const open = () => requestDrawer.open(buildChainDrawerBody(record));
+            tr.addEventListener('click', open);
+            tr.addEventListener('keydown', (event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    open();
+                }
+            });
             return tr;
         }));
         const total = numberValue(data.chainsTotal);
@@ -898,8 +1058,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
     Promise.all([bootstrapRoleUI(), i18n.ready]).then(() => {
         if (stopped) return;
+        requestDrawer = window.RequestDrawer.create({
+            mount: els.drawerMount,
+            titleId: 'failuresRequestDrawerTitle',
+            heading: i18n.t('failures:drawer.heading'),
+            closeLabel: i18n.t('failures:drawer.close'),
+            inertRoots: Array.from(document.querySelectorAll('.top-nav, .rp-page, [data-gateway-nav-overlay]')),
+        });
         unsubscribeLocale = i18n.subscribe(() => {
             pageStatus.rerender();
+            requestDrawer.setChrome(i18n.t('failures:drawer.heading'), i18n.t('failures:drawer.close'));
             render();
         });
         renderCheckButton();

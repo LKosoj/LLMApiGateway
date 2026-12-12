@@ -714,7 +714,7 @@ export function registerFallback(ctx) {
         );
 
         const strategySelect = ctx.createSelect('strategy-select');
-        for (const strategy of ['ordered', 'fastest', 'cheapest']) {
+        for (const strategy of ['ordered', 'fastest', 'cheapest', 'lkgp', 'p2c', 'least-used']) {
             const option = document.createElement('option');
             option.value = strategy;
             ctx.bindLocalizedText(option, `editor:strategy.${strategy}`);

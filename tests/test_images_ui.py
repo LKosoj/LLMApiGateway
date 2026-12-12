@@ -66,7 +66,7 @@ def test_images_tab_is_visible(page: Page, server):
 
     images_tab = page.locator('[data-entity-target="images"]')
     expect(images_tab).to_be_visible()
-    expect(images_tab).to_have_text("Images")
+    expect(images_tab).to_have_text("Images & Video")
 
 
 def test_create_and_save_image_generation_and_edit_routes(page: Page, server):

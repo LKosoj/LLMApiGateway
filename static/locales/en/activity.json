@@ -29,8 +29,7 @@
     "exporting": "Exporting…"
   },
   "serverError": {
-    "title": "No data source for 5xx",
-    "reason": "The gateway does not currently persist a journal of upstream 5xx errors, so this view cannot be populated."
+    "empty": "No unrescued requests match the current filters."
   },
   "loading": "Loading activity…",
   "table": {
@@ -43,7 +42,11 @@
     "status": "Status",
     "latency": "Latency",
     "cost": "Cost",
-    "empty": "No activity matches the current filters."
+    "empty": "No activity matches the current filters.",
+    "requestedModel": "Requested model",
+    "attempts": "Attempts",
+    "lastError": "Last error",
+    "totalDuration": "Total time"
   },
   "pagination": {
     "newer": "← Newer",
@@ -73,20 +76,27 @@
       "endpoint": "Endpoint",
       "clientIp": "Client IP",
       "xTitle": "X-Title",
-      "reason": "Reason"
+      "reason": "Reason",
+      "reasoningTokens": "Reasoning tokens",
+      "cachedTokens": "Cached tokens",
+      "estimated": "Tokens",
+      "fallbackDepth": "Fallback depth",
+      "clientUserAgent": "Client User-Agent",
+      "attempts": "Attempts",
+      "lastError": "Last error"
     },
-    "timeline": {
-      "heading": "Fallback timeline",
-      "unavailable": "The gateway does not currently persist a per-request fallback attempt log, so this timeline cannot be populated."
-    }
+    "estimatedYes": "estimated (provider returned no usage)",
+    "fallbackDepthValue": "{depth} (from attempt {attempt})"
   },
   "status": {
     "running": "Running",
+    "failed": "Failed (not rescued)",
     "success": "Success"
   },
   "row": {
     "openUsage": "Open request {requestId} details",
-    "openRejection": "Open rejection {requestId} details"
+    "openRejection": "Open rejection {requestId} details",
+    "fromAttempt": "from attempt {value}"
   },
   "values": {
     "notAvailable": "N/A"
@@ -97,5 +107,12 @@
   },
   "errors": {
     "invalidResponse": "The activity response has an invalid format."
+  },
+  "totals": {
+    "count": "Requests",
+    "promptTokens": "Prompt tokens",
+    "completionTokens": "Completion tokens",
+    "cost": "Cost",
+    "avgDuration": "Average duration"
   }
 }

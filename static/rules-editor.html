@@ -510,6 +510,17 @@
         </div>
     </div>
 
+    <div id="providerTestConfirmOverlay" class="provider-test-modal-overlay" hidden>
+        <div class="provider-test-modal modal">
+            <h2 id="providerTestConfirmTitle" data-i18n="editor:providerTest.confirmTitle">Send a real request?</h2>
+            <p data-i18n="editor:providerTest.confirmText">A real request will be sent to the provider. Tokens are spent.</p>
+            <div class="provider-test-modal-actions">
+                <button type="button" class="secondary-button" data-dialog-close="cancel" data-i18n="editor:providerTest.confirmCancel">Cancel</button>
+                <button type="button" id="providerTestConfirmButton" data-i18n="editor:providerTest.confirmSend">Send request</button>
+            </div>
+        </div>
+    </div>
+
     <script src="/static/vendor/ui-runtime.bundle.js"></script>
     <script src="/static/shared-auth.js"></script>
     <script src="/static/shared-nav.js"></script>

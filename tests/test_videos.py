@@ -17,7 +17,7 @@ from llm_gateway_core.api.v1.rules_editor import (
     _build_structured_operation_rules_response,
     _serialize_structured_operation_rules,
 )
-from llm_gateway_core.api.v1.video_adapters import VideoRequest, build_video_payload, video_cost
+from llm_gateway_core.api.v1.video_adapters import HAPPYWAN_MODEL, VideoRequest, build_video_payload, video_cost
 from llm_gateway_core.config.loader import ConfigLoader, ProviderDetails
 from llm_gateway_core.config.schemas import ModelsOperationConfig
 from llm_gateway_core.db.api_keys_db import ApiKeysDB
@@ -570,3 +570,132 @@ def test_minimax_h3_resolutions_pass_validation_and_bettertoken_payload(resoluti
     assert payload['model'] == 'MiniMax-H3'
     assert payload['output']['resolution'] == resolution
     assert 'audio' not in payload
+
+
+HAPPYWAN_ROUTES = [
+    dict(provider='bettertoken', model='happywan', target_path='/videos', request_format='bettertoken_videos'),
+]
+HAPPYWAN_RULES = {'videos_generations': {HAPPYWAN_MODEL: {'routes': HAPPYWAN_ROUTES}}}
+
+
+def _happywan_payload(**fields):
+    body = VideoRequest(model=HAPPYWAN_MODEL, prompt='cat walking', **fields)
+    return build_video_payload(body, 'happywan', 'bettertoken_videos')
+
+
+def test_happywan_bettertoken_payload_t2v():
+    payload = _happywan_payload(duration=45, resolution='1080p', aspect_ratio='16:9')
+    assert payload['model'] == 'happywan'
+    assert payload['operation'] == 'text_to_video'
+    assert payload['audio'] == {'mode': 'on'}
+    assert payload['duration'] == {'mode': 'fixed', 'seconds': 45}
+    assert payload['output'] == {'format': 'mp4', 'resolution': '1080p', 'aspect_ratio': '16:9'}
+    for key in ('seed', 'provider_options', 'watermark', 'media'):
+        assert key not in payload
+
+
+def test_happywan_adaptive_aspect_ratio_and_frame_roles():
+    last_frame = {**FIRST_FRAME, 'frame_type': 'last_frame'}
+    payload = _happywan_payload(duration=5, aspect_ratio='adaptive', frame_images=[FIRST_FRAME, last_frame])
+    assert payload['operation'] == 'image_to_video'
+    assert [item['role'] for item in payload['media']] == ['first_frame', 'last_frame']
+    assert payload['output']['aspect_ratio'] == 'adaptive'
+
+
+def test_happywan_reference_roles():
+    image = {'type': 'image_url', 'image_url': {'url': 'https://example.com/a.jpg'}}
+    audio = {'type': 'audio_url', 'audio_url': {'url': 'data:audio/mpeg;base64,AAAA'}}
+    payload = _happywan_payload(duration=5, input_references=[image, image, audio])
+    assert payload['operation'] == 'reference_to_video'
+    assert [item['role'] for item in payload['media']] == ['reference_image', 'reference_image', 'reference_audio']
+    assert payload['media'][2]['source'] == 'data:audio/mpeg;base64,AAAA'
+
+
+@pytest.mark.parametrize('duration, valid', [(1, False), (3, False), (4, True), (45, True), (46, False)])
+def test_happywan_duration_bounds(duration, valid):
+    if valid:
+        assert VideoRequest(model=HAPPYWAN_MODEL, prompt='x', duration=duration).duration == duration
+    else:
+        with pytest.raises(ValidationError):
+            VideoRequest(model=HAPPYWAN_MODEL, prompt='x', duration=duration)
+
+
+@pytest.mark.parametrize('model', ['llmgateway/wan3.0', 'llmgateway/minimax-h3'])
+def test_other_models_keep_duration_limit_and_reject_adaptive(model):
+    for duration in (2, 30):
+        assert VideoRequest(model=model, prompt='x', duration=duration).duration == duration
+    with pytest.raises(ValidationError):
+        VideoRequest(model=model, prompt='x', duration=31)
+    with pytest.raises(ValidationError):
+        VideoRequest(model=model, prompt='x', aspect_ratio='adaptive')
+
+
+@pytest.mark.parametrize('fields', [
+    {'seed': 1},
+    {'provider_options': {'alibaba': {'prompt_extend': False}}},
+    {'generate_audio': False},
+])
+def test_happywan_rejects_unsupported_fields(fields):
+    with pytest.raises(ValidationError):
+        VideoRequest(model=HAPPYWAN_MODEL, prompt='x', **fields)
+    # у других моделей те же поля по-прежнему проходят
+    body = VideoRequest(model=MODEL, prompt='x', **fields)
+    payload = build_video_payload(body, 'wan3.0-video', 'bettertoken_videos')
+    assert payload['model'] == 'wan3.0-video'
+
+
+def test_happywan_route_end_to_end(tmp_path):
+    models = {}
+    _add_gateway_operation_models(models, HAPPYWAN_RULES)
+    assert models[HAPPYWAN_MODEL]['type'] == 'video'
+
+    async def scenario():
+        def handler(request):
+            assert request.url.host == 'bettertoken.example'
+            if request.method == 'POST':
+                assert request.url.path == '/v1/videos'
+                assert request.headers['Idempotency-Key']
+                payload = json.loads(request.content)
+                assert payload['model'] == 'happywan'
+                assert payload['audio'] == {'mode': 'on'}
+                return httpx.Response(202, json={'id': 'hw-job', 'status': 'pending'})
+            if request.url.path == '/v1/videos/hw-job':
+                return httpx.Response(200, json={'id': 'hw-job', 'status': 'completed'})
+            assert request.url.path == '/v1/videos/hw-job/content'
+            return httpx.Response(200, content=b'video-bytes', headers={'content-type': 'video/mp4'})
+
+        async with video_client(tmp_path, handler, rules=HAPPYWAN_RULES) as (client, _, _):
+            created = await client.post('/v1/videos', json=dict(model=HAPPYWAN_MODEL, prompt='cat', duration=10))
+            assert created.status_code == 202, created.text
+            task = created.json()
+            assert task['model'] == HAPPYWAN_MODEL
+            status = await client.get(task['polling_url'])
+            assert status.json()['status'] == 'completed'
+            content = await client.get(task['content_url'])
+            assert content.content == b'video-bytes'
+
+    asyncio.run(scenario())
+
+
+def test_happywan_provider_422_is_passed_through_without_fallback(tmp_path):
+    async def scenario():
+        calls = []
+
+        def handler(request):
+            calls.append(request)
+            return httpx.Response(422, json={'error': {'code': 'media_role', 'message': 'mixed media roles'}})
+
+        image = {'type': 'image_url', 'image_url': {'url': 'https://example.com/a.jpg'}}
+        body = dict(
+            model=HAPPYWAN_MODEL, prompt='cat', duration=5,
+            frame_images=[FIRST_FRAME], input_references=[image],
+        )
+        async with video_client(tmp_path, handler, rules=HAPPYWAN_RULES) as (client, services, _events):
+            response = await client.post('/v1/videos', json=body)
+            assert response.status_code == 422
+            assert len(calls) == 1
+            insert = services.fallback_events_db.insert_event
+            assert insert.call_count == 1
+            assert 'code=media_role' in insert.call_args.kwargs['error_message']
+
+    asyncio.run(scenario())

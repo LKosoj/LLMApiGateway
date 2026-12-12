@@ -733,3 +733,26 @@ body.dark-mode .playground-result pre.raw-json {
     text-align: left;
     border-bottom: 1px solid var(--border);
 }
+
+.playground-request-info {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.playground-request-info[hidden] {
+    display: none;
+}
+
+.playground-request-info .route-attempts {
+    margin: 0;
+    padding-left: 20px;
+}
+
+.playground-copy-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}

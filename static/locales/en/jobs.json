@@ -1,0 +1,52 @@
+{
+  "pageTitle": "LLM Gateway - Background jobs",
+  "heading": "Background jobs",
+  "intro": "Video and PDF jobs the gateway has accepted and the state of deep research runs.",
+  "actions": {
+    "refresh": "Refresh"
+  },
+  "updated": "Updated {time}",
+  "deepResearch": {
+    "label": "Deep research",
+    "value": "{active} of {capacity}",
+    "note": "runs in progress now · the gateway keeps no run history"
+  },
+  "list": {
+    "heading": "Video and PDF jobs",
+    "hint": "shown: {count}",
+    "hintTruncated": "showing the latest {count}, older ones are hidden",
+    "empty": "No jobs yet.",
+    "note": "The status is the provider's answer from the client's latest poll of the job, and “Updated” is the time of that poll. The gateway does not poll providers itself: if the client stops asking about a job, its status stays at the last known one. “Unknown” means the client has never received a status for the job (or the job was created before this field existed)."
+  },
+  "filters": {
+    "type": "Job type",
+    "status": "Status",
+    "allTypes": "All types",
+    "allStatuses": "All statuses"
+  },
+  "types": {
+    "video": "Video",
+    "pdf": "PDF"
+  },
+  "statuses": {
+    "running": "Running",
+    "completed": "Completed",
+    "failed": "Failed",
+    "unknown": "Unknown"
+  },
+  "columns": {
+    "id": "Job",
+    "type": "Type · provider",
+    "model": "Gateway model",
+    "owner": "Owner",
+    "status": "Status",
+    "created": "Created",
+    "updated": "Updated"
+  },
+  "owner": {
+    "master": "master key"
+  },
+  "values": {
+    "notAvailable": "—"
+  }
+}

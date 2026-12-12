@@ -3,6 +3,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const USAGE_RECORDS_ENDPOINT = '/v1/api/usage-records';
     const REJECTIONS_ENDPOINT = '/v1/admin/rejections';
+    const FAILED_ENDPOINT = '/v1/api/failed-requests';
     const EXPORT_MAX_ROWS = 5000;
     const EXPORT_PAGE_SIZE = 100;
     const { apiFetch, bootstrapRoleUI } = window.gatewayAuth;
@@ -26,10 +27,12 @@ document.addEventListener('DOMContentLoaded', () => {
         refresh: document.getElementById('refreshBtn'),
         meta: document.getElementById('actMetaText'),
         staleBadge: document.getElementById('actStaleBadge'),
-        serverErrorEmpty: document.getElementById('serverErrorEmpty'),
-        listing: document.getElementById('actListing'),
+        totals: document.getElementById('actTotals'),
+        failedTable: document.getElementById('failedTable'),
+        failedTbody: document.getElementById('failedTableBody'),
         tableWrap: document.querySelector('.act-table-wrap'),
         tbody: document.getElementById('actTableBody'),
+        usageTable: document.querySelector('.act-table'),
         prev: document.getElementById('prevPageBtn'),
         next: document.getElementById('nextPageBtn'),
         pageInfo: document.getElementById('pageInfo'),
@@ -215,7 +218,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ) {
                 return null;
             }
-            return { items: parsed.items, total: parsed.total, loadedAt: parsed.loadedAt, mode };
+            return { items: parsed.items, total: parsed.total, totals: parsed.totals || null, loadedAt: parsed.loadedAt, mode };
         } catch (error) {
             return null;
         }
@@ -260,6 +263,25 @@ document.addEventListener('DOMContentLoaded', () => {
             cost: record.cost,
             raw: record,
         };
+    }
+
+    function normalizeFailedItem(item) {
+        return {
+            kind: 'failed',
+            timestamp: item.last_timestamp,
+            request_id: item.request_id,
+            api_key_id: item.api_key_id,
+            operation: item.operation,
+            model: item.gateway_model,
+            provider: null,
+            duration_ms: item.total_duration_ms,
+            raw: item,
+        };
+    }
+
+    function fromAttemptNumber(item) {
+        const depth = Number(item.raw && item.raw.fallback_depth);
+        return Number.isInteger(depth) && depth > 0 ? depth + 1 : null;
     }
 
     function normalizeRejectionItem(item) {
@@ -341,6 +363,64 @@ document.addEventListener('DOMContentLoaded', () => {
         return cell;
     }
 
+    function createClickableRow(item) {
+        const row = document.createElement('tr');
+        row.dataset.clickable = 'true';
+        row.tabIndex = 0;
+        row.setAttribute('role', 'button');
+        row.dataset.requestId = item.request_id != null ? String(item.request_id) : '';
+        const rowLabelKey = item.kind === 'rejection'
+            ? 'activity:row.openRejection'
+            : 'activity:row.openUsage';
+        row.setAttribute('aria-label', i18n.t(rowLabelKey, {
+            requestId: item.request_id || i18n.t('activity:values.notAvailable'),
+        }));
+        row.addEventListener('click', () => openDrawer(item));
+        row.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                openDrawer(item);
+            }
+        });
+        return row;
+    }
+
+    function lastErrorText(raw) {
+        return [raw.last_error_type, raw.last_error_message].filter(Boolean).join(': ')
+            || i18n.t('activity:values.notAvailable');
+    }
+
+    function renderFailedRows(items) {
+        if (items.length === 0) {
+            const row = document.createElement('tr');
+            const cell = createCell(i18n.t('activity:serverError.empty'), 'act-empty-cell');
+            cell.colSpan = window.gatewayAuth.state === 'master' ? 8 : 7;
+            row.appendChild(cell);
+            els.failedTbody.replaceChildren(row);
+            return;
+        }
+        const rows = items.map((item) => {
+            const row = createClickableRow(item);
+            row.appendChild(createCell(formatTime(item.timestamp)));
+            row.appendChild(createRequestIdCell(item));
+            const keyCell = createCell(item.api_key_id == null ? '—' : `#${item.api_key_id}`);
+            keyCell.dataset.masterOnly = '';
+            keyCell.hidden = true;
+            row.appendChild(keyCell);
+            row.appendChild(createCell(String(item.operation || i18n.t('activity:values.notAvailable'))));
+            const modelCell = createCell(String(item.model || i18n.t('activity:values.notAvailable')));
+            modelCell.lang = 'und';
+            modelCell.dir = 'auto';
+            row.appendChild(modelCell);
+            row.appendChild(createCell(i18n.formatNumber(item.raw.attempts)));
+            row.appendChild(createCell(lastErrorText(item.raw)));
+            row.appendChild(createCell(formatDuration(item.duration_ms)));
+            return row;
+        });
+        els.failedTbody.replaceChildren(...rows);
+        window.gatewayUi.applyRoleVisibility(els.failedTbody, window.gatewayAuth.state);
+    }
+
     function renderRows(items) {
         if (items.length === 0) {
             const row = document.createElement('tr');
@@ -352,24 +432,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const rows = items.map((item) => {
-            const row = document.createElement('tr');
-            row.dataset.clickable = 'true';
-            row.tabIndex = 0;
-            row.setAttribute('role', 'button');
-            row.dataset.requestId = item.request_id != null ? String(item.request_id) : '';
-            const rowLabelKey = item.kind === 'rejection'
-                ? 'activity:row.openRejection'
-                : 'activity:row.openUsage';
-            row.setAttribute('aria-label', i18n.t(rowLabelKey, {
-                requestId: item.request_id || i18n.t('activity:values.notAvailable'),
-            }));
-            row.addEventListener('click', () => openDrawer(item));
-            row.addEventListener('keydown', (event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    openDrawer(item);
-                }
-            });
+            const row = createClickableRow(item);
 
             row.appendChild(createCell(formatTime(item.timestamp)));
             row.appendChild(createRequestIdCell(item));
@@ -382,6 +445,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const modelCell = createCell(String(item.model || i18n.t('activity:values.notAvailable')));
             modelCell.lang = 'und';
             modelCell.dir = 'auto';
+            const attemptNumber = item.kind === 'usage' ? fromAttemptNumber(item) : null;
+            if (attemptNumber) {
+                const mark = document.createElement('span');
+                mark.className = 'act-attempt-mark';
+                mark.textContent = i18n.t('activity:row.fromAttempt', { value: attemptNumber });
+                modelCell.appendChild(mark);
+            }
             row.appendChild(modelCell);
 
             row.appendChild(createCell(String(item.provider || i18n.t('activity:values.notAvailable'))));
@@ -408,10 +478,43 @@ document.addEventListener('DOMContentLoaded', () => {
         els.next.disabled = end >= total;
     }
 
+    function renderTotals(totals) {
+        if (!totals) {
+            els.totals.hidden = true;
+            els.totals.replaceChildren();
+            return;
+        }
+        const parts = [
+            ['count', i18n.formatNumber(totals.count)],
+            ['promptTokens', i18n.formatNumber(totals.prompt_tokens)],
+            ['completionTokens', i18n.formatNumber(totals.completion_tokens)],
+            ['cost', formatMoney(totals.cost)],
+            ['avgDuration', totals.avg_duration_ms == null ? i18n.t('activity:values.notAvailable') : formatDuration(totals.avg_duration_ms)],
+        ].map(([key, value]) => {
+            const span = document.createElement('span');
+            span.dataset.total = key;
+            const strong = document.createElement('strong');
+            strong.textContent = value;
+            span.append(`${i18n.t(`activity:totals.${key}`)}: `, strong);
+            return span;
+        });
+        els.totals.replaceChildren(...parts);
+        els.totals.hidden = false;
+    }
+
+    function applyModeLayout(mode) {
+        const failed = mode === 'server_error';
+        els.usageTable.hidden = failed;
+        els.failedTable.hidden = !failed;
+    }
+
     function renderSnapshot() {
         if (snapshot === null) return;
         const visible = visibleItemsForSnapshot(snapshot);
-        renderRows(visible);
+        applyModeLayout(snapshot.mode);
+        if (snapshot.mode === 'server_error') renderFailedRows(visible);
+        else renderRows(visible);
+        renderTotals(snapshot.mode === 'usage' ? snapshot.totals : null);
         renderPagination(snapshot.items.length, snapshot.total);
         els.meta.textContent = i18n.t('activity:summary', {
             visible: i18n.formatNumber(visible.length),
@@ -429,6 +532,9 @@ document.addEventListener('DOMContentLoaded', () => {
     function drawerStatusInfo(item) {
         if (item.kind === 'rejection') {
             return { text: String(item.status_code ?? i18n.t('activity:values.notAvailable')), tone: 'rejected' };
+        }
+        if (item.kind === 'failed') {
+            return { text: i18n.t('activity:status.failed'), tone: 'rejected' };
         }
         if (item.running) {
             return { text: i18n.t('activity:status.running'), tone: 'running' };
@@ -464,7 +570,13 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
 
-        if (item.kind === 'usage') {
+        if (item.kind === 'failed') {
+            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.operation'), String(item.operation || na())));
+            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.requestedModel'), String(item.model || na())));
+            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.attempts'), i18n.formatNumber(item.raw.attempts)));
+            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.lastError'), lastErrorText(item.raw)));
+            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.duration'), formatDuration(item.duration_ms)));
+        } else if (item.kind === 'usage') {
             section.appendChild(RD.createField(i18n.t('activity:drawer.fields.operation'), String(item.operation || na())));
             section.appendChild(RD.createField(i18n.t('activity:drawer.fields.requestedModel'), String(item.raw.gateway_model || na())));
             section.appendChild(RD.createField(i18n.t('activity:drawer.fields.provider'), String(item.provider || na())));
@@ -479,8 +591,31 @@ document.addEventListener('DOMContentLoaded', () => {
                 item.raw.completion_tokens != null ? i18n.formatNumber(item.raw.completion_tokens) : na(),
             ));
             section.appendChild(RD.createField(i18n.t('activity:drawer.fields.cost'), formatMoney(item.cost)));
-            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.ttft'), na()));
+            const raw = item.raw;
+            const count = (value) => (value != null ? i18n.formatNumber(value) : na());
+            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.reasoningTokens'), count(raw.reasoning_tokens)));
+            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.cachedTokens'), count(raw.cached_tokens)));
+            if (raw.is_estimated) {
+                section.appendChild(RD.createField(i18n.t('activity:drawer.fields.estimated'), i18n.t('activity:drawer.estimatedYes')));
+            }
+            section.appendChild(RD.createField(
+                i18n.t('activity:drawer.fields.ttft'),
+                raw.ttft_ms != null ? formatDuration(raw.ttft_ms) : na(),
+            ));
             section.appendChild(RD.createField(i18n.t('activity:drawer.fields.duration'), formatDuration(item.duration_ms)));
+            if (raw.fallback_depth != null) {
+                const attemptNumber = fromAttemptNumber(item);
+                section.appendChild(RD.createField(
+                    i18n.t('activity:drawer.fields.fallbackDepth'),
+                    attemptNumber
+                        ? i18n.t('activity:drawer.fallbackDepthValue', { depth: raw.fallback_depth, attempt: attemptNumber })
+                        : i18n.formatNumber(raw.fallback_depth),
+                ));
+            }
+            section.appendChild(RD.createField(i18n.t('activity:drawer.fields.clientUserAgent'), String(raw.client_user_agent || na())));
+            if (window.gatewayAuth.state === 'master') {
+                section.appendChild(RD.createField(i18n.t('activity:drawer.fields.clientIp'), String(raw.client_ip || na())));
+            }
         } else {
             const endpoint = `${item.raw.method || ''} ${item.raw.path || ''}`.trim();
             section.appendChild(RD.createField(i18n.t('activity:drawer.fields.endpoint'), endpoint || na()));
@@ -489,12 +624,11 @@ document.addEventListener('DOMContentLoaded', () => {
             section.appendChild(RD.createField(i18n.t('activity:drawer.fields.reason'), String(item.raw.reason || na())));
         }
 
-        const timeline = RD.createSection(i18n.t('activity:drawer.timeline.heading'));
-        timeline.appendChild(RD.createNote(i18n.t('activity:drawer.timeline.unavailable')));
-
         const frag = document.createDocumentFragment();
         frag.appendChild(section);
-        frag.appendChild(timeline);
+        if (item.kind !== 'rejection') {
+            frag.appendChild(window.RequestAttempts.createSection({ apiFetch, requestId: item.request_id, i18n }));
+        }
         return frag;
     }
 
@@ -544,7 +678,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function updateExportButtonsState() {
-        const disabled = exporting || currentMode() === 'server_error';
+        const disabled = exporting;
         if (els.exportCsv) {
             els.exportCsv.disabled = disabled;
             els.exportCsv.textContent = exporting
@@ -594,6 +728,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 'x_title',
                 'reason',
             ]
+            : mode === 'server_error'
+            ? [
+                'first_timestamp',
+                'last_timestamp',
+                'request_id',
+                ...(isMaster ? ['api_key_id'] : []),
+                'operation',
+                'gateway_model',
+                'attempts',
+                'last_error_type',
+                'last_error_message',
+                'total_duration_ms',
+            ]
             : [
                 'timestamp',
                 'request_id',
@@ -631,7 +778,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function exportActivity(format) {
         const mode = currentMode();
-        if (exporting || mode === 'server_error') return;
+        if (exporting) return;
         exporting = true;
         exportAbortController?.abort();
         const controller = new AbortController();
@@ -639,7 +786,7 @@ document.addEventListener('DOMContentLoaded', () => {
         updateExportButtonsState();
         clearError();
         try {
-            const endpoint = mode === 'rejected' ? REJECTIONS_ENDPOINT : USAGE_RECORDS_ENDPOINT;
+            const endpoint = endpointForMode(mode);
             const collected = [];
             let currentOffset = 0;
             let total = null;
@@ -663,8 +810,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 const data = await response.json();
                 if (stopped) return;
-                const rawItems = mode === 'rejected' ? data.items : data.records;
-                const respTotal = mode === 'rejected' ? data.total : data.total_records;
+                const rawItems = mode === 'usage' ? data.records : data.items;
+                const respTotal = mode === 'usage' ? data.total_records : data.total;
                 if (!Array.isArray(rawItems) || !Number.isInteger(respTotal) || respTotal < 0) {
                     showError({ key: 'activity:errors.invalidResponse' }, JSON.stringify(data));
                     return;
@@ -711,32 +858,28 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function renderServerErrorMode() {
-        els.serverErrorEmpty.hidden = false;
-        els.listing.hidden = true;
-        els.meta.textContent = '';
-        els.staleBadge.hidden = true;
-        els.staleBadge.textContent = '';
-        updateExportButtonsState();
-        clearError();
+    function endpointForMode(mode) {
+        if (mode === 'rejected') return REJECTIONS_ENDPOINT;
+        if (mode === 'server_error') return FAILED_ENDPOINT;
+        return USAGE_RECORDS_ENDPOINT;
+    }
+
+    function normalizerForMode(mode) {
+        if (mode === 'rejected') return normalizeRejectionItem;
+        if (mode === 'server_error') return normalizeFailedItem;
+        return normalizeUsageItem;
     }
 
     async function loadActivity() {
         const mode = currentMode();
         loadAbortController?.abort();
-        if (mode === 'server_error') {
-            renderServerErrorMode();
-            return;
-        }
-        els.serverErrorEmpty.hidden = true;
-        els.listing.hidden = false;
         updateExportButtonsState();
 
         const generation = ++requestGeneration;
         const controller = new AbortController();
         loadAbortController = controller;
         try {
-            const endpoint = mode === 'rejected' ? REJECTIONS_ENDPOINT : USAGE_RECORDS_ENDPOINT;
+            const endpoint = endpointForMode(mode);
             const query = mode === 'rejected' ? buildRejectionsQuery() : buildUsageQuery();
             const response = await apiFetch(`${endpoint}?${query}`, { signal: controller.signal });
             if (stopped || generation !== requestGeneration) return;
@@ -759,16 +902,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const data = await response.json();
             if (stopped || generation !== requestGeneration) return;
 
-            const rawItems = mode === 'rejected' ? data.items : data.records;
-            const total = mode === 'rejected' ? data.total : data.total_records;
+            const rawItems = mode === 'usage' ? data.records : data.items;
+            const total = mode === 'usage' ? data.total_records : data.total;
             if (!Array.isArray(rawItems) || !Number.isInteger(total) || total < 0) {
                 showError({ key: 'activity:errors.invalidResponse' }, JSON.stringify(data));
                 return;
             }
 
             snapshot = {
-                items: rawItems.map(mode === 'rejected' ? normalizeRejectionItem : normalizeUsageItem),
+                items: rawItems.map(normalizerForMode(mode)),
                 total,
+                totals: mode === 'usage' ? (data.totals || null) : null,
                 loadedAt: Date.now(),
                 mode,
             };
@@ -865,13 +1009,11 @@ document.addEventListener('DOMContentLoaded', () => {
             requestDrawer.setChrome(i18n.t('activity:drawer.heading'), i18n.t('activity:drawer.close'));
             restoreViewState(viewState);
         });
-        if (currentMode() !== 'server_error') {
-            const stored = loadStoredSnapshot(currentMode());
-            if (stored !== null) {
-                snapshot = stored;
-                snapshotStale = true;
-                renderSnapshot();
-            }
+        const stored = loadStoredSnapshot(currentMode());
+        if (stored !== null) {
+            snapshot = stored;
+            snapshotStale = true;
+            renderSnapshot();
         }
         void loadActivity();
     }).catch(() => undefined);

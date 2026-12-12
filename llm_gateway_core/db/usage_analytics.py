@@ -152,6 +152,9 @@ def _build_usage_where(
     return where_clause, params
 
 
+COST_UNAVAILABLE_TOP_MODELS = 5
+
+
 def _coerce_usage_summary(row) -> dict:
     if row is None:
         return {
@@ -197,6 +200,40 @@ def _coerce_usage_summary(row) -> dict:
         "tokens_per_second": row["tokens_per_second"],
         "first_attempt_requests": int(row["first_attempt_requests"] or 0),
         "fallback_tracked_requests": int(row["fallback_tracked_requests"] or 0),
+    }
+
+
+async def _cost_unavailable_summary(
+    db: aiosqlite.Connection,
+    where_clause: str,
+    params: list,
+) -> dict:
+    """Count of records whose model had no price, plus the top models among them.
+
+    Read-only: cost calculation is untouched, this only counts the flag.
+    """
+    flagged_where = (
+        f"{where_clause} AND cost_unavailable = 1"
+        if where_clause
+        else "WHERE cost_unavailable = 1"
+    )
+    cursor = await db.execute(
+        f"""
+        SELECT
+            COALESCE(provider, 'unknown') AS provider,
+            COALESCE(model, 'unknown') AS model,
+            COUNT(*) AS requests
+        FROM tokens_usage
+        {flagged_where}
+        GROUP BY provider, model
+        ORDER BY requests DESC, provider ASC, model ASC
+        """,
+        params,
+    )
+    rows = [dict(row) for row in await cursor.fetchall()]
+    return {
+        "cost_unavailable_requests": sum(int(row["requests"]) for row in rows),
+        "cost_unavailable_models": rows[:COST_UNAVAILABLE_TOP_MODELS],
     }
 
 
@@ -295,7 +332,9 @@ class UsageAnalyticsMixin:
                     total_tokens, reasoning_tokens, cached_tokens, cost,
                     gateway_model, operation, model, provider, request_id,
                     is_estimated, usage_source, cost_saved, api_key_id,
-                    upstream_key_fingerprint, x_title, native_costs
+                    upstream_key_fingerprint, x_title, native_costs,
+                    ttft_ms, fallback_depth, cost_unavailable,
+                    client_ip, client_user_agent
                 FROM tokens_usage
                 {where}
                 ORDER BY timestamp DESC
@@ -313,6 +352,46 @@ class UsageAnalyticsMixin:
         except Exception as e:
             logger.error("Error retrieving latest token usage records: %s", e)
             return []
+
+    async def get_usage_records_totals(
+        self,
+        *,
+        api_key_id: int | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+        operation: str | None = None,
+        request_id: str | None = None,
+        since: str | None = None,
+    ) -> dict:
+        """Итоги по всем записям фильтра (не только по странице)."""
+        where, params = _build_usage_records_where(
+            api_key_id=api_key_id,
+            provider=provider,
+            model=model,
+            operation=operation,
+            request_id=request_id,
+            since=since,
+        )
+        async with aiosqlite.connect(self.db_path) as db:
+            for pragma in RUNTIME_PRAGMAS:
+                await db.execute(pragma)
+            cursor = await db.execute(
+                f"""
+                SELECT COUNT(*), COALESCE(SUM(prompt_tokens), 0),
+                       COALESCE(SUM(completion_tokens), 0), COALESCE(SUM(cost), 0),
+                       AVG(duration_ms)
+                FROM tokens_usage{where}
+                """,
+                params,
+            )
+            row = await cursor.fetchone()
+        return {
+            "count": row[0],
+            "prompt_tokens": row[1],
+            "completion_tokens": row[2],
+            "cost": row[3],
+            "avg_duration_ms": None if row[4] is None else round(row[4]),
+        }
 
     async def get_total_records_count(
         self,
@@ -532,6 +611,7 @@ class UsageAnalyticsMixin:
                 native_costs = await _aggregate_native_costs(db, where_clause, params)
                 if native_costs:
                     summary["native_costs"] = native_costs
+                summary.update(await _cost_unavailable_summary(db, where_clause, params))
 
                 unfiltered = not any(
                     [
@@ -836,6 +916,7 @@ class UsageAnalyticsMixin:
                 native_costs = await _aggregate_native_costs(db, where_clause, params)
                 if native_costs:
                     summary["native_costs"] = native_costs
+                summary.update(await _cost_unavailable_summary(db, where_clause, params))
                 return summary
         except Exception as e:
             logger.error("Error retrieving analytics usage summary data: %s", e)

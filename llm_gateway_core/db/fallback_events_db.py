@@ -1,6 +1,7 @@
 import sqlite3
 import os
 import logging
+from collections.abc import Iterable
 from datetime import datetime, timedelta, UTC
 
 import aiosqlite
@@ -315,6 +316,151 @@ class FallbackEventsDB:
         except Exception as e:
             logger.error("Error retrieving aggregated fallback stats: %s", e)
             return []
+
+    async def get_request_attempts(
+        self,
+        request_id: str,
+        *,
+        api_key_id: int | None = None,
+    ) -> list[dict]:
+        """Все попытки одного запроса по порядку; api_key_id ограничивает выборку своим ключом."""
+        where_parts = ["request_id = ?"]
+        params: list = [request_id]
+        if api_key_id is not None:
+            where_parts.append("api_key_id = ?")
+            params.append(api_key_id)
+        async with aiosqlite.connect(self.db_path) as db:
+            for pragma in RUNTIME_PRAGMAS:
+                await db.execute(pragma)
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                f"""
+                SELECT attempt_number, timestamp, gateway_model, provider, model,
+                       success, error_type, error_message, duration_ms, operation,
+                       upstream_key_fingerprint
+                FROM fallback_events
+                WHERE {" AND ".join(where_parts)}
+                ORDER BY attempt_number, id
+                """,
+                params,
+            )
+            rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def get_failed_requests(
+        self,
+        limit: int = 25,
+        offset: int = 0,
+        *,
+        since: str | None = None,
+        api_key_id: int | None = None,
+        operation: str | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+        request_id: str | None = None,
+        exclude_request_ids: Iterable[str] = (),
+    ) -> tuple[list[dict], int]:
+        """Запросы, у которых ни одна попытка не удалась; одна строка на request_id.
+
+        since режет попытки в WHERE (индекс по timestamp): успешная попытка всегда последняя,
+        поэтому отсечённые ранние попытки не могут «спасти» запрос. Платим тем, что у запроса
+        на границе окна attempts/first_timestamp считаются только по попыткам внутри окна.
+        exclude_request_ids — выполняющиеся сейчас запросы: итог у них ещё не известен.
+        """
+        limit, offset = validate_fallback_records_pagination(limit, offset)
+        where_parts: list[str] = []
+        params: list = []
+        if api_key_id is not None:
+            where_parts.append("api_key_id = ?")
+            params.append(api_key_id)
+        _append_optional_filter(where_parts, params, "operation", operation)
+        request_id_term = request_id.strip() if request_id else ""
+        if request_id_term:
+            where_parts.append("LOWER(request_id) LIKE ? ESCAPE '\\'")
+            params.append(_like_pattern(request_id_term))
+        if since:
+            where_parts.append("timestamp >= ?")
+            params.append(since)
+        excluded = [rid for rid in exclude_request_ids if rid]
+        if excluded:
+            where_parts.append(f"request_id NOT IN ({','.join('?' * len(excluded))})")
+            params.extend(excluded)
+        having_parts = ["SUM(success) = 0"]
+        having_params: list = []
+        provider_term = provider.strip() if provider else ""
+        if provider_term:
+            having_parts.append(
+                "MAX(CASE WHEN LOWER(COALESCE(provider, '')) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END) = 1"
+            )
+            having_params.append(_like_pattern(provider_term))
+        model_term = model.strip() if model else ""
+        if model_term:
+            pattern = _like_pattern(model_term)
+            having_parts.append(
+                "MAX(CASE WHEN LOWER(COALESCE(model, '')) LIKE ? ESCAPE '\\' "
+                "OR LOWER(COALESCE(gateway_model, '')) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END) = 1"
+            )
+            having_params.extend([pattern, pattern])
+        where_clause = ("WHERE " + " AND ".join(where_parts)) if where_parts else ""
+        # Без подсказки планировщик идёт полным проходом по индексу request_id и игнорирует since.
+        index_hint = "INDEXED BY idx_fallback_events_timestamp_key" if since else ""
+        having_clause = "HAVING " + " AND ".join(having_parts)
+        query_params = params + having_params
+        async with aiosqlite.connect(self.db_path) as db:
+            for pragma in RUNTIME_PRAGMAS:
+                await db.execute(pragma)
+            db.row_factory = aiosqlite.Row
+            cursor = await db.execute(
+                f"""
+                SELECT COUNT(*) FROM (
+                    SELECT request_id FROM fallback_events {index_hint}
+                    {where_clause}
+                    GROUP BY request_id
+                    {having_clause}
+                )
+                """,
+                query_params,
+            )
+            total = (await cursor.fetchone())[0]
+            cursor = await db.execute(
+                f"""
+                SELECT request_id, MIN(timestamp) AS first_timestamp,
+                       MAX(timestamp) AS last_timestamp, COUNT(*) AS attempts,
+                       SUM(duration_ms) AS total_duration_ms,
+                       MAX(api_key_id) AS api_key_id
+                FROM fallback_events {index_hint}
+                {where_clause}
+                GROUP BY request_id
+                {having_clause}
+                ORDER BY last_timestamp DESC
+                LIMIT ? OFFSET ?
+                """,
+                query_params + [limit, offset],
+            )
+            page = [dict(row) async for row in cursor]
+            if not page:
+                return [], total
+            ids = [row["request_id"] for row in page]
+            cursor = await db.execute(
+                f"""
+                SELECT request_id, attempt_number, gateway_model, operation,
+                       error_type, error_message
+                FROM fallback_events
+                WHERE request_id IN ({",".join("?" * len(ids))})
+                ORDER BY request_id, attempt_number, id
+                """,
+                ids,
+            )
+            last_by_request: dict[str, dict] = {}
+            async for row in cursor:
+                last_by_request[row["request_id"]] = dict(row)
+        for row in page:
+            last = last_by_request[row["request_id"]]
+            row["gateway_model"] = last["gateway_model"]
+            row["operation"] = last["operation"]
+            row["last_error_type"] = last["error_type"]
+            row["last_error_message"] = last["error_message"]
+        return page, total
 
     async def get_fallback_records(
         self,

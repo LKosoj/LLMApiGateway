@@ -31,7 +31,8 @@ from llm_gateway_core.config.loader import ConfigLoader
 from llm_gateway_core.middleware.auth import ApiKeyAuthMiddleware, ROLE_MASTER, ROLE_USER
 from llm_gateway_core.middleware.runtime_snapshot import RuntimeSnapshotMiddleware
 from llm_gateway_core.services.active_requests import ActiveRequestsRegistry
-from llm_gateway_core.services.upstream_routing_state import UpstreamRoutingState
+from llm_gateway_core.config.schemas import CircuitBreakerConfig
+from llm_gateway_core.services.upstream_routing_state import CircuitBreakerSettings, UpstreamRoutingState
 from tests._async_compat import run_async
 from tests.runtime_test_support import (
     installed_runtime,
@@ -43,17 +44,22 @@ import llm_gateway_core.api.v1.admin_topology as topo_module
 MASTER_KEY = "test-topology-master"
 
 
-def _make_provider_details(name: str):  # noqa: ARG001
-    return SimpleNamespace(baseUrl="https://fake.example.com", apikey="sk-fake")
+def _make_provider_details(name: str, circuit_breaker: CircuitBreakerConfig | None = None):  # noqa: ARG001
+    details = SimpleNamespace(baseUrl="https://fake.example.com", apikey="sk-fake")
+    if circuit_breaker is not None:
+        details.circuit_breaker = circuit_breaker
+    return details
 
 
 def _make_config_loader(
     provider_names: list[str] | None = None,
     fallback_rules: dict | None = None,
+    circuit_breaker_providers: dict[str, CircuitBreakerConfig] | None = None,
 ) -> ConfigLoader:
     loader = ConfigLoader()
     names = provider_names or ["openai", "anthropic"]
-    loader.providers_config = {n: _make_provider_details(n) for n in names}
+    breakers = circuit_breaker_providers or {}
+    loader.providers_config = {n: _make_provider_details(n, breakers.get(n)) for n in names}
     loader.fallback_rules = fallback_rules or {}
     loader.operation_rules = {}
     loader.fusion_rules = {}
@@ -69,8 +75,9 @@ def _build_app(
     fallback_rules: dict | None = None,
     upstream_state: UpstreamRoutingState | None = None,
     registry: ActiveRequestsRegistry | None = None,
+    circuit_breaker_providers: dict[str, CircuitBreakerConfig] | None = None,
 ) -> FastAPI:
-    config_loader = _make_config_loader(provider_names, fallback_rules)
+    config_loader = _make_config_loader(provider_names, fallback_rules, circuit_breaker_providers)
     routing_state = upstream_state or UpstreamRoutingState()
     reg = registry or ActiveRequestsRegistry()
 
@@ -303,6 +310,39 @@ class TopologyEndpointTests(unittest.TestCase):
         self.assertEqual(ghost["data"]["health"], "invalid")
         self.assertEqual(data["health_by_provider"].get("ghost"), "invalid")
 
+    def test_topology_provider_node_carries_circuit_breaker_snapshot(self):
+        """Providers with a breaker show its state; others carry None."""
+        upstream = UpstreamRoutingState()
+        settings = CircuitBreakerSettings(failure_threshold=2, window_seconds=60.0, open_seconds=30.0)
+        for _ in range(2):
+            upstream.circuit_record("flaky", settings, failed=True, probe=False, error_detail="502")
+
+        app = _build_app(
+            provider_names=["flaky", "steady"],
+            upstream_state=upstream,
+            circuit_breaker_providers={"flaky": CircuitBreakerConfig(failure_threshold=2, open_seconds=30)},
+        )
+        with TestClient(app) as client:
+            data = self._get_topology(client, self._master_headers())
+
+        nodes = {n["id"]: n["data"] for n in data["nodes"] if n.get("type") == "provider"}
+        self.assertEqual(nodes["provider:flaky"]["circuit_breaker"]["state"], "open")
+        self.assertGreater(nodes["provider:flaky"]["circuit_breaker"]["open_remaining_seconds"], 0)
+        self.assertIsNone(nodes["provider:steady"]["circuit_breaker"])
+
+    def test_topology_circuit_breaker_reads_provider_config_and_skips_phantoms(self):
+        """The real helper reads ``circuit_breaker`` from provider config; unknown providers get None."""
+        upstream = UpstreamRoutingState()
+        config = SimpleNamespace(circuit_breaker=CircuitBreakerConfig(failure_threshold=2))
+        self.assertEqual(
+            topo_module._provider_circuit_breaker(upstream, "flaky", config)["failure_threshold"], 2
+        )
+        self.assertEqual(
+            topo_module._provider_circuit_breaker(upstream, "flaky", config)["state"], "closed"
+        )
+        self.assertIsNone(topo_module._provider_circuit_breaker(upstream, "ghost", None))
+        self.assertIsNone(topo_module._provider_circuit_breaker(upstream, "plain", SimpleNamespace()))
+
     def test_topology_active_request_attributed_to_route_edge(self):
         """An active request marks its exact model->provider edge active."""
         reg = ActiveRequestsRegistry()
@@ -451,6 +491,18 @@ class TopologyEndpointTests(unittest.TestCase):
             resp = client.get("/v1/topology")
         self.assertEqual(resp.status_code, 401)
 
+    def test_topology_page_is_served_and_master_only(self):
+        """GET /v1/ui/topology отдаёт страницу графа; префикс закрыт для не-master."""
+        from llm_gateway_core.middleware.auth import MASTER_ONLY_PREFIXES
+
+        self.assertIn("/v1/ui/topology", MASTER_ONLY_PREFIXES)
+        app = _build_app()
+        with TestClient(app) as client:
+            resp = client.get("/v1/ui/topology", headers=self._master_headers())
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn('data-i18n-page="topology"', resp.text)
+        self.assertIn('id="topology-container"', resp.text)
+
     def test_topology_html_contains_topology_tab(self):
         """The usage-stats HTML page contains data-tab='topology'."""
         from llm_gateway_core.config.paths import STATIC_DIR
@@ -471,7 +523,7 @@ class TopologyEndpointTests(unittest.TestCase):
         from llm_gateway_core.config.paths import STATIC_DIR
 
         html = (STATIC_DIR / "usage-stats.html").read_text(encoding="utf-8")
-        css = (STATIC_DIR / "usage-stats.css").read_text(encoding="utf-8")
+        css = (STATIC_DIR / "topology-graph.css").read_text(encoding="utf-8")
 
         # The inline style on the container must not hard-code a fixed height.
         container_line = next(

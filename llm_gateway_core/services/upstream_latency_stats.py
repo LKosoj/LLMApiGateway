@@ -1,17 +1,21 @@
-"""Observed upstream speed per ``(provider, model)`` for ``strategy=fastest``.
+"""Observed upstream behavior per ``(provider, model)`` for ``strategy=fastest`` and ``p2c``.
 
 Two buckets per pair: streaming requests keep TTFT in milliseconds,
 non-streaming requests keep milliseconds per completion token. Both are an
 EWMA held in process memory; after a restart :meth:`UpstreamLatencyStats.warm_up`
-replays the last 24 hours from the usage database.
+replays the last 24 hours from the usage database. ``strategy=p2c`` also uses
+an EWMA of attempt outcomes (success rate); it is not warmed up.
 """
 
 from __future__ import annotations
+
+from collections.abc import Callable
 
 import logging
 import random
 import sqlite3
 import threading
+import time
 from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
@@ -24,6 +28,10 @@ EXPLORATION_RATE = 0.05
 UNMEASURED_EXPLORATION_SHARE = 0.5
 # Fixed network latency dominates ms/token on short answers, so they are not measured.
 MIN_COMPLETION_TOKENS_FOR_RATE = 16
+# Success rate below the floor counts as the floor, so latency / rate stays finite.
+SUCCESS_RATE_FLOOR = 0.05
+# An outcome older than this is "unknown": a pair that stopped being picked can come back.
+OUTCOME_STALE_AFTER = 900.0
 WARM_UP_WINDOW = timedelta(hours=24)
 USAGE_JOIN_MARGIN = timedelta(hours=1)
 
@@ -32,9 +40,12 @@ _NON_STREAM = "non_stream"
 
 
 class UpstreamLatencyStats:
-    def __init__(self, rng: random.Random | None = None) -> None:
+    def __init__(self, rng: random.Random | None = None, monotonic_func: Callable[[], float] = time.monotonic) -> None:
         self._rng = rng or random.Random()
+        self._monotonic_func = monotonic_func
         self._lock = threading.Lock()
+        # (provider, model) -> (success-rate EWMA, outcome count, last outcome monotonic time)
+        self._outcomes: dict[tuple[str, str], tuple[float, int, float]] = {}
         # (bucket, provider, model) -> (ewma, sample count)
         self._values: dict[tuple[str, str, str], tuple[float, int]] = {}
 
@@ -67,6 +78,72 @@ class UpstreamLatencyStats:
         if entry is None or entry[1] < MIN_SAMPLES:
             return None
         return entry[0]
+
+    def record_outcome(self, provider: str, model: str, success: bool) -> None:
+        """Feed one attempt outcome (1.0 / 0.0) to the success-rate EWMA of the pair."""
+        sample = 1.0 if success else 0.0
+        now = self._monotonic_func()
+        key = (provider, model)
+        with self._lock:
+            previous = self._outcomes.get(key)
+            # A stale history is already ignored by success_rate(); restart it
+            # instead of letting old failures colour the first fresh outcome.
+            if previous is None or now - previous[2] > OUTCOME_STALE_AFTER:
+                self._outcomes[key] = (sample, 1, now)
+            else:
+                value, count, _ = previous
+                self._outcomes[key] = (EWMA_ALPHA * sample + (1 - EWMA_ALPHA) * value, count + 1, now)
+
+    def success_rate(self, provider: str, model: str) -> float | None:
+        """Success-rate EWMA, or ``None`` with fewer than ``MIN_SAMPLES`` outcomes or a stale last one."""
+        with self._lock:
+            entry = self._outcomes.get((provider, model))
+            now = self._monotonic_func()
+        if entry is None or entry[1] < MIN_SAMPLES or now - entry[2] > OUTCOME_STALE_AFTER:
+            return None
+        return entry[0]
+
+    def snapshot(self) -> list[dict[str, float | int | str | bool | None]]:
+        """Read-only view of every measured ``(provider, model)`` pair.
+
+        ``*_ready`` mirrors the selection rules: an estimate or success rate
+        counts only with ``MIN_SAMPLES`` samples (and a fresh last outcome).
+        """
+        with self._lock:
+            now = self._monotonic_func()
+            values = dict(self._values)
+            outcomes = dict(self._outcomes)
+        pairs = {(provider, model) for _bucket, provider, model in values} | set(outcomes)
+        rows: list[dict[str, float | int | str | bool | None]] = []
+        for provider, model in sorted(pairs):
+            stream = values.get((_STREAM, provider, model))
+            non_stream = values.get((_NON_STREAM, provider, model))
+            outcome = outcomes.get((provider, model))
+            rows.append(
+                {
+                    "provider": provider,
+                    "model": model,
+                    "ttft_ms": stream[0] if stream else None,
+                    "ttft_samples": stream[1] if stream else 0,
+                    "ttft_ready": bool(stream and stream[1] >= MIN_SAMPLES),
+                    "ms_per_token": non_stream[0] if non_stream else None,
+                    "ms_per_token_samples": non_stream[1] if non_stream else 0,
+                    "ms_per_token_ready": bool(non_stream and non_stream[1] >= MIN_SAMPLES),
+                    "success_rate": outcome[0] if outcome else None,
+                    "outcome_samples": outcome[1] if outcome else 0,
+                    "success_rate_ready": bool(
+                        outcome
+                        and outcome[1] >= MIN_SAMPLES
+                        and now - outcome[2] <= OUTCOME_STALE_AFTER
+                    ),
+                }
+            )
+        return rows
+
+    def sample_two(self, size: int) -> tuple[int, int]:
+        """Two distinct random positions of a ``size``-long chain, ascending."""
+        first, second = sorted(self._rng.sample(range(size), 2))
+        return first, second
 
     def should_explore(self) -> bool:
         return self._rng.random() < EXPLORATION_RATE

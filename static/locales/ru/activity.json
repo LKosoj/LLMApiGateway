@@ -29,8 +29,7 @@
     "exporting": "Экспорт…"
   },
   "serverError": {
-    "title": "Нет источника данных для 5xx",
-    "reason": "Шлюз пока не сохраняет журнал ошибок 5xx от upstream-провайдеров, поэтому этот раздел невозможно заполнить."
+    "empty": "Неспасённых запросов по текущим фильтрам нет."
   },
   "loading": "Загрузка активности…",
   "table": {
@@ -43,7 +42,11 @@
     "status": "Статус",
     "latency": "Задержка",
     "cost": "Стоимость",
-    "empty": "Нет активности, соответствующей текущим фильтрам."
+    "empty": "Нет активности, соответствующей текущим фильтрам.",
+    "requestedModel": "Запрошенная модель",
+    "attempts": "Попыток",
+    "lastError": "Последняя ошибка",
+    "totalDuration": "Время всего"
   },
   "pagination": {
     "newer": "← Новее",
@@ -73,20 +76,27 @@
       "endpoint": "Endpoint",
       "clientIp": "IP клиента",
       "xTitle": "X-Title",
-      "reason": "Причина"
+      "reason": "Причина",
+      "reasoningTokens": "Токены рассуждений",
+      "cachedTokens": "Токены из кэша",
+      "estimated": "Токены",
+      "fallbackDepth": "Глубина fallback",
+      "clientUserAgent": "User-Agent клиента",
+      "attempts": "Попыток",
+      "lastError": "Последняя ошибка"
     },
-    "timeline": {
-      "heading": "Таймлайн fallback",
-      "unavailable": "Шлюз пока не сохраняет журнал попыток fallback по каждому запросу, поэтому этот таймлайн невозможно заполнить."
-    }
+    "estimatedYes": "оценено (провайдер не вернул usage)",
+    "fallbackDepthValue": "{depth} (с {attempt}-й попытки)"
   },
   "status": {
     "running": "Выполняется",
+    "failed": "Ошибка (не спасён)",
     "success": "Успех"
   },
   "row": {
     "openUsage": "Открыть детали запроса {requestId}",
-    "openRejection": "Открыть детали отклонения {requestId}"
+    "openRejection": "Открыть детали отклонения {requestId}",
+    "fromAttempt": "с {value}-й попытки"
   },
   "values": {
     "notAvailable": "Н/Д"
@@ -97,5 +107,12 @@
   },
   "errors": {
     "invalidResponse": "Ответ активности имеет неверный формат."
+  },
+  "totals": {
+    "count": "Запросов",
+    "promptTokens": "Токены запроса",
+    "completionTokens": "Токены ответа",
+    "cost": "Стоимость",
+    "avgDuration": "Средняя длительность"
   }
 }

@@ -3,7 +3,12 @@ from pathlib import Path
 
 
 EDITOR_HTML = Path("static/rules-editor.html")
-EDITOR_JS = Path("static/editor.js")
+# static/editor.js is a minified bundle: function names live only in the sources.
+EDITOR_SOURCES = Path("frontend/editor/src")
+
+
+def _editor_source() -> str:
+    return "\n".join(path.read_text(encoding="utf-8") for path in sorted(EDITOR_SOURCES.glob("*.mjs")))
 
 
 def _find_matching_brace(content, open_brace_index):
@@ -66,7 +71,7 @@ def test_rules_editor_html_contains_preview_controls():
 
 
 def test_editor_js_contains_preview_and_suggestion_functions():
-    content = EDITOR_JS.read_text(encoding="utf-8")
+    content = _editor_source()
 
     assert "rulesPreviewArea" in content
     assert _extract_function_body(content, "previewRulesChanges")
@@ -74,7 +79,7 @@ def test_editor_js_contains_preview_and_suggestion_functions():
 
 
 def test_preview_and_suggest_do_not_autosave_rules():
-    content = EDITOR_JS.read_text(encoding="utf-8")
+    content = _editor_source()
 
     preview_body = _extract_function_body(content, "previewRulesChanges")
     suggest_body = _extract_function_body(content, "renderSuggestedFallbackOrder")

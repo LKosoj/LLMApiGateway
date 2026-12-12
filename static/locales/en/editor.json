@@ -223,7 +223,10 @@
   "strategy": {
     "ordered": "ordered — config order",
     "fastest": "fastest — lowest latency",
-    "cheapest": "cheapest — lowest price"
+    "cheapest": "cheapest — lowest price",
+    "lkgp": "lkgp — last successful (per client key)",
+    "p2c": "p2c — best of two random",
+    "least-used": "least-used — least used in the last hour"
   },
   "fields": {
     "provider": "Provider",
@@ -296,7 +299,11 @@
     "diarizationModel": "Diarization Model",
     "voiceInput": "Voice Input",
     "sharedKeyLimits": "Shared limits per provider key",
-    "maxConcurrency": "Maximum concurrent requests per key"
+    "maxConcurrency": "Maximum concurrent requests per key",
+    "circuitBreaker": "Provider circuit breaker",
+    "circuitFailureThreshold": "Failures before opening",
+    "circuitWindowSeconds": "Failure window, s",
+    "circuitOpenSeconds": "Open time, s"
   },
   "toggles": {
     "providerOrder": "Use provider order as fallback",
@@ -310,10 +317,11 @@
     "contextOverflow": "Context Overflow Fallback",
     "contextOverflowEnable": "Enable dedicated fallback for context overflow errors",
     "fusionWeb": "Give panel models web_search / web_fetch tools",
-    "fusionFull": "Return full panel answers and analysis by default"
+    "fusionFull": "Return full panel answers and analysis by default",
+    "circuitBreaker": "Enable circuit breaker"
   },
   "hints": {
-    "strategy": "ordered: config order; fastest: lowest measured latency first; cheapest: lowest expected request price first (needs input_rate/output_rate for every model).",
+    "strategy": "ordered: config order; fastest: lowest measured latency first; cheapest: lowest expected request price first (needs input_rate/output_rate for every model); lkgp: the model that last answered this client key successfully goes first (30 minutes); p2c: of two random models the more reliable and faster one goes first; least-used: the model with the fewest requests in the last hour goes first.",
     "strategyRotateConflict": "A strategy other than ordered is incompatible with model rotation.",
     "contextOverflow": "Used only when the provider reports that the current model ran out of context window.",
     "cost": "Saved accounting policy: empty selects 0.1 USD. Endpoint billing remains unchanged until the durable accounting cutover.",
@@ -344,7 +352,8 @@
     "routerRoutingPolicy": "Added to the selector system prompt and explains how to compare targets. Left empty, the selector picks without any criterion.",
     "routerTargetDescription": "What this target is best at. Only the selector model reads this text.",
     "routerCostHint": "Cost tier shown to the selector: free, cheap, standard or premium.",
-    "sharedKeyLimits": "Sum requests and tokens across all chat models for each key separately. RPM/RPD: requests per minute/day; TPM/TPD: tokens per minute/day. Maximum concurrent requests is also shared by all chat models for the same key. Empty fields disable the limit."
+    "sharedKeyLimits": "Sum requests and tokens across all chat models for each key separately. RPM/RPD: requests per minute/day; TPM/TPD: tokens per minute/day. Maximum concurrent requests is also shared by all chat models for the same key. Empty fields disable the limit.",
+    "circuitBreaker": "When the window collects the given number of 500/502/503/504/408 answers, timeouts or connection errors, the provider is skipped for the open time; then a single probe request is let through. 429, 401/403 and other 4xx do not count. Chat chains only. Off until the box is ticked."
   },
   "tooltips": {
     "providerName": "Unique provider id used in fallback rules and routes. It must be unique across the provider configuration.",
@@ -369,7 +378,10 @@
     "tpd": "Prompt and completion tokens per day allowed per upstream key. Leave empty to disable this cap.",
     "maxConcurrency": "Maximum simultaneous upstream requests for one provider key, shared by all chat models. Leave empty to disable this cap.",
     "switchOnLeadingIdeograph": "Chat only. An ideograph in the first chunk skips this provider. A mixed-alphabet word does the same when it is already in the first chunk. If a later stream chunk completes that word, the stream fails with an error.",
-    "promptCache": "Chat only. auto adds cache_control markers (last tool, last system block, last user or tool message) when the client sent none and the prompt is about 1024+ tokens. Works for anthropic providers and for OpenRouter (openrouter.ai) models anthropic/* and google/gemini*; on OpenRouter other models are left as is. Override per model with \"prompt_cache\" in Models Metadata."
+    "promptCache": "Chat only. auto adds cache_control markers (last tool, last system block, last user or tool message) when the client sent none and the prompt is about 1024+ tokens. Works for anthropic providers and for OpenRouter (openrouter.ai) models anthropic/* and google/gemini*; on OpenRouter other models are left as is. Override per model with \"prompt_cache\" in Models Metadata.",
+    "circuitFailureThreshold": "Counted upstream failures inside the window that open the breaker (1-1000, default 5).",
+    "circuitWindowSeconds": "Sliding window in seconds in which failures are counted (default 60).",
+    "circuitOpenSeconds": "How many seconds the provider is skipped after the breaker opens (default 30)."
   },
   "placeholders": {
     "chooseGatewayModel": "Select a gateway model",
@@ -557,5 +569,26 @@
   "voiceInput": {
     "catalog": "Voice catalog",
     "manual": "Enter voice ID manually"
+  },
+  "providerTest": {
+    "title": "Provider check",
+    "hint": "The check uses the current form values, even if they are not saved yet. Routing state and statistics are not changed.",
+    "check": "Check connection",
+    "chat": "Test request",
+    "modelPlaceholder": "Model for the test request",
+    "modelLabel": "Model for the test request",
+    "modelRequired": "Enter a model for the test request.",
+    "running": "Checking…",
+    "statusOk": "Success",
+    "statusFail": "Check failed",
+    "httpStatus": "HTTP status: {status}",
+    "latency": "Latency: {ms} ms",
+    "error": "Error: {error}",
+    "models": "Provider models: {count}",
+    "reply": "Reply start: {reply}",
+    "confirmTitle": "Send a real request?",
+    "confirmText": "A real request will be sent to the provider and tokens will be spent.",
+    "confirmCancel": "Cancel",
+    "confirmSend": "Send request"
   }
 }

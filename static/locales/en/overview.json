@@ -8,8 +8,42 @@
       "24h": "Last 24 hours",
       "7d": "Last 7 days",
       "30d": "Last 30 days",
-      "90d": "Last 90 days"
-    }
+      "90d": "Last 90 days",
+      "180d": "Last 6 months",
+      "12m": "Last 12 months"
+    },
+    "bucket": "Chart step",
+    "bucketOptions": {
+      "auto": "Automatic",
+      "hour": "By hour",
+      "day": "By day",
+      "week": "By week",
+      "month": "By month"
+    },
+    "panelTitle": "Filters",
+    "operation": "Operation",
+    "gatewayModel": "Gateway model",
+    "provider": "Provider",
+    "model": "Provider model",
+    "client": "Client (X-Title)",
+    "estimated": "Cost source",
+    "estimatedOptions": {
+      "yes": "Calculated by the gateway (estimate)",
+      "no": "Reported by the provider"
+    },
+    "keyScope": "Virtual keys",
+    "keyScopeOptions": {
+      "unattributed": "Only requests without a virtual key"
+    },
+    "upstreamKey": "Provider key",
+    "all": "All",
+    "hint": "Filters apply to the cards, chart, cost and breakdowns below. The all-time row and provider state do not depend on filters. The lists show values seen in the selected period.",
+    "activeLabel": "Filtered by:",
+    "reset": "Reset filters",
+    "removeAria": "Remove the “{name}” filter",
+    "rejectionsHidden": "Rejections are not counted while model, provider, client, operation or cost source filters are active: the gateway stores rejections without these fields.",
+    "rejectionsHiddenShort": "Not counted with these filters",
+    "fallbackIgnoresShort": "Client and cost source filters not applied"
   },
   "actions": {
     "refresh": "Refresh"
@@ -32,7 +66,8 @@
   },
   "empty": {
     "title": "No data yet",
-    "reason": "No usage was recorded for the selected range and scope."
+    "reason": "No usage was recorded for the selected range and scope.",
+    "filteredReason": "No requests match the selected filters. Change or reset the filters."
   },
   "kpis": {
     "requests": "Requests",
@@ -82,7 +117,8 @@
       "providers": "Providers",
       "operations": "Operations",
       "api_keys": "Keys",
-      "x_titles": "Clients"
+      "x_titles": "Clients",
+      "upstream": "Provider attempts"
     },
     "columns": {
       "model": "Model",
@@ -98,9 +134,22 @@
       "ttft": "TTFT",
       "p95": "P95",
       "avgDuration": "Avg duration",
-      "successRate": "Success rate"
+      "successRate": "Success rate",
+      "target": "Provider / model",
+      "upstreamKey": "Provider key",
+      "attempts": "Attempts",
+      "errors": "Errors",
+      "maxDuration": "Max duration",
+      "topError": "Top error"
     },
-    "empty": "No breakdown data for this range."
+    "empty": "No breakdown data for this range.",
+    "shownOf": "Showing {shown} of {total}.",
+    "showAll": "Show all ({total})",
+    "showLess": "Show less",
+    "upstreamHint": "Every attempt the gateway made to send a request to a provider, including failed ones and switches to fallback models. Up to 20 of the busiest provider, model and key combinations are shown — narrow them down with filters.",
+    "upstreamIgnoredFilters": "The “Client” and “Cost source” filters do not apply to attempts.",
+    "serverLimit": "The gateway returns at most the {limit} most frequent rows — narrow them down with filters.",
+    "successRateIgnoredFilters": "“Success rate” ignores the “Client” and “Cost source” filters."
   },
   "loading": "Loading…",
   "values": {
@@ -113,5 +162,53 @@
     "tokensPerSecond": "{value} tok/s",
     "percent": "{value}%",
     "pair": "{first} / {second}"
+  },
+  "links": {
+    "activity": "Activity",
+    "quota": "Quota"
+  },
+  "providers": {
+    "heading": "Provider state",
+    "openFailures": "Model failures",
+    "loading": "Loading…",
+    "error": "Could not load provider state: {detail}",
+    "empty": "The gateway has not used any target yet, so the state is unknown.",
+    "down": "Targets unavailable: {down} of {total}.",
+    "allUp": "No unavailable targets (targets total: {total}).",
+    "breakdown": "Cooling down: {cooldown}; error: {error}; paused: {paused}; key rejected: {invalid}.",
+    "affected": "Affected providers:",
+    "affectedItem": "{provider} ({count})",
+    "circuitHeading": "Circuit breaker tripped:",
+    "circuitNone": "No open circuit breakers.",
+    "circuitOpen": "{provider}: open, {time} left",
+    "circuitHalfOpen": "{provider}: trial mode"
+  },
+  "alerts": {
+    "more": "and {count} more",
+    "cost": "Requests to models without a price in this period: {count}. Models:",
+    "costModel": "{provider} / {model} ({count})",
+    "costHint": "Their cost was not calculated, so key budgets are counted incorrectly.",
+    "openPricing": "Open pricing",
+    "budgetMaster": "Budget almost used up for keys:",
+    "budgetKey": "{name} ({percent}%)",
+    "budgetKeyExhausted": "{name} (used up)",
+    "budgetUser": "Your key's budget is almost used up: {percent}% spent.",
+    "budgetUserExhausted": "Your key's budget is used up.",
+    "openQuota": "Open quota",
+    "openMyKey": "My key",
+    "limit": "A provider limit is almost reached:",
+    "limitItem": "{provider}, {axis}: {remaining} of {limit} left",
+    "loadFailed": "Could not load {source}: {detail}",
+    "sources": {
+      "quota": "key quota data",
+      "models": "the list of gateway models (links to model cards are unavailable)"
+    }
+  },
+  "providerCost": {
+    "heading": "Cost by provider",
+    "meta": "total {total}",
+    "value": "{cost} · {share}",
+    "others": "Others",
+    "empty": "No cost in this period."
   }
 }

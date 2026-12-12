@@ -393,6 +393,8 @@ document.addEventListener('DOMContentLoaded', () => {
         els.tableWrap.scrollLeft = state.tableLeft;
         els.tableWrap.scrollTop = state.tableTop;
         window.scrollTo(state.scrollX, state.scrollY);
+        // Page height may still change after the locale re-render; restore once more then.
+        requestAnimationFrame(() => window.scrollTo(state.scrollX, state.scrollY));
     }
 
     async function loadRejections() {

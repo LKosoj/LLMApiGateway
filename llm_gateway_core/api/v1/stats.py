@@ -461,15 +461,21 @@ async def get_usage_records(
                 **filter_kwargs,
             )
 
-        completed_records, completed_total_records = await asyncio.gather(
+        completed_records, completed_total_records, totals = await asyncio.gather(
             _fetch_completed_records(),
             tokens_usage_db.get_total_records_count(**filter_kwargs),
+            tokens_usage_db.get_usage_records_totals(**filter_kwargs),
         )
         records = active_page_records + _mark_completed_usage_rows(completed_records)
+        if not _is_master_caller(request):
+            # IP клиента видит только master; user-agent и остальное - свои же запросы.
+            for record in records:
+                record.pop("client_ip", None)
         return JSONResponse(
             content={
                 "records": records,
                 "total_records": active_count + completed_total_records,
+                "totals": totals,
             }
         )
     except ValueError as e:
@@ -1056,7 +1062,14 @@ async def get_upstream_status(request: Request):
     if not _is_master_caller(request):
         raise HTTPException(status_code=403, detail="Upstream status is available only to the master API key.")
     upstream_state = _capture_app_services(request).upstream_routing_state
-    return JSONResponse(content={"rows": upstream_state.get_status_rows()})
+    providers_config = _capture_runtime_snapshot(request).config_loader.providers_config or {}
+    rows = upstream_state.get_status_rows()
+    for row in rows:
+        # Breaker state outlives a removed ``circuit_breaker`` block; report it
+        # only while the block is configured, as the topology does.
+        if getattr(providers_config.get(row.get("provider")), "circuit_breaker", None) is None:
+            row.update(circuit_state=None, circuit_open_remaining_seconds=0.0, circuit_recent_failures=0)
+    return JSONResponse(content={"rows": rows})
 
 
 class UpstreamPauseTarget(BaseModel):

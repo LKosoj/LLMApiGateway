@@ -41,6 +41,7 @@ from llm_gateway_core.services.accounting import (
     CostSource,
 )
 from llm_gateway_core.services.ip_blocklist import IpBlockGuard
+from llm_gateway_core.services.access_control import UsdBudgetLedger
 from llm_gateway_core.services.rate_limiter import RateLimiter
 from tests._async_compat import run_async
 
@@ -543,7 +544,7 @@ class ConcurrencyAndApiOptimizationTests(unittest.TestCase):
             ) as get_by_id_spy:
                 snapshot = run_async(
                     quota_module._build_quota_snapshot(
-                        api_db, _FakeFB(), RateLimiter(), key_id_filter=rec.id
+                        api_db, _FakeFB(), RateLimiter(), UsdBudgetLedger(), key_id_filter=rec.id
                     )
                 )
 

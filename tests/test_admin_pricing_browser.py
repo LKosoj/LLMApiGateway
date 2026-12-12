@@ -665,7 +665,11 @@ def test_pricing_locale_rerender_preserves_state_and_inflight_requests(
             """
                 () => {
                     const modelInput = document.querySelectorAll('#pricingTableBody input')[1];
-                    return document.activeElement === window.__pricingHeldActive
+                    // Saving disables every control, and current Chromium blurs a focused
+                    // control once it is disabled: focus may fall back to <body>, but the
+                    // locale re-render must not move it to any other element.
+                    const active = document.activeElement;
+                    return (active === window.__pricingHeldActive || active === document.body)
                         && modelInput.selectionStart === 0
                         && modelInput.selectionEnd === 2;
             }

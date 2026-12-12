@@ -480,6 +480,10 @@ static/report.js/*
 static/request-drawer.css/*
 !static/request-drawer.js
 static/request-drawer.js/*
+!static/request-attempts.js
+static/request-attempts.js/*
+!static/cross-links.js
+static/cross-links.js/*
 !static/api-keys.css
 static/api-keys.css/*
 !static/api-keys.html

@@ -66,6 +66,57 @@ FORCED_TOOL_CHOICE_UNSUPPORTED_MARKERS = (
     "cannot be set",
 )
 
+# Output-token ceiling named by the upstream when it refuses a request limit.
+# Only 400/422 count: that is how vendors reject a parameter, and widening the
+# set would risk reading ordinary 5xx/429 bodies as a ceiling.
+COMPLETION_TOKEN_CAP_STATUS_CODES = frozenset({400, 422})
+# Keep in sync with _COMPLETION_LIMIT_FIELDS in model_selection_strategy.py.
+COMPLETION_LIMIT_FIELDS = ("max_tokens", "max_completion_tokens", "max_output_tokens")
+_CAP_FIELD = r"max_(?:completion_|output_)?tokens"
+_CAP_NUM = r"[`'\"]?(\d[\d,]*)"
+# Applied to lower-cased signals, most specific first; group 1 is the ceiling.
+COMPLETION_TOKEN_CAP_PATTERNS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        # OpenAI: "Invalid 'max_tokens': integer above maximum value. Expected a value <= 4096"
+        rf"\b{_CAP_FIELD}\b[^0-9]{{0,40}}integer above maximum value.{{0,10}}expected a value\s*(?:<=|\u2264)\s*{_CAP_NUM}",
+        # Anthropic: "max_tokens: 100000 > 64000, which is the maximum allowed ..."
+        rf"\b{_CAP_FIELD}\s*:\s*\d[\d,]*\s*>\s*{_CAP_NUM}",
+        # OpenAI: "This model supports at most 4096 completion tokens"
+        rf"\bat most {_CAP_NUM}\s+(?:completion|output) tokens",
+        # Groq and generic: "`max_tokens` must be less than or equal to `8192`"
+        rf"\b{_CAP_FIELD}\b[`'\"]?\s+(?:must|should|needs to)\s+be\s+"
+        rf"(?:less than or equal to|at most|no more than|no greater than|not greater than|<=|\u2264)\s*{_CAP_NUM}",
+        rf"\bmaximum value for [`'\"]?{_CAP_FIELD}\b[`'\"]?\s+is\s*{_CAP_NUM}",
+        # DeepSeek: "the valid range of max_tokens is [1, 8192]"
+        rf"\bvalid range of {_CAP_FIELD} is\s*\[\s*\d[\d,]*\s*,\s*(\d[\d,]*)\s*\]",
+        # pydantic/vLLM: the field (``loc``) is followed by its own message. The
+        # window must not reach another error's message or cross an object
+        # boundary, or a neighbouring field's bound (temperature <= 2) is read.
+        rf"{_CAP_FIELD}(?:(?!input should)[^{{}}]){{0,120}}?input should be (?:less than or equal to|<=)\s*{_CAP_NUM}",
+        # "max_tokens cannot exceed 8192": the verb must follow the field itself
+        # (another field's bound, e.g. "top_p must not exceed 1", is not read),
+        # and a combined prompt+output bound ("prompt + max_tokens ...",
+        # "... 8192 tokens in total") is not an output ceiling.
+        r"(?<![\w+])(?<!and )(?<!plus )(?<!\+ )(?<!and `)(?<!and ')(?<!and \")"
+        rf"[`'\"]?{_CAP_FIELD}\b[`'\"]?(?:\s+(?:value|parameter|field))?"
+        rf"\s+(?:cannot|must not|should not) exceed\s*{_CAP_NUM}(?![\d,])(?!\s*(?:tokens\s+)?in total)",
+    )
+)
+
+# Provider circuit breaker: only upstream-availability failures count. 429 and
+# 401/403 are about a key/quota, other 4xx about the request, and behavior
+# failures about the model, so none of them say the provider itself is down.
+CIRCUIT_BREAKER_STATUS_CODES = frozenset({408, 500, 502, 503, 504})
+CIRCUIT_BREAKER_ERROR_TYPES = frozenset({"read_timeout", "connect_timeout", "connect_error"})
+# httpx exception names that classify_error() does not tell apart. PoolTimeout
+# is deliberately absent: it means the gateway ran out of connections.
+CIRCUIT_BREAKER_CONNECTION_ERROR_PATTERN = re.compile(
+    r"^(?:remoteprotocolerror|readerror|writetimeout)\b"
+)
+# Text of the skip reason produced by UpstreamRoutingState for an open breaker.
+CIRCUIT_SKIP_REASON_MARKER = "provider circuit breaker"
+
 LEARNED_LIMIT_VALUE_PATTERN = re.compile(r"\blimit[:\s]+([\d,]+)", re.IGNORECASE)
 # z.ai (Zhipu) 429 code 1308: "Your limit will reset at 2026-12-06 10:03:25".
 # The timestamp carries no zone and is Beijing time (UTC+8).
@@ -99,6 +150,8 @@ def classify_error(error_detail: object | None) -> str | None:
         status_code in {400, 401, 403, 404, 429} or 500 <= status_code <= 599
     ):
         return f"http_{status_code}"
+    if CIRCUIT_SKIP_REASON_MARKER in str(error_detail).lower():
+        return "circuit_open"
 
     lower = str(error_detail).lower()
     if "readtimeout" in lower or "read timed out" in lower:
@@ -121,6 +174,21 @@ def classify_error(error_detail: object | None) -> str | None:
     if downstream_error_match:
         return f"http_{downstream_error_match.group(1)}"
     return "unknown"
+
+
+def is_circuit_breaker_failure(error_detail: object | None) -> bool:
+    """True when an attempt error says the provider itself is unavailable."""
+    if not error_detail:
+        return False
+    if getattr(error_detail, "behavior_class", None):
+        return False
+    status_code = getattr(error_detail, "status_code", None)
+    if isinstance(status_code, int) and not isinstance(status_code, bool):
+        # A real HTTP status wins over whatever the response body says.
+        return status_code in CIRCUIT_BREAKER_STATUS_CODES
+    if classify_error(error_detail) in CIRCUIT_BREAKER_ERROR_TYPES:
+        return True
+    return bool(CIRCUIT_BREAKER_CONNECTION_ERROR_PATTERN.match(str(error_detail).strip().lower()))
 
 
 def is_daily_quota_exhausted_error(error_detail: object) -> bool:
@@ -193,7 +261,12 @@ def is_forced_tool_choice_unsupported_error(error_detail: object) -> bool:
     ``required`` (or to a named-function object) with a 400 whenever the model
     runs in thinking mode, which it cannot be talked out of.
     """
-    for signal in _extract_error_signal_candidates(error_detail):
+    signals = _extract_error_signal_candidates(error_detail)
+    diagnostic_detail = getattr(error_detail, "diagnostic_detail", None)
+    if isinstance(diagnostic_detail, str) and diagnostic_detail:
+        # Streaming requests carry the provider text only here.
+        signals.extend(_extract_error_signal_candidates(diagnostic_detail))
+    for signal in signals:
         if FORCED_TOOL_CHOICE_PARAM_MARKER not in signal:
             continue
         if any(marker in signal for marker in FORCED_TOOL_CHOICE_UNSUPPORTED_MARKERS):
@@ -219,6 +292,73 @@ def downgrade_forced_tool_choice(payload: dict) -> bool:
         return False
     payload["tool_choice"] = "auto"
     return True
+
+
+# A bound on prompt + output together (or on what the context leaves), or a
+# rate, is not an output ceiling.
+# Looked for in the clause around a match: learning a false ceiling would
+# shrink every later request, while a missed one only leaves it as it was.
+_COMBINED_LIMIT_MARKERS = re.compile(
+    r"\+|\s-\s|\b(?:sum|plus|minus|including|includes|combined|together|total|prompt"
+    r"|remaining|available|context)\b"
+    r"|\binput[_ ]tokens\b|\binputs\b|\bper\s+(?:second|minute|hour|day)\b"
+)
+_CLAUSE_BOUNDARY = re.compile(r"[.;](?:\s|$)|\n")
+
+
+def _cap_clause(signal: str, match: re.Match[str]) -> str:
+    start = max((m.end() for m in _CLAUSE_BOUNDARY.finditer(signal, 0, match.start())), default=0)
+    following = _CLAUSE_BOUNDARY.search(signal, match.end())
+    return signal[start:following.start() if following else len(signal)]
+
+
+def parse_completion_token_cap_from_error(error_detail: object) -> int | None:
+    """Extract the output-token ceiling an upstream names when it refuses a limit.
+
+    Returns ``None`` unless the error is a 400/422 that states a positive
+    maximum for the completion-limit parameter. Context-window overflows
+    ("maximum context length ... requested ...") name the window, not an
+    output ceiling, and are left to the context-overflow handling.
+    """
+    if getattr(error_detail, "status_code", None) not in COMPLETION_TOKEN_CAP_STATUS_CODES:
+        return None
+    diagnostic_detail = getattr(error_detail, "diagnostic_detail", None)
+    if _is_context_overflow_error(error_detail):
+        return None
+    signals = _extract_error_signal_candidates(error_detail)
+    if isinstance(diagnostic_detail, str) and diagnostic_detail:
+        # Streaming requests carry the provider text only here.
+        if _is_context_overflow_error(diagnostic_detail):
+            return None
+        signals.extend(_extract_error_signal_candidates(diagnostic_detail))
+    for signal in signals:
+        for pattern in COMPLETION_TOKEN_CAP_PATTERNS:
+            match = pattern.search(signal)
+            if match is None:
+                continue
+            if _COMBINED_LIMIT_MARKERS.search(_cap_clause(signal, match)):
+                return None
+            cap = int(match.group(1).replace(",", ""))
+            if cap > 0:
+                return cap
+    return None
+
+
+def clamp_completion_limit(payload: dict, cap: int) -> list[str]:
+    """Lower every completion-limit field above ``cap`` to ``cap``.
+
+    Returns the changed field names. Never raises a limit, never adds a
+    missing field, and leaves non-numeric values alone.
+    """
+    changed: list[str] = []
+    for field_name in COMPLETION_LIMIT_FIELDS:
+        value = payload.get(field_name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if value > cap:
+            payload[field_name] = cap
+            changed.append(field_name)
+    return changed
 
 
 def _format_fallback_error_summary_value(value: object) -> str:

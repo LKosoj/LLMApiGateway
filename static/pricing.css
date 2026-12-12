@@ -496,3 +496,9 @@
         min-height: 44px;
     }
 }
+
+.pricing-provider-link {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+}

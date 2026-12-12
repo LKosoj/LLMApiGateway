@@ -391,10 +391,22 @@ h1 {
     color: var(--text-strong);
 }
 
-#upstream-quotas-grid {
+#upstream-quotas-grid,
+#provider-limits-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
     gap: 18px;
+}
+
+.provider-limit-line {
+    font-size: 13px;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+    overflow-wrap: anywhere;
+}
+
+.provider-limit-line strong {
+    color: var(--text-strong);
 }
 
 .upstream-card {

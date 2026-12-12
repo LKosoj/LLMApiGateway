@@ -7,6 +7,8 @@
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="stylesheet" href="/static/theme.css">
     <link rel="stylesheet" href="/static/report.css">
+    <link rel="stylesheet" href="/static/request-drawer.css">
+    <link rel="stylesheet" href="/static/entity-card.css">
     <link rel="stylesheet" href="/static/shared-nav.css">
     <script src="/static/theme.js"></script>
 </head>
@@ -189,10 +191,26 @@
         </section>
     </main>
 
+    <div id="requestDrawerMount"></div>
+
+    <div id="confirmOverlay" class="ec-overlay" hidden>
+        <div class="ec-modal">
+            <h2 id="confirmTitle" tabindex="-1"></h2>
+            <p id="confirmText"></p>
+            <div class="ec-modal-actions">
+                <button type="button" class="rp-btn" data-dialog-close data-i18n="failures:confirm.cancel">Cancel</button>
+                <button id="confirmOk" type="button" class="rp-btn rp-btn-primary" data-i18n="failures:confirm.ok">Confirm</button>
+            </div>
+        </div>
+    </div>
+
     <script src="/static/vendor/ui-runtime.bundle.js"></script>
     <script src="/static/shared-auth.js"></script>
     <script src="/static/shared-nav.js"></script>
     <script src="/static/report.js"></script>
+    <script src="/static/request-drawer.js"></script>
+    <script src="/static/request-attempts.js"></script>
+    <script src="/static/cross-links.js"></script>
     <script src="/static/failures.js"></script>
 </body>
 </html>

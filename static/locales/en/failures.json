@@ -13,7 +13,9 @@
     "checking": "Checking…",
     "resume": "Remove pause",
     "checkNow": "Check now",
-    "pause": "Pause"
+    "pause": "Pause",
+    "clearCooldown": "Clear cooldown",
+    "resetCircuit": "Reset circuit breaker"
   },
   "updated": "Updated {time}",
   "checkDone": "Checked {count, plural, one {# model} other {# models}}.",
@@ -48,7 +50,8 @@
     "allModels": "all models of the key",
     "keyFingerprint": "key …{fingerprint}",
     "escalation": "cooldown level {level}",
-    "checked": "checked {time}"
+    "checked": "checked {time}",
+    "circuitOpen": "circuit breaker open"
   },
   "errors": {
     "heading": "Errors over time",
@@ -92,7 +95,8 @@
     "prev": "Previous",
     "next": "Next",
     "pageInfo": "{start}–{end} of {total}",
-    "empty": "No switches yet."
+    "empty": "No switches yet.",
+    "openRequest": "Open attempts of request {requestId}"
   },
   "delta": {
     "up": "▲ {percent} vs the previous period",
@@ -136,6 +140,7 @@
     "mixed_script_word": "Mixed alphabets in one word",
     "stream_probe_overflow": "Stream check buffer exceeded",
     "schema_mismatch": "Answer does not match the JSON schema",
+    "circuit_open": "Skipped: provider circuit breaker open",
     "unknown": "Other error"
   },
   "values": {
@@ -143,5 +148,29 @@
     "percent": "{value}%",
     "seconds": "{value} s",
     "never": "not checked yet"
+  },
+  "drawer": {
+    "heading": "Request details",
+    "close": "Close",
+    "fields": {
+      "requestId": "Request ID",
+      "outcome": "Outcome",
+      "time": "Time",
+      "requestedModel": "Requested model",
+      "operation": "Operation",
+      "client": "Client",
+      "duration": "Total duration"
+    }
+  },
+  "links": {
+    "provider": "Provider card"
+  },
+  "confirm": {
+    "cancel": "Cancel",
+    "ok": "Confirm",
+    "cooldownTitle": "Clear the cooldown?",
+    "cooldownText": "Model {model} of provider {provider} will accept requests again right away instead of waiting for the cooldown to end. If the error persists, it may happen again.",
+    "circuitTitle": "Reset the circuit breaker?",
+    "circuitText": "The circuit breaker of provider {provider} will be closed and requests will go to it again right away. If the provider is still down, the breaker will trip again."
   }
 }

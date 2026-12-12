@@ -50,6 +50,8 @@
     "freeModels": "Бесплатные модели",
     "live": "Сейчас на сервере",
     "failures": "Сбои моделей",
+    "jobs": "Фоновые задачи",
+    "topology": "Топология",
     "myKey": "Мой ключ",
     "short": {
       "live": "Сейчас",
@@ -93,5 +95,18 @@
     "audioSpeech": "Синтез речи",
     "audioTranscription": "Распознавание речи",
     "audioDiarization": "Диаризация"
+  },
+  "attempts": {
+    "heading": "Попытки (fallback)",
+    "loading": "Загрузка попыток…",
+    "empty": "Журнал попыток для этого запроса не найден.",
+    "loadFailed": "Не удалось загрузить попытки (код {status}).",
+    "number": "Попытка {value}",
+    "success": "Успех",
+    "failed": "Ошибка",
+    "key": "Ключ провайдера: {value}",
+    "notAvailable": "Н/Д",
+    "milliseconds": "{value} мс",
+    "seconds": "{value} с"
   }
 }

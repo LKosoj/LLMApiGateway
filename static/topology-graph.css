@@ -1,0 +1,294 @@
+/* Граф «Топология»: общие стили для вкладки на usage-stats и страницы /v1/ui/topology. */
+.topology-scope-note {
+    margin: 0 0 10px;
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.topology-toolbar {
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.topology-auto {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.topology-legend {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--text-muted);
+}
+
+.topology-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.topology-swatch {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    display: inline-block;
+}
+
+.topology-swatch.swatch-ok { background: var(--success); }
+.topology-swatch.swatch-error { background: var(--error); }
+.topology-swatch.swatch-invalid { background: var(--border-strong); }
+.topology-swatch.swatch-ctx { background: var(--warning); }
+
+#topology-container {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--bg-sunken);
+    overflow: hidden;
+    position: relative;
+    /* Fill the available viewport height instead of a fixed 520px, so the
+       routing map gets the page's spare vertical space (the ~340px subtracted
+       is the chrome above: top-nav + title + tabs + toolbar). Never shrinks
+       below the previous 520px. */
+    height: clamp(520px, calc(100dvh - 340px), 2000px);
+}
+
+.topology-error {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 12px;
+    height: 100%;
+    color: var(--text-muted);
+    font-size: 14px;
+}
+
+/* ReactFlow default nodes ship a white background — pin it to tokens so
+   provider nodes stay readable in dark mode (inline styles still win). */
+#topology-container .react-flow__node {
+    background: var(--bg-elevated);
+    color: var(--text);
+}
+
+/* ReactFlow custom node styles */
+.topology-node {
+    padding: 10px 16px;
+    border-radius: var(--radius-sm);
+    border: 2px solid var(--border);
+    background: var(--bg-elevated);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    min-width: 120px;
+    text-align: center;
+    cursor: default;
+    transition: box-shadow var(--transition-fast);
+}
+
+.topology-node:hover {
+    box-shadow: var(--shadow-md);
+}
+
+.topology-node.health-ok {
+    border-color: var(--success);
+}
+
+.topology-node.health-error {
+    border-color: var(--error);
+}
+
+.topology-node.health-invalid {
+    border-color: var(--border-strong);
+    opacity: 0.7;
+}
+
+.topology-node.node-central {
+    background: var(--accent);
+    color: var(--accent-contrast);
+    border-color: var(--accent-hover);
+    font-weight: 700;
+}
+
+.topology-node-metrics {
+    font-size: 11px;
+    margin-top: 6px;
+    color: var(--text-muted);
+    line-height: 1.5;
+}
+
+/* Pulse animation for nodes with active requests */
+@keyframes topology-pulse {
+    0%   { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 45%, transparent); }
+    70%  { box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 0%, transparent); }
+    100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent); }
+}
+
+.topology-node.pulse {
+    animation: topology-pulse 1.8s ease-out infinite;
+}
+
+.topology-node-title {
+    font-weight: 700;
+    word-break: break-word;
+}
+
+/* ── Routing map: flow + detail panel layout ──────────────── */
+.topology-body {
+    display: flex;
+    width: 100%;
+    height: 100%;
+}
+
+.topology-flow {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+}
+
+.topology-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100%;
+    color: var(--text-muted);
+    font-size: 14px;
+}
+
+.topology-detail {
+    flex: 0 0 300px;
+    border-left: 1px solid var(--border);
+    background: var(--bg-elevated);
+    color: var(--text);
+    padding: 14px 16px;
+    overflow-y: auto;
+    font-size: 13px;
+}
+
+.topology-detail-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+}
+
+.topology-detail-title {
+    font-weight: 700;
+    font-size: 14px;
+    word-break: break-word;
+}
+
+.topology-detail-close {
+    border: none;
+    background: transparent;
+    font-size: 20px;
+    line-height: 1;
+    cursor: pointer;
+    color: inherit;
+    padding: 0 4px;
+    box-shadow: none;
+}
+
+.topology-detail-close:hover {
+    color: var(--accent-text);
+}
+
+.topology-detail-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 3px 0;
+    border-bottom: 1px dashed var(--border);
+}
+
+.topology-detail-key {
+    color: var(--text-muted);
+    flex: 0 0 auto;
+}
+
+.topology-detail-val {
+    text-align: right;
+    word-break: break-word;
+    font-variant-numeric: tabular-nums;
+}
+
+.topology-detail-subhead {
+    margin: 12px 0 6px;
+    font-weight: 700;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+}
+
+.topology-chain-list {
+    margin: 0;
+    padding-left: 0;
+    list-style: none;
+}
+
+.topology-chain-step {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px;
+    padding: 5px 0;
+    border-bottom: 1px solid var(--border);
+}
+
+.topology-chain-prio {
+    font-weight: 700;
+    color: var(--accent-text);
+}
+
+.topology-chain-target {
+    flex: 1 1 auto;
+    word-break: break-word;
+}
+
+.topology-chain-retry {
+    font-size: 11px;
+    color: var(--text-muted);
+    width: 100%;
+}
+
+/* Отдельная страница: граф выше, чем во вкладке, и не ниже 600px. */
+#topology-container.topology-container-page {
+    height: clamp(600px, calc(100dvh - 300px), 2000px);
+}
+
+.topology-detail-links {
+    margin-top: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 13px;
+}
+
+@media (max-width: 900px) {
+    .topology-toolbar {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .topology-toolbar button {
+        min-height: 44px;
+    }
+
+    #topology-container {
+        min-width: 0;
+        overflow-x: auto;
+    }
+
+    .topology-body {
+        min-width: 760px;
+    }
+}

@@ -332,6 +332,17 @@
             const id = document.createElement("small");
             id.dataset.keyField = "id";
             nameCell.append(name, document.createElement("br"), id);
+            const rowLinks = document.createElement("div");
+            rowLinks.className = "key-links";
+            const activityLink = window.gatewayLinks.link(
+                i18n.t("api_keys:links.activity"),
+                window.gatewayLinks.activityUrl({key_id: record.id}),
+            );
+            activityLink.setAttribute("data-i18n", "api_keys:links.activity");
+            const quotaLink = window.gatewayLinks.link(i18n.t("api_keys:links.quota"), "/v1/ui/quota");
+            quotaLink.setAttribute("data-i18n", "api_keys:links.quota");
+            rowLinks.append(activityLink, quotaLink);
+            nameCell.appendChild(rowLinks);
             row.appendChild(nameCell);
 
             const keyCell = document.createElement("td");

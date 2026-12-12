@@ -140,6 +140,8 @@ const LABELS = Object.freeze({
   "common:navigation.label": "Primary navigation",
   "common:navigation.live": "Live now",
   "common:navigation.failures": "Model failures",
+  "common:navigation.jobs": "Background jobs",
+  "common:navigation.topology": "Topology",
   "common:navigation.myKey": "My key",
   "common:navigation.groups.monitoring": "Monitoring",
   "common:navigation.groups.settings": "Settings",
@@ -171,7 +173,7 @@ function translate(key) {
   return LABELS[key];
 }
 
-test("NAV_ITEMS is an immutable grouped fifteen-route role contract", () => {
+test("NAV_ITEMS is an immutable grouped seventeen-route role contract", () => {
   assert.deepEqual(
     NAV_ITEMS.map(({ id, href, labelKey, group, roles }) => ({ id, href, labelKey, group, roles })),
     [
@@ -183,6 +185,8 @@ test("NAV_ITEMS is an immutable grouped fifteen-route role contract", () => {
       { id: "usage", href: "/v1/ui/usage-stats", labelKey: "common:navigation.usage", group: "monitoring", roles: ["master"] },
       { id: "quota", href: "/v1/ui/quota", labelKey: "common:navigation.quota", group: "monitoring", roles: ["master", "user"] },
       { id: "rejections", href: "/v1/ui/rejections", labelKey: "common:navigation.rejections", group: "monitoring", roles: ["master"] },
+      { id: "jobs", href: "/v1/ui/jobs", labelKey: "common:navigation.jobs", group: "monitoring", roles: ["master"] },
+      { id: "topology", href: "/v1/ui/topology", labelKey: "common:navigation.topology", group: "monitoring", roles: ["master"] },
       { id: "rules", href: "/v1/ui/rules-editor", labelKey: "common:navigation.rules", group: "settings", roles: ["master"] },
       { id: "api-keys", href: "/v1/ui/api-keys", labelKey: "common:navigation.apiKeys", group: "settings", roles: ["master"] },
       { id: "pricing", href: "/v1/ui/pricing", labelKey: "common:navigation.pricing", group: "settings", roles: ["master"] },
@@ -207,7 +211,7 @@ test("path normalization ignores query and trailing slashes", () => {
 });
 
 test("navigation role filtering is fail-closed", () => {
-  assert.equal(visibleNavigationItems("master").length, 14);
+  assert.equal(visibleNavigationItems("master").length, 16);
   assert.deepEqual(
     visibleNavigationItems("user").map((item) => item.id),
     ["my-key", "overview", "activity", "quota", "playground", "free-models", "docs"],
@@ -227,13 +231,13 @@ test("navigation renders safe SVG nodes and exactly one normalized current route
   const links = renderedLinks(root);
 
   assert.equal(root.hidden, false);
-  assert.equal(links.length, 14);
+  assert.equal(links.length, 16);
   assert.equal(links.every((link) => link.tagName === "A"), true);
   assert.equal(links.filter((link) => link.getAttribute("aria-current") === "page").length, 1);
-  assert.equal(links[8].getAttribute("aria-current"), "page");
-  assert.equal(links[8].classList.contains("active"), true);
-  assert.equal(links[8].children[1].textContent, "API Keys");
-  assert.deepEqual(links[8].scrollIntoViewCalls, [{ block: "nearest", inline: "nearest" }]);
+  assert.equal(links[10].getAttribute("aria-current"), "page");
+  assert.equal(links[10].classList.contains("active"), true);
+  assert.equal(links[10].children[1].textContent, "API Keys");
+  assert.deepEqual(links[10].scrollIntoViewCalls, [{ block: "nearest", inline: "nearest" }]);
   assert.equal(document.created.some((element) => element.namespaceURI?.includes("svg")), true);
   assert.equal(document.created.reduce((total, element) => total + element.innerHTMLWrites, 0), 0);
   assert.equal(document.created.some((element) => ["BUTTON", "SELECT"].includes(element.tagName)), false);

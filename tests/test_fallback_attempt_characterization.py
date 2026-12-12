@@ -367,3 +367,58 @@ def test_hook_guard_detects_bare_loads_and_missing_definitions() -> None:
         "6: asyncio",
         "missing definitions: ['absent']",
     ]
+
+
+_CAP_TEXT = "Invalid 'max_tokens': integer above maximum value. Expected a value <= 4096, but got 100000 instead."
+_CAP_BODY = {"model": "gw-model", "messages": [{"role": "user", "content": "hi"}], "max_tokens": 100000}
+
+
+def test_output_cap_clamp_retries_once_without_spending_a_retry() -> None:
+    run = _run(
+        {"retry_count": 0},
+        [(None, _err(_CAP_TEXT, 400)), (SUCCESS, None)],
+        request_body=_CAP_BODY,
+    )
+    assert run.result[0] == SUCCESS
+    assert run.result[2] == 3
+    assert [p["max_tokens"] for p in run.payloads] == [100000, 4096]
+    assert [(e[0], e[1]) for e in run.events] == [(1, False), (2, True)]
+    assert run.sleeps == []
+
+
+def test_output_cap_clamp_applies_to_anthropic_max_tokens() -> None:
+    anthropic = SimpleNamespace(baseUrl="https://prov.test/v1", apikey="KEY-A", type="anthropic", models={})
+    text = (
+        "max_tokens: 100000 > 64000, which is the maximum allowed number of output tokens "
+        "for claude-sonnet-4-5-20250929"
+    )
+    run = _run(
+        {"retry_count": 0},
+        [(None, _err(text, 400)), (SUCCESS, None)],
+        providers_config={"prov": anthropic},
+        request_body=_CAP_BODY,
+    )
+    assert [p["max_tokens"] for p in run.payloads] == [100000, 64000]
+    assert run.sleeps == []
+
+
+def test_output_cap_clamp_applies_to_responses_max_output_tokens() -> None:
+    responses = _provider(models={"m1": {"api_type": "responses"}})
+    run = _run(
+        {"retry_count": 0},
+        [(None, _err(_CAP_TEXT, 400)), (SUCCESS, None)],
+        providers_config={"prov": responses},
+        request_body=_CAP_BODY,
+    )
+    assert [p["max_output_tokens"] for p in run.payloads] == [100000, 4096]
+    assert run.sleeps == []
+
+
+def test_thinking_budget_that_would_not_fit_under_the_cap_is_detected() -> None:
+    conflicts = attempt_module.FallbackAttempt._thinking_budget_conflicts
+    # Anthropic needs budget_tokens < max_tokens; the gateway never rewrites the budget.
+    assert conflicts({"thinking": {"type": "enabled", "budget_tokens": 8000}}, 4096) == 8000
+    assert conflicts({"thinking": {"type": "enabled", "budget_tokens": 4096}}, 4096) == 4096
+    assert conflicts({"thinking": {"type": "enabled", "budget_tokens": 2000}}, 4096) is None
+    assert conflicts({"thinking": {"type": "disabled"}}, 4096) is None
+    assert conflicts({"max_tokens": 100}, 4096) is None

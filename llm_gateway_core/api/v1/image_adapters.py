@@ -735,6 +735,15 @@ def _extract_dimension_from_size(value: Any, *, component: Literal["width", "hei
     return int(width_value if component == "width" else height_value)
 
 
+def _missing_images_detail(downstream_json: Any) -> str:
+    error = downstream_json.get("error") if isinstance(downstream_json, dict) else None
+    if isinstance(error, dict):
+        error = error.get("message")
+    if isinstance(error, str) and error:
+        return f"Downstream image response has no 'data' list; provider error: {error[:300]}"
+    return "Downstream image response has no 'data' list."
+
+
 def normalize_downstream_image_response(
     downstream_json: dict[str, Any],
     route: OperationRoute,
@@ -742,6 +751,9 @@ def normalize_downstream_image_response(
 ) -> dict[str, Any]:
     effective_response_format = route.response_format or RESPONSE_FORMAT_OPENAI_IMAGES
     if effective_response_format == RESPONSE_FORMAT_OPENAI_IMAGES:
+        if not isinstance(downstream_json, dict) or not isinstance(downstream_json.get("data"), list):
+            # routerai отвечает HTTP 200 с телом {"error": {...}}: это сбой маршрута, а не картинки
+            raise ImageDownstreamResponseError(_missing_images_detail(downstream_json))
         return downstream_json
 
     if effective_response_format != RESPONSE_FORMAT_NVIDIA_ARTIFACTS:

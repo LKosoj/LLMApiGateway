@@ -28,5 +28,26 @@
     "githubCopilot": "GitHub Copilot"
   },
   "upstreamTitle": "Upstream Subscriptions",
-  "upstreamTrackedExternally": "Quota tracked via provider console."
+  "upstreamTrackedExternally": "Quota tracked via provider console.",
+  "reserved": "Reserved for running requests:",
+  "providerLimitsTitle": "API provider limits",
+  "providerLimitsHint": "Limits from the gateway config (per provider key), what the gateway has counted itself, and limits the provider has reported.",
+  "providerLimitsEmpty": "No provider has limits configured, and none has reported its own.",
+  "providerLimitsError": "Could not load provider limits.",
+  "providerConfigured": "From config",
+  "providerConfiguredNone": "No limits in the config.",
+  "providerModelLimits": "Limits of model {model}",
+  "providerPerKey": "per provider key",
+  "providerUsage": "Key …{fingerprint}, model {model}",
+  "providerUsageNote": "Counted by the gateway: requests per minute {rpm}, per day {rpd}; tokens per minute {tpm}, per day {tpd}.",
+  "providerObserved": "Reported by the provider ({axis}): {remaining} left of {limit}",
+  "providerObservedNoLimit": "Reported by the provider ({axis}): {remaining} left",
+  "providerObservedReset": "resets in {time}",
+  "limitNames": {
+    "rpm": "requests/min",
+    "rpd": "requests/day",
+    "tpm": "tokens/min",
+    "tpd": "tokens/day",
+    "max_concurrency": "concurrent requests"
+  }
 }

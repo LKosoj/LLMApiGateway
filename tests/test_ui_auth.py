@@ -19,7 +19,11 @@ AUTHENTICATED_PAGES = {
     "activity.html": "activity",
     "live.html": "live",
     "failures.html": "failures",
+    "provider-card.html": "provider-card",
+    "model-card.html": "model-card",
     "my-key.html": "my-key",
+    "jobs.html": "jobs",
+    "topology.html": "topology",
 }
 
 
@@ -305,4 +309,7 @@ def test_ui_js_files_use_shared_auth_helper():
     ):
         content = read_static(filename)
         assert "window.gatewayAuth" in content
-        assert "const { apiFetch } = window.gatewayAuth;" in content
+        if filename != "editor.js":  # бандл минифицирован, деструктуризация живёт в исходнике
+            assert "const { apiFetch } = window.gatewayAuth;" in content
+    editor_source = (Path(__file__).resolve().parents[1] / "frontend/editor/src/index.mjs").read_text(encoding="utf-8")
+    assert "const { apiFetch } = window.gatewayAuth;" in editor_source

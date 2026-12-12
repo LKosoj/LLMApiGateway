@@ -1,5 +1,6 @@
 import random
 import sqlite3
+import threading
 from datetime import datetime, timedelta, UTC
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from llm_gateway_core.db.fallback_events_db import FallbackEventsDB
 from llm_gateway_core.db.tokens_usage_db import TokensUsageDB
 from llm_gateway_core.services.upstream_latency_stats import (
     MIN_COMPLETION_TOKENS_FOR_RATE,
+    OUTCOME_STALE_AFTER,
     UpstreamLatencyStats,
 )
 from tests._async_compat import run_async
@@ -193,3 +195,110 @@ def test_warm_up_skips_a_stream_whose_rejected_component_shares_the_pair(tmp_pat
 
     assert stats.estimate("p", "m", is_streaming=True) == pytest.approx(80.0)
     assert stats.estimate("p", "m", is_streaming=False) is None
+
+
+def test_record_outcome_ewma_and_min_samples() -> None:
+    stats = UpstreamLatencyStats()
+    stats.record_outcome("p", "m", True)
+    stats.record_outcome("p", "m", True)
+    assert stats.success_rate("p", "m") is None
+
+    stats.record_outcome("p", "m", False)
+    assert stats.success_rate("p", "m") == pytest.approx(0.8)
+
+    stats.record_outcome("p", "m", True)
+    assert stats.success_rate("p", "m") == pytest.approx(0.2 * 1.0 + 0.8 * 0.8)
+
+
+def test_success_rate_goes_stale_after_outcome_stale_after() -> None:
+    clock = {"now": 100.0}
+    stats = UpstreamLatencyStats(monotonic_func=lambda: clock["now"])
+    for _ in range(3):
+        stats.record_outcome("p", "m", False)
+
+    clock["now"] += OUTCOME_STALE_AFTER
+    assert stats.success_rate("p", "m") == pytest.approx(0.0)
+    clock["now"] += 1
+    assert stats.success_rate("p", "m") is None
+
+
+def test_stale_outcome_history_restarts_on_the_next_outcome() -> None:
+    clock = {"now": 100.0}
+    stats = UpstreamLatencyStats(monotonic_func=lambda: clock["now"])
+    for _ in range(3):
+        stats.record_outcome("p", "m", False)
+
+    clock["now"] += OUTCOME_STALE_AFTER + 1
+    for _ in range(3):
+        stats.record_outcome("p", "m", True)
+    assert stats.success_rate("p", "m") == pytest.approx(1.0)
+
+
+def test_success_rate_is_per_provider_model_pair() -> None:
+    stats = UpstreamLatencyStats()
+    for _ in range(3):
+        stats.record_outcome("p", "a", True)
+        stats.record_outcome("p", "b", False)
+        stats.record_outcome("q", "a", False)
+
+    assert stats.success_rate("p", "a") == pytest.approx(1.0)
+    assert stats.success_rate("p", "b") == pytest.approx(0.0)
+    assert stats.success_rate("q", "a") == pytest.approx(0.0)
+
+
+def test_sample_two_returns_two_distinct_sorted_positions_from_injected_rng() -> None:
+    class _Rng(random.Random):
+        def sample(self, population, k, **_kwargs):
+            assert list(population) == [0, 1, 2, 3] and k == 2
+            return [3, 1]
+
+    assert UpstreamLatencyStats(rng=_Rng()).sample_two(4) == (1, 3)
+
+
+def test_sample_two_never_repeats_a_position() -> None:
+    stats = UpstreamLatencyStats()
+    for _ in range(50):
+        first, second = stats.sample_two(3)
+        assert 0 <= first < second < 3
+
+
+def test_record_outcome_is_thread_safe() -> None:
+    stats = UpstreamLatencyStats()
+
+    def worker() -> None:
+        for _ in range(500):
+            stats.record_outcome("p", "m", True)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert stats._outcomes[("p", "m")][1] == 4000
+    assert stats.success_rate("p", "m") == pytest.approx(1.0)
+
+
+def test_snapshot_reports_estimates_and_readiness_without_changing_state() -> None:
+    now = [1000.0]
+    stats = UpstreamLatencyStats(monotonic_func=lambda: now[0])
+    for _ in range(3):
+        stats.record_ttft("p", "ready", 200)
+        stats.record_outcome("p", "ready", True)
+    stats.record_ttft("p", "young", 50)
+    before = (dict(stats._values), dict(stats._outcomes))
+
+    rows = {row["model"]: row for row in stats.snapshot()}
+
+    assert rows["ready"]["ttft_ready"] is True
+    assert rows["ready"]["ttft_ms"] == pytest.approx(200)
+    assert rows["ready"]["success_rate_ready"] is True
+    assert rows["ready"]["ms_per_token"] is None
+    assert rows["young"]["ttft_ready"] is False
+    assert rows["young"]["ttft_samples"] == 1
+    assert (dict(stats._values), dict(stats._outcomes)) == before
+
+    now[0] += OUTCOME_STALE_AFTER + 1
+    stale = {row["model"]: row for row in stats.snapshot()}
+    assert stale["ready"]["success_rate_ready"] is False
+    assert stats.success_rate("p", "ready") is None

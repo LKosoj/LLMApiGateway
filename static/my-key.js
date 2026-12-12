@@ -32,6 +32,7 @@ document.addEventListener('DOMContentLoaded', () => {
         budgetValue: document.getElementById('budgetValue'),
         budgetMeter: document.getElementById('budgetMeter'),
         budgetLeft: document.getElementById('budgetLeft'),
+        budgetReserved: document.getElementById('budgetReserved'),
         factRpm: document.getElementById('factRpm'),
         factTpm: document.getElementById('factTpm'),
         factToday: document.getElementById('factToday'),
@@ -155,6 +156,11 @@ document.addEventListener('DOMContentLoaded', () => {
             els.budgetMeter.replaceChildren();
             els.budgetLeft.textContent = '';
         }
+        const reserved = numberValue(data.card.budget?.reserved_usd);
+        els.budgetReserved.hidden = reserved <= 0;
+        els.budgetReserved.textContent = reserved > 0
+            ? i18n.t('my_key:budget.reserved', { amount: formatMoney(reserved) })
+            : '';
 
         const card = data.card;
         els.factRpm.textContent = limitFact(card.rpm?.current, card.rpm?.limit, formatNumber);

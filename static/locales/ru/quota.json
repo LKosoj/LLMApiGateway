@@ -28,5 +28,26 @@
     "githubCopilot": "GitHub Copilot"
   },
   "upstreamTitle": "Квоты провайдеров",
-  "upstreamTrackedExternally": "Квота отслеживается в панели провайдера."
+  "upstreamTrackedExternally": "Квота отслеживается в панели провайдера.",
+  "reserved": "Зарезервировано под выполняющиеся запросы:",
+  "providerLimitsTitle": "Лимиты API-провайдеров",
+  "providerLimitsHint": "Лимиты из конфигурации шлюза (на каждый ключ провайдера), то, что шлюз успел насчитать сам, и лимиты, о которых сообщил провайдер.",
+  "providerLimitsEmpty": "У провайдеров не задано лимитов, и они не сообщали свои.",
+  "providerLimitsError": "Не удалось загрузить лимиты провайдеров.",
+  "providerConfigured": "Из конфигурации",
+  "providerConfiguredNone": "Лимиты в конфигурации не заданы.",
+  "providerModelLimits": "Лимиты модели {model}",
+  "providerPerKey": "на каждый ключ провайдера",
+  "providerUsage": "Ключ …{fingerprint}, модель {model}",
+  "providerUsageNote": "Шлюз насчитал: запросов за минуту {rpm}, за сутки {rpd}; токенов за минуту {tpm}, за сутки {tpd}.",
+  "providerObserved": "Сообщил провайдер ({axis}): осталось {remaining} из {limit}",
+  "providerObservedNoLimit": "Сообщил провайдер ({axis}): осталось {remaining}",
+  "providerObservedReset": "сброс через {time}",
+  "limitNames": {
+    "rpm": "запросов/мин",
+    "rpd": "запросов/сутки",
+    "tpm": "токенов/мин",
+    "tpd": "токенов/сутки",
+    "max_concurrency": "одновременных запросов"
+  }
 }

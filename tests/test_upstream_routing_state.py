@@ -1,3 +1,4 @@
+import threading
 import unittest
 from contextlib import ExitStack
 from datetime import datetime, UTC
@@ -9,6 +10,10 @@ from fastapi.testclient import TestClient
 import main
 
 from llm_gateway_core.services.upstream_routing_state import (
+    LAST_GOOD_TTL_SECONDS,
+    LEAST_USED_WINDOW_SECONDS,
+    CircuitBreakerSettings,
+    MAX_LAST_GOOD_ENTRIES,
     DAILY_QUOTA_MIN_COOLDOWN_SECONDS,
     DEFAULT_COOLDOWN_SECONDS,
     RATE_LIMIT_ESCALATION_LADDER_SECONDS,
@@ -1743,6 +1748,188 @@ class UpstreamRoutingStateTests(unittest.TestCase):
         self.assertEqual(make_llm_request.await_args_list[0].args[1], "https://first.example/chat/completions")
         downstream_payload = make_llm_request.await_args_list[0].args[3]
         self.assertEqual(downstream_payload["model"], "first-model")
+
+class LastGoodTargetTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = _Clock()
+        self.state = UpstreamRoutingState(time_func=self.clock.time, monotonic_func=self.clock.monotonic)
+
+    def test_roundtrip_and_scope_isolation(self) -> None:
+        self.state.remember_last_good_target(("user:1", "gw"), "p", "a")
+        self.state.remember_last_good_target(("user:2", "gw"), "p", "b")
+        self.state.remember_last_good_target(("user:1", "other"), "q", "c")
+
+        self.assertEqual(self.state.last_good_target(("user:1", "gw")), ("p", "a"))
+        self.assertEqual(self.state.last_good_target(("user:2", "gw")), ("p", "b"))
+        self.assertEqual(self.state.last_good_target(("user:1", "other")), ("q", "c"))
+        self.assertIsNone(self.state.last_good_target(("user:3", "gw")))
+
+    def test_expires_after_ttl(self) -> None:
+        self.state.remember_last_good_target(("user:1", "gw"), "p", "a")
+
+        self.clock.value += LAST_GOOD_TTL_SECONDS - 1
+        self.assertEqual(self.state.last_good_target(("user:1", "gw")), ("p", "a"))
+        self.clock.value += 1
+        self.assertIsNone(self.state.last_good_target(("user:1", "gw")))
+
+    def test_same_target_does_not_extend_ttl(self) -> None:
+        self.state.remember_last_good_target(("user:1", "gw"), "p", "a")
+        self.clock.value += LAST_GOOD_TTL_SECONDS - 10
+        self.state.remember_last_good_target(("user:1", "gw"), "p", "a")
+
+        self.clock.value += 10
+        self.assertIsNone(self.state.last_good_target(("user:1", "gw")))
+
+    def test_expired_same_target_gets_a_fresh_ttl(self) -> None:
+        self.state.remember_last_good_target(("user:1", "gw"), "p", "a")
+        self.clock.value += LAST_GOOD_TTL_SECONDS
+        self.state.remember_last_good_target(("user:1", "gw"), "p", "a")
+
+        self.assertEqual(self.state.last_good_target(("user:1", "gw")), ("p", "a"))
+
+    def test_switch_replaces_entry_and_resets_ttl(self) -> None:
+        self.state.remember_last_good_target(("user:1", "gw"), "p", "a")
+        self.clock.value += LAST_GOOD_TTL_SECONDS - 10
+        self.state.remember_last_good_target(("user:1", "gw"), "p", "b")
+
+        self.clock.value += 100
+        self.assertEqual(self.state.last_good_target(("user:1", "gw")), ("p", "b"))
+
+    def test_entries_are_bounded_lru(self) -> None:
+        for index in range(MAX_LAST_GOOD_ENTRIES):
+            self.state.remember_last_good_target((f"user:{index}", "gw"), "p", "a")
+        # A read refreshes the oldest entry, so the next oldest is evicted instead.
+        self.assertIsNotNone(self.state.last_good_target(("user:0", "gw")))
+        self.state.remember_last_good_target(("user:new", "gw"), "p", "a")
+
+        self.assertEqual(len(self.state._last_good_targets), MAX_LAST_GOOD_ENTRIES)
+        self.assertIsNotNone(self.state.last_good_target(("user:0", "gw")))
+        self.assertIsNone(self.state.last_good_target(("user:1", "gw")))
+        self.assertIsNotNone(self.state.last_good_target(("user:new", "gw")))
+
+    def test_concurrent_writes_keep_the_memory_consistent(self) -> None:
+        def worker(worker_id: int) -> None:
+            for index in range(200):
+                self.state.remember_last_good_target((f"user:{worker_id}", "gw"), "p", f"m{index % 3}")
+                self.state.last_good_target((f"user:{worker_id}", "gw"))
+
+        threads = [threading.Thread(target=worker, args=(worker_id,)) for worker_id in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(len(self.state._last_good_targets), 8)
+        for worker_id in range(8):
+            self.assertEqual(self.state.last_good_target((f"user:{worker_id}", "gw")), ("p", "m1"))
+
+
+class RequestCountsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.clock = _Clock()
+        self.state = UpstreamRoutingState(time_func=self.clock.time, monotonic_func=self.clock.monotonic)
+
+    def test_sums_over_fingerprints_and_respects_the_window(self) -> None:
+        self.state.record_attempt_start("p", "a", "key1")
+        self.state.record_attempt_start("p", "a", "key2")
+        self.clock.value += LEAST_USED_WINDOW_SECONDS - 1
+        self.state.record_attempt_start("p", "a", "key1")
+        self.state.record_attempt_start("p", "b", "key1")
+
+        counts = self.state.request_counts([("p", "a"), ("p", "b"), ("p", "c")], LEAST_USED_WINDOW_SECONDS)
+        self.assertEqual(counts, {("p", "a"): 3, ("p", "b"): 1, ("p", "c"): 0})
+
+        self.clock.value += 2
+        counts = self.state.request_counts([("p", "a")], LEAST_USED_WINDOW_SECONDS)
+        self.assertEqual(counts, {("p", "a"): 1})
+
+    def test_reading_does_not_create_empty_windows(self) -> None:
+        self.state.request_counts([("p", "never-used")], LEAST_USED_WINDOW_SECONDS)
+
+        self.assertEqual(len(self.state._request_windows), 0)
+
+    def test_excludes_attempts_blocked_before_sending(self) -> None:
+        limits = UpstreamQuotaLimits(rpm=1)
+        self.assertIsNone(self.state.record_attempt_start("p", "a", "key1", limits=limits))
+        self.assertIsNotNone(self.state.record_attempt_start("p", "a", "key1", limits=limits))
+
+        self.assertEqual(self.state.request_counts([("p", "a")], LEAST_USED_WINDOW_SECONDS), {("p", "a"): 1})
+
+
+class ManualResetTests(unittest.TestCase):
+    """Ручной сброс breaker-а и cooldown-а из карточки провайдера."""
+
+    def setUp(self) -> None:
+        self.clock = _Clock()
+        self.state = UpstreamRoutingState(time_func=self.clock.time, monotonic_func=self.clock.monotonic)
+        self.settings = CircuitBreakerSettings(failure_threshold=2, window_seconds=60.0, open_seconds=30.0)
+
+    def _cool(self, model: str, key: str = "key1") -> None:
+        self.state.record_failure(
+            "p", model, key, "boom", temporary=True, apply_penalty=False, retry_after=120.0
+        )
+
+    def test_reset_circuit_closes_open_breaker_and_forgets_failures(self) -> None:
+        for _ in range(2):
+            self.state.circuit_record("p", self.settings, failed=True, probe=False, error_detail="x")
+        self.assertEqual(self.state.circuit_breaker_snapshot("p", self.settings)["state"], "open")
+
+        self.assertTrue(self.state.reset_circuit("p"))
+
+        snapshot = self.state.circuit_breaker_snapshot("p", self.settings)
+        self.assertEqual(snapshot["state"], "closed")
+        self.assertEqual(snapshot["recent_failures"], 0)
+        self.assertTrue(self.state.circuit_admit("p", self.settings).allowed)
+
+    def test_reset_circuit_without_state_returns_false(self) -> None:
+        self.assertFalse(self.state.reset_circuit("never-seen"))
+
+    def test_clear_cooldown_by_model_and_by_key(self) -> None:
+        self._cool("a")
+        self._cool("b")
+        self._cool("a", key="key2")
+
+        self.assertEqual(self.state.clear_cooldown("p", "key1", model="a"), 1)
+        self.assertFalse(self.state.cooldown_remaining_seconds("p", "a", "key1"))
+        self.assertTrue(self.state.cooldown_remaining_seconds("p", "b", "key1"))
+
+        self.assertEqual(self.state.clear_cooldown("p", "key1", model=None), 1)
+        self.assertFalse(self.state.cooldown_remaining_seconds("p", "b", "key1"))
+        self.assertTrue(self.state.cooldown_remaining_seconds("p", "a", "key2"))
+
+    def test_clear_cooldown_unknown_target_clears_nothing_and_creates_nothing(self) -> None:
+        self.assertEqual(self.state.clear_cooldown("p", "key1", model="a"), 0)
+        self.assertEqual(self.state._states, {})
+
+    def test_reset_circuit_during_probe_ignores_late_probe_verdict(self) -> None:
+        for _ in range(2):
+            self.state.circuit_record("p", self.settings, failed=True, probe=False, error_detail="x")
+        self.clock.value += 31.0
+        admission = self.state.circuit_admit("p", self.settings)
+        self.assertTrue(admission.allowed and admission.probe)
+
+        self.assertTrue(self.state.reset_circuit("p"))
+        # поздний вердикт пробы не должен заново открыть сброшенный автомат
+        self.state.circuit_record("p", self.settings, failed=True, probe=True, error_detail="late")
+
+        self.assertEqual(self.state.circuit_breaker_snapshot("p", self.settings)["state"], "closed")
+        self.assertTrue(self.state.circuit_admit("p", self.settings).allowed)
+
+    def test_clear_cooldown_keeps_penalty_and_key_becomes_selectable(self) -> None:
+        keys = ["sk-one-secret"]
+        fingerprint = fingerprint_api_key(keys[0])
+        self.state.record_failure(
+            "p", "a", fingerprint, "boom", temporary=True, apply_penalty=True, retry_after=120.0
+        )
+        self.assertFalse(self.state.select_key("p", "a", keys).available)
+        penalty_before = self.state.get_status_rows()[0]["penalty_score"]
+        self.assertGreater(penalty_before, 0)
+
+        self.assertEqual(self.state.clear_cooldown("p", fingerprint, model="a"), 1)
+
+        self.assertTrue(self.state.select_key("p", "a", keys).available)
+        self.assertEqual(self.state.get_status_rows()[0]["penalty_score"], penalty_before)
+
 
 if __name__ == "__main__":
     unittest.main()

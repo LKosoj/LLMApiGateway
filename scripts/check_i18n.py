@@ -38,7 +38,10 @@ EXPECTED_NAMESPACES = {
     "free_models",
     "live",
     "failures",
+    "provider_card",
+    "model_card",
     "my_key",
+    "jobs",
 }
 LOCALE_PATH_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
 MAX_LOCALE_PATH_BYTES = 255

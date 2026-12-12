@@ -339,6 +339,7 @@ def test_quota_page_loads_without_js_errors(page: "Page", quota_server: str) -> 
     created = page.context.request.post(
         f"{quota_server}/v1/admin/api-keys",
         data={"name": "quota-browser-virtual"},
+        headers={"Origin": quota_server},
     )
     assert created.status == 201, created.text()
     virtual_login = page.context.request.post(

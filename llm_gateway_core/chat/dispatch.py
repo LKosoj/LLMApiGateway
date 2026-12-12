@@ -34,7 +34,7 @@ from ..services.request_handler import (
     MAX_RETRY_AFTER_SECONDS,
 )
 from ..services.model_selection_strategy import StrategyPriceMissingError, order_by_strategy
-from ..services.upstream_routing_state import UpstreamRoutingState
+from ..services.upstream_routing_state import UpstreamRoutingState, is_circuit_open_reason
 from ..utils.log_redaction import redact_payload_for_log
 from ..utils.provider_error_redaction import redact_provider_error_text
 from ..utils.usage_tracking import (
@@ -47,7 +47,7 @@ from .accounting import (
     ChatTerminalOwner,
     get_chat_reservation_owner,
 )
-from .key_routing import _rotation_scope_for_request
+from .key_routing import _auth_scope_for_request, _rotation_scope_for_request
 from .model_behavior import (
     ModelBehaviorFailureDetail,
     detect_leading_ideograph_non_stream,
@@ -615,6 +615,45 @@ def _min_retry_after_seconds(
     return min(86400, max(1, math.ceil(min(remaining_candidates))))
 
 
+def _min_circuit_retry_after_seconds(
+    attempts: list[dict[str, Any]],
+    upstream_routing_state: UpstreamRoutingState,
+) -> int | None:
+    """Smallest time until a provider skipped by its circuit breaker may be probed.
+
+    Only providers that were actually skipped this request are looked at, so
+    chains without a breaker never touch the breaker state. When every key the
+    request tried on such a provider is cooling down longer than the breaker,
+    the provider is not usable before the shortest of those cooldowns.
+    """
+    skipped_providers = {
+        attempt["provider"]
+        for attempt in attempts
+        if attempt.get("error_class") == "circuit_open" and attempt.get("provider")
+    }
+    remaining_candidates: list[float] = []
+    for provider in skipped_providers:
+        remaining = upstream_routing_state.circuit_remaining_seconds(provider)
+        if remaining is None:
+            continue
+        key_cooldowns = [
+            upstream_routing_state.cooldown_remaining_seconds(provider, model, fingerprint)
+            for model, fingerprint in {
+                (attempt.get("model"), attempt.get("upstream_key_fingerprint"))
+                for attempt in attempts
+                if attempt.get("provider") == provider
+                and attempt.get("model")
+                and attempt.get("upstream_key_fingerprint")
+            }
+        ]
+        if key_cooldowns and all(cooldown is not None for cooldown in key_cooldowns):
+            remaining = max(remaining, min(key_cooldowns))
+        remaining_candidates.append(remaining)
+    if not remaining_candidates:
+        return None
+    return min(86400, max(1, math.ceil(min(remaining_candidates))))
+
+
 def _resolve_direct_provider(request: Request, providers_config: dict) -> str | None:
     """Return the provider pinned on this request by header, or ``None``.
 
@@ -828,8 +867,14 @@ async def dispatch_chat_request(
     max_total_attempts: int | None = None
     dynamic_penalty_enabled = False
     strategy = "ordered"
+    # Set only under strategy=lkgp (Router and direct requests stay "ordered").
+    lkgp_memory_key: tuple[str, str] | None = None
     if direct_provider:
-        model_fallbacks_sequence = [{"provider": direct_provider, "model": requested_model}]
+        # Runtime marker (not a schema field): the master key's direct request
+        # ignores the provider circuit breaker and does not feed it either.
+        model_fallbacks_sequence = [
+            {"provider": direct_provider, "model": requested_model, "bypass_circuit_breaker": True}
+        ]
         rotate_models = False
         logging.info(
             "Direct provider request: model '%s' is sent to provider '%s' without any fallback chain.",
@@ -906,6 +951,8 @@ async def dispatch_chat_request(
             compress_messages({"messages": marked_messages[1]}, enabled=True)
 
     if strategy != "ordered":
+        if strategy == "lkgp":
+            lkgp_memory_key = (_auth_scope_for_request(request), routing_model)
         prompt_tokens = None
         if strategy == "cheapest":
             prompt_tokens = await _cached_prompt_token_estimate(
@@ -921,6 +968,8 @@ async def dispatch_chat_request(
                 cost_rate_registry=runtime_snapshot.cost_rate_registry,
                 request_body=request_body_json,
                 prompt_tokens=prompt_tokens,
+                routing_state=services.upstream_routing_state,
+                memory_key=lkgp_memory_key,
             )
         except StrategyPriceMissingError as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from None
@@ -1017,7 +1066,11 @@ async def dispatch_chat_request(
                 },
             )
 
-    last_error_detail = "No providers were attempted."
+    no_attempt_detail = "No providers were attempted."
+    last_error_detail: Any = no_attempt_detail
+    # A breaker skip must not overwrite the real upstream error of an earlier
+    # rule; it is reported only when nothing else was attempted.
+    circuit_skip_detail: object | None = None
     context_overflow_fallback_attempted = False
     attempt_number = 1
     for model_fallback_rule in model_fallbacks_sequence:
@@ -1079,7 +1132,7 @@ async def dispatch_chat_request(
             ) from None
 
         if response_data and error_detail is None:
-            return _finalize_chat_success_response(
+            final_response = _finalize_chat_success_response(
                 response_data,
                 requested_model,
                 request_body_json,
@@ -1092,8 +1145,18 @@ async def dispatch_chat_request(
                     getattr(request.state, "llmgateway_response_is_anthropic_provider", False)
                 ),
             )
+            if lkgp_memory_key is not None:
+                services.upstream_routing_state.remember_last_good_target(
+                    lkgp_memory_key,
+                    model_fallback_rule.get("provider"),
+                    model_fallback_rule.get("model"),
+                )
+            return final_response
 
-        last_error_detail = error_detail or last_error_detail
+        if is_circuit_open_reason(error_detail):
+            circuit_skip_detail = error_detail
+        else:
+            last_error_detail = error_detail or last_error_detail
 
         if (
             context_overflow_fallback
@@ -1152,14 +1215,34 @@ async def dispatch_chat_request(
                 )
 
             if context_error_detail:
-                last_error_detail = context_error_detail
+                if is_circuit_open_reason(context_error_detail):
+                    circuit_skip_detail = context_error_detail
+                else:
+                    last_error_detail = context_error_detail
 
+    if circuit_skip_detail is not None and last_error_detail is no_attempt_detail:
+        last_error_detail = circuit_skip_detail
     logging.error(f"All providers failed for model '{requested_model}'. Last error: {last_error_detail}")
     attempts = getattr(request.state, "llmgateway_fallback_attempts", None)
     if not isinstance(attempts, list):
         attempts = []
     extra_payload: dict[str, Any] = {"attempts": _build_attempt_trail(attempts)}
-    retry_after_seconds = _min_retry_after_seconds(attempts, services.upstream_routing_state)
+    circuit_skipped_providers = {
+        attempt.get("provider") for attempt in attempts if attempt.get("error_class") == "circuit_open"
+    }
+    # Keys of a breaker-skipped provider are timed by the breaker helper below:
+    # their own cooldown alone would understate when the provider is usable.
+    retry_after_seconds = _min_retry_after_seconds(
+        [attempt for attempt in attempts if attempt.get("provider") not in circuit_skipped_providers],
+        services.upstream_routing_state,
+    )
+    circuit_retry_after_seconds = _min_circuit_retry_after_seconds(attempts, services.upstream_routing_state)
+    if circuit_retry_after_seconds is not None:
+        retry_after_seconds = (
+            circuit_retry_after_seconds
+            if retry_after_seconds is None
+            else min(retry_after_seconds, circuit_retry_after_seconds)
+        )
     exhaustion_headers: dict[str, str] | None = None
     if retry_after_seconds is not None:
         extra_payload["retry_after_seconds"] = retry_after_seconds

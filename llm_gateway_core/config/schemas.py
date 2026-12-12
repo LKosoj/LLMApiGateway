@@ -69,6 +69,14 @@ class UpstreamQuotaConfig(BaseModel):
     max_concurrency: int | None = Field(default=None, strict=True, gt=0)
 
 
+class CircuitBreakerConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    failure_threshold: int = Field(default=5, strict=True, ge=1, le=1000)
+    window_seconds: float = Field(default=60.0, strict=True, gt=0, le=86400, allow_inf_nan=False)
+    open_seconds: float = Field(default=30.0, strict=True, gt=0, le=86400, allow_inf_nan=False)
+
+
 class UpstreamKeySpec(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -174,6 +182,10 @@ class ProviderDetails(BaseModel):
     # Chat only. Absent means off. ``auto`` adds cache_control markers to
     # requests without client markers; ``models.<id>.prompt_cache`` overrides it.
     prompt_cache: Literal["auto", "off"] | None = None
+    # Chat only. Absent means off. ``failure_threshold`` counted upstream
+    # failures within ``window_seconds`` open the breaker for ``open_seconds``;
+    # see services/upstream_routing_state.py.
+    circuit_breaker: CircuitBreakerConfig | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -399,7 +411,7 @@ class FallbackModelRule(BaseModel):
             return None
         return _validate_non_empty_string(value, "upstream_key_pool")
 
-FallbackStrategy = Literal["ordered", "fastest", "cheapest"]
+FallbackStrategy = Literal["ordered", "fastest", "cheapest", "lkgp", "p2c", "least-used"]
 
 
 def _validate_strategy_with_rotation(strategy: str, rotate_models: bool) -> None:

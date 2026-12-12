@@ -26,9 +26,12 @@ from ..services.error_classifier import (
     _is_context_overflow_error,
     _log_failed_attempt_warning,
     _normalize_provider_attempt_payload,
+    clamp_completion_limit,
     downgrade_forced_tool_choice,
     has_forced_tool_choice,
+    is_circuit_breaker_failure,
     is_forced_tool_choice_unsupported_error,
+    parse_completion_token_cap_from_error,
 )
 from ..services.chat_accounting import build_direct_chat_terminal_observation
 from ..services.operation_accounting import rejected_token_component
@@ -59,10 +62,12 @@ from ..services.request_handler import (
 from ..services.stream_observation import StreamObservationCapacity
 from ..services.upstream_latency_stats import UpstreamLatencyStats
 from ..services.upstream_routing_state import (
+    CircuitBreakerSettings,
     SelectedUpstreamKey,
     UpstreamConcurrencyLease,
     UpstreamQuotaLimits,
     UpstreamRoutingState,
+    is_circuit_open_reason,
     upstream_limits_for_model,
 )
 from ..utils.log_redaction import safe_exception_type_name
@@ -205,6 +210,9 @@ class AttemptTarget:
     # independently, by the number of available key candidates, so a chain
     # cannot loop key-to-key forever.
     key_switch_budget: int
+    # Provider circuit breaker settings; None when the provider has no
+    # ``circuit_breaker`` block or the rule bypasses it (direct provider).
+    circuit_breaker: CircuitBreakerSettings | None = None
 
 
 @dataclass(slots=True)
@@ -227,6 +235,14 @@ class AttemptState:
     # same target without consuming a retry -- and only ever once per rule, so
     # an upstream that keeps blaming tool_choice cannot loop here.
     tool_choice_downgrade_used: bool = False
+    # Same rule for a rejected output-token limit: one retry per rule, so an
+    # upstream that keeps naming a smaller ceiling cannot loop here.
+    output_cap_retry_used: bool = False
+    # True while this attempt holds the half-open breaker's single probe slot.
+    circuit_probe: bool = False
+    # Set once an upstream answered this rule with an error: a later breaker
+    # skip then reports that error instead of the skip reason.
+    upstream_failure_seen: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -236,6 +252,19 @@ class _SendResult:
     upstream_response: object
     attempt_entry: dict[str, Any]
     duration_ms: int
+
+
+# Errors caused by the request itself say nothing about the model's reliability.
+_REQUEST_CAUSED_STATUS_CODES = frozenset({400, 413, 422})
+
+
+def _counts_against_reliability(error_detail: object | None) -> bool:
+    if _is_context_overflow_error(error_detail):
+        return False
+    # The gateway's own stream probe buffer ran out: the model is not to blame.
+    if getattr(error_detail, "behavior_class", None) == "stream_probe_overflow":
+        return False
+    return getattr(error_detail, "status_code", None) not in _REQUEST_CAUSED_STATUS_CODES
 
 
 class FallbackAttempt:
@@ -259,6 +288,7 @@ class FallbackAttempt:
         duration_ms: int,
         attempt_payload_for_error: dict | None = None,
         upstream_key_fingerprint: str | None = None,
+        advance: bool = True,
     ) -> None:
         ctx = self._context
         if ctx.fallback_events_db and ctx.request_id:
@@ -284,7 +314,8 @@ class FallbackAttempt:
                 )
             except Exception as exc:
                 self._hooks.logging.debug("Failed to record fallback event: %s", exc)
-        self._state.attempt_number += 1
+        if advance:
+            self._state.attempt_number += 1
 
     def _select_upstream_key(self) -> SelectedUpstreamKey:
         ctx = self._context
@@ -522,6 +553,15 @@ class FallbackAttempt:
         ctx = self._context
         target = self.target
         upstream_key_fingerprint = self._state.upstream_key_fingerprint
+        # Checked before record_attempt_start: a skipped attempt is not a
+        # request and must not land in the rpm/rpd windows.
+        breaker = target.circuit_breaker
+        if breaker is not None:
+            admission = ctx.upstream_routing_state.circuit_admit(ctx.provider_name or "unknown", breaker)
+            if not admission.allowed:
+                self._append_attempt_entry(upstream_key_fingerprint, error_class="circuit_open")
+                return admission.reason or "provider circuit breaker is open"
+            self._state.circuit_probe = admission.probe
         blocked = ctx.upstream_routing_state.record_attempt_start(
             ctx.provider_name or "unknown",
             ctx.provider_model or "unknown",
@@ -530,8 +570,16 @@ class FallbackAttempt:
             key_limits=target.key_limits,
         )
         if blocked:
+            # Nothing is sent, so the half-open probe slot is not used up.
+            self._release_circuit_probe()
             return blocked
         ctx.request.state.llmgateway_upstream_key_fingerprint = upstream_key_fingerprint
+        return self._append_attempt_entry(upstream_key_fingerprint)
+
+    def _append_attempt_entry(
+        self, upstream_key_fingerprint: Any, *, error_class: str | None = None
+    ) -> dict[str, Any]:
+        ctx = self._context
         attempts = getattr(ctx.request.state, "llmgateway_fallback_attempts", None)
         if not isinstance(attempts, list):
             attempts = []
@@ -540,11 +588,17 @@ class FallbackAttempt:
             "provider": ctx.provider_name,
             "model": ctx.provider_model,
             "upstream_key_fingerprint": upstream_key_fingerprint,
-            "error_class": None,
+            "error_class": error_class,
             "http_status": None,
         }
         attempts.append(attempt_entry)
         return attempt_entry
+
+    def _release_circuit_probe(self) -> None:
+        state = self._state
+        if state.circuit_probe:
+            state.circuit_probe = False
+            self._context.upstream_routing_state.circuit_release_probe(self._context.provider_name or "unknown")
 
     def _track_attempt_result(
         self, attempt_entry: dict[str, Any], success: bool, error_detail_val: object | None
@@ -554,6 +608,18 @@ class FallbackAttempt:
         switch (``False`` on success).
         """
         ctx = self._context
+        breaker = self.target.circuit_breaker
+        if breaker is not None:
+            ctx.upstream_routing_state.circuit_record(
+                ctx.provider_name or "unknown",
+                breaker,
+                failed=(not success) and is_circuit_breaker_failure(error_detail_val),
+                probe=self._state.circuit_probe,
+                success=success,
+                error_detail=error_detail_val,
+            )
+            self._state.circuit_probe = False
+        self._record_reliability_outcome(success, error_detail_val)
         if success:
             ctx.upstream_routing_state.record_success(
                 ctx.provider_name or "unknown",
@@ -628,23 +694,95 @@ class FallbackAttempt:
         )
         return True
 
+    @staticmethod
+    def _thinking_budget_conflicts(payload: dict[str, Any], cap: int) -> int | None:
+        """Return ``thinking.budget_tokens`` when it would not fit under ``cap``.
+
+        Anthropic requires budget_tokens < max_tokens. The gateway does not
+        rewrite the client's thinking budget, so a limit lowered to a cap at or
+        below it would only trade one 400 for another.
+        """
+        thinking = payload.get("thinking")
+        budget = thinking.get("budget_tokens") if isinstance(thinking, dict) else None
+        if isinstance(budget, int) and not isinstance(budget, bool) and cap <= budget:
+            return budget
+        return None
+
+    def _maybe_clamp_completion_limit(self, error_detail_val: object) -> bool:
+        """Learn an output-token ceiling from a rejected limit; report whether to retry.
+
+        Only lowers limits the request already carries, and remembers the
+        ceiling per (provider, model) so later requests are sent lowered.
+        """
+        ctx = self._context
+        state = self._state
+        if state.output_cap_retry_used:
+            return False
+        cap = parse_completion_token_cap_from_error(error_detail_val)
+        if cap is None:
+            return False
+        provider = ctx.provider_name or "unknown"
+        model = ctx.provider_model or "unknown"
+        payload = state.provider_payload_template
+        budget = self._thinking_budget_conflicts(payload, cap)
+        if budget is not None:
+            ctx.upstream_routing_state.record_output_token_cap(provider, model, cap)
+            self._hooks.logging.warning(
+                "Model '%s' in provider '%s' reports an output ceiling of %s, but thinking.budget_tokens "
+                "is %s; not lowering the limit (it would be rejected again).",
+                model,
+                provider,
+                cap,
+                budget,
+            )
+            return False
+        reduced = clamp_completion_limit(payload, cap)
+        if not reduced:
+            self._hooks.logging.warning(
+                "Model '%s' in provider '%s' reports an output ceiling of %s but the request limit(s) "
+                "are already <= %s; not retrying.",
+                model,
+                provider,
+                cap,
+                cap,
+            )
+            return False
+        state.output_cap_retry_used = True
+        effective = ctx.upstream_routing_state.record_output_token_cap(provider, model, cap)
+        self._hooks.logging.warning(
+            "Model '%s' in provider '%s' rejected the output-token limit (%s); learned ceiling is %s. "
+            "Retrying once with the limit lowered to %s without consuming a retry, and remembering "
+            "the ceiling for subsequent requests.",
+            model,
+            provider,
+            ", ".join(reduced),
+            effective,
+            cap,
+        )
+        return True
+
     async def _execute_single_attempt(
         self,
         attempt_payload: dict,
         *,
         sub_provider: str | None = None,
     ) -> tuple[AttemptAction, object]:
-        sent = await self._send(attempt_payload)
-        if not isinstance(sent, _SendResult):
-            return sent
-        response_data, error_detail = await self._postprocess(sent, sub_provider)
-        if response_data and error_detail is None:
-            return "success", await self._complete_success(
-                response_data, sent.attempt_entry, sent.duration_ms, sub_provider
+        try:
+            sent = await self._send(attempt_payload)
+            if not isinstance(sent, _SendResult):
+                return sent
+            response_data, error_detail = await self._postprocess(sent, sub_provider)
+            if response_data and error_detail is None:
+                return "success", await self._complete_success(
+                    response_data, sent.attempt_entry, sent.duration_ms, sub_provider
+                )
+            return await self._handle_failure(
+                error_detail, attempt_payload, sent.attempt_entry, sent.duration_ms, sub_provider
             )
-        return await self._handle_failure(
-            error_detail, attempt_payload, sent.attempt_entry, sent.duration_ms, sub_provider
-        )
+        finally:
+            # No verdict recorded (cancelled, raised): free the probe slot so
+            # the half-open breaker cannot stay blocked.
+            self._release_circuit_probe()
 
     async def _send(self, attempt_payload: dict) -> _SendResult | tuple[AttemptAction, object]:
         """Occupy a slot, start tracking and make the upstream call."""
@@ -682,7 +820,18 @@ class FallbackAttempt:
         attempt_entry = self._track_attempt_start()
         if isinstance(attempt_entry, str):
             concurrency_lease.release()
-            self._record_event(False, attempt_entry, 0, upstream_key_fingerprint=state.upstream_key_fingerprint)
+            self._record_event(
+                False,
+                attempt_entry,
+                0,
+                upstream_key_fingerprint=state.upstream_key_fingerprint,
+                # A breaker skip must not eat the chain's max_total_attempts.
+                advance=not is_circuit_open_reason(attempt_entry),
+            )
+            if is_circuit_open_reason(attempt_entry) and state.upstream_failure_seen:
+                # The breaker opened on this rule's own failures: report the real
+                # upstream error; the skip stays in the event log and attempts[].
+                return "return_error", state.last_error_detail
             return "return_error", attempt_entry
         t0 = time.monotonic()
         response_headers: dict[str, str] = {}
@@ -936,6 +1085,15 @@ class FallbackAttempt:
             )
         return response_data
 
+    def _record_reliability_outcome(self, success: bool, error_detail_val: object | None) -> None:
+        """Feed the attempt outcome to the success rate used by ``strategy=p2c``."""
+        ctx = self._context
+        stats = ctx.latency_stats
+        if stats is None or not isinstance(ctx.provider_name, str) or not isinstance(ctx.provider_model, str):
+            return
+        if success or _counts_against_reliability(error_detail_val):
+            stats.record_outcome(ctx.provider_name, ctx.provider_model, success)
+
     def _record_latency_sample(self, response_data: object, duration_ms: int) -> None:
         """Feed the successful attempt's speed to ``strategy=fastest``."""
         ctx = self._context
@@ -993,6 +1151,7 @@ class FallbackAttempt:
                 attempt_payload,
             )
             state.last_error_detail = f"Model {ctx.provider_model} failed with provider '{ctx.provider_name}': {error_detail}"
+        state.upstream_failure_seen = True
 
         is_behavior_class_failure = bool(getattr(error_detail, "behavior_class", None))
         is_stop_worthy_context_overflow = (
@@ -1001,6 +1160,10 @@ class FallbackAttempt:
         # Checked before the key switch: a rejected tool_choice is a
         # property of the request, so another key would be refused too.
         if self._maybe_downgrade_forced_tool_choice(error_detail):
+            return "retry_immediately", error_detail
+        # Same reasoning: a rejected output limit belongs to the request, not
+        # to the key; another key would be refused too.
+        if self._maybe_clamp_completion_limit(error_detail):
             return "retry_immediately", error_detail
         if (
             key_blocking_failure
@@ -1188,6 +1351,11 @@ class FallbackAttempt:
             key_limits=UpstreamQuotaLimits.from_mapping(
                 shared_limits.model_dump() if shared_limits is not None else None
             ),
+            circuit_breaker=(
+                None
+                if model_fallback_rule.get("bypass_circuit_breaker")
+                else CircuitBreakerSettings.from_config(getattr(provider_config, "circuit_breaker", None))
+            ),
             is_anthropic_provider=is_anthropic_provider,
             is_responses_provider=is_responses_provider,
             client_expects_anthropic=isinstance(
@@ -1354,6 +1522,22 @@ class FallbackAttempt:
                     provider_model,
                     provider_name,
                 )
+
+        learned_cap = ctx.upstream_routing_state.output_token_cap(
+            provider_name or "unknown", provider_model or "unknown"
+        )
+        if (
+            learned_cap is not None
+            and self._thinking_budget_conflicts(provider_payload_template, learned_cap) is None
+            and clamp_completion_limit(provider_payload_template, learned_cap)
+        ):
+            self._hooks.logging.info(
+                "Model '%s' in provider '%s' is known to cap output at %s tokens; "
+                "sending the request limit lowered to it without spending an attempt on the rejection.",
+                provider_model,
+                provider_name,
+                learned_cap,
+            )
 
         if cache_dialect:
             provider_payload_template = await self._apply_prompt_cache(provider_payload_template, cache_dialect)
@@ -1545,6 +1729,17 @@ class FallbackAttempt:
                     RETRY_AFTER_SKIP_THRESHOLD_SECONDS,
                 )
                 return False
+            breaker = self.target.circuit_breaker
+            snapshot = (
+                ctx.upstream_routing_state.circuit_breaker_snapshot(ctx.provider_name or "unknown", breaker)
+                if breaker is not None
+                else None
+            )
+            if snapshot is not None and snapshot["state"] == "open":
+                # The next round is skipped anyway, so waiting would only delay
+                # the move to the next fallback model. Half-open still waits:
+                # its next attempt may be let through as the probe.
+                return True
             sleep_seconds = _compute_retry_sleep_seconds(ctx.retry_delay, state.last_attempt_error_detail)
             if sleep_seconds > 0:
                 self._hooks.logging.info(

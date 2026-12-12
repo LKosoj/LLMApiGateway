@@ -251,5 +251,22 @@
     "speaker": "Speaker",
     "segmentStart": "Start, s",
     "segmentEnd": "End, s"
+  },
+  "route": {
+    "title": "Answer route",
+    "loading": "Loading attempt data…",
+    "answered": "Answered by: {provider} / {model} (gateway model: {gateway_model})",
+    "attemptsCount": "Attempts: {count, number}",
+    "noSuccess": "There was no successful attempt.",
+    "noData": "No attempt data.",
+    "loadFailed": "Could not load attempt data (HTTP {status, number}).",
+    "attemptOk": "{provider} / {model}: success, {ms, number} ms",
+    "attemptFail": "{provider} / {model}: error {error}, {ms, number} ms"
+  },
+  "copy": {
+    "curl": "Copy as curl",
+    "python": "Copy as Python",
+    "done": "Copied. $LLM_GATEWAY_API_KEY stands in for the key.",
+    "failed": "Could not copy to the clipboard."
   }
 }

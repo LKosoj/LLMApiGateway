@@ -119,5 +119,9 @@
   },
   "conflict": {
     "body": "This API key was changed elsewhere while you were editing it. Close this dialog, reopen the key to load the latest values, then reapply your changes."
+  },
+  "links": {
+    "activity": "Usage in Activity",
+    "quota": "Quota"
   }
 }

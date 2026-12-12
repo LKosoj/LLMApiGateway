@@ -8,6 +8,7 @@ const EXPECTED_MODULES = [
   'fusion.mjs',
   'index.mjs',
   'operations.mjs',
+  'provider-test.mjs',
   'providers.mjs',
   'router.mjs',
   'state.mjs',

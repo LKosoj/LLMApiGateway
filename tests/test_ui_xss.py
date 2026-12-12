@@ -141,6 +141,7 @@ def test_xss_prevention_functional():
                 statusText: "OK"
             })
         },
+        gatewayTopology: { mount: () => ({ load: async () => {}, rerenderLocale: () => {} }) },
         gatewayI18n: {
             ready: { then: (resolve) => resolve() },
             t: (key, values = {}) => values.period || values.id || key,

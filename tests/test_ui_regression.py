@@ -166,6 +166,7 @@ def test_web_playground_mobile_layout_and_labels_are_clean(page: Page, server):
                         elevated: colorToken('--bg-elevated'),
                         border: colorToken('--border'),
                         text: colorToken('--text'),
+                        textStrong: colorToken('--text-strong'),
                     },
                     primary: Array.from(document.querySelectorAll('.playground-actions .primary-button'), read),
                     secondary: Array.from(document.querySelectorAll('.playground-actions .secondary-button'), read),
@@ -181,7 +182,7 @@ def test_web_playground_mobile_layout_and_labels_are_clean(page: Page, server):
         assert all(
             style["background"] == styles["tokens"]["elevated"]
             and style["border"] == styles["tokens"]["border"]
-            and style["color"] == styles["tokens"]["text"]
+            and style["color"] == styles["tokens"]["textStrong"]
             for style in styles["secondary"]
         )
 
@@ -294,7 +295,9 @@ def test_api_keys_and_pricing_use_shared_status_primitive():
 
     assert "window.gatewayUi.createStatus(messageArea" in api_keys
     assert "window.gatewayUi.createStatus(toast" in pricing
-    assert "setTimeout(() =>" not in api_keys
+    # единственный таймер — debounce поиска; статусы идут через общий примитив
+    assert api_keys.count("setTimeout(") == 1
+    assert "searchDebounceTimer = setTimeout(" in api_keys
 
 
 class MockProviderHandler(BaseHTTPRequestHandler):
@@ -563,6 +566,84 @@ def test_provider_prompt_cache_select_saves_and_reloads(page: Page, server):
     providers.nth(0).locator(".provider-prompt-cache-select").select_option("auto")
     page.click("#saveButton")
     expect(page.locator("#messageArea")).to_contain_text("Error saving Providers")
+
+
+def test_provider_circuit_breaker_fields_save_and_reload(page: Page, server):
+    session = create_authenticated_session(server, "test-key")
+    page.context.add_cookies([{"name": "llmgateway_session", "value": session, "url": server}])
+
+    def saved_circuit_breakers() -> dict:
+        response = page.request.get(f"{server}/v1/config/providers/structured")
+        assert response.ok
+        return {item["name"]: item.get("circuit_breaker") for item in response.json()["providers"]}
+
+    page.goto(f"{server}/v1/ui/rules-editor")
+    page.click('[data-entity-target="providers"]')
+    expect(page.locator("#messageArea")).to_have_attribute("data-loaded", "Providers")
+
+    page.click("#addProviderButton")
+    provider_card = page.locator("#providersList .provider-card").last
+    provider_card.locator(".provider-name-input").fill("flaky")
+    provider_card.locator(".provider-base-url-input").fill("https://flaky.example/v1")
+    provider_card.locator(".provider-api-key-input").fill("DIRECT-KEY")
+    provider_card.locator(".advanced-options summary").click()
+
+    enabled = provider_card.locator(".provider-circuit-breaker-enabled")
+    threshold = provider_card.locator(".provider-circuit-breaker-failure-threshold")
+    window = provider_card.locator(".provider-circuit-breaker-window-seconds")
+    open_time = provider_card.locator(".provider-circuit-breaker-open-seconds")
+    expect(enabled).not_to_be_checked()
+    for field in (threshold, window, open_time):
+        expect(field).to_be_disabled()
+
+    enabled.check()
+    for field, default in ((threshold, "5"), (window, "60"), (open_time, "30")):
+        expect(field).to_be_enabled()
+        expect(field).to_have_value(default)
+    threshold.fill("3")
+    window.fill("20")
+    open_time.fill("15")
+    page.click("#saveButton")
+    expect(page.locator("#messageArea")).to_contain_text("updated successfully")
+    assert saved_circuit_breakers()["flaky"] == {
+        "failure_threshold": 3,
+        "window_seconds": 20.0,
+        "open_seconds": 15.0,
+    }
+
+    page.reload()
+    page.click('[data-entity-target="providers"]')
+    expect(page.locator("#messageArea")).to_have_attribute("data-loaded", "Providers")
+    providers = page.locator("#providersList .provider-card")
+    expect(providers).to_have_count(2)
+    flaky = providers.nth(1)
+    flaky.locator(".accordion-toggle").first.click()
+    flaky.locator(".advanced-options summary").click()
+    expect(flaky.locator(".provider-circuit-breaker-enabled")).to_be_checked()
+    expect(flaky.locator(".provider-circuit-breaker-failure-threshold")).to_have_value("3")
+    expect(flaky.locator(".provider-circuit-breaker-window-seconds")).to_have_value("20")
+    expect(flaky.locator(".provider-circuit-breaker-open-seconds")).to_have_value("15")
+    expect(flaky.locator(".provider-circuit-breaker-enabled")).to_be_visible()
+
+    page.evaluate("() => window.gatewayI18n.changeLanguage('ru')")
+    expect(flaky.locator(".upstream-limits-section:has(.provider-circuit-breaker-enabled) > .field-label")).to_have_text("Предохранитель провайдера")
+    expect(flaky.locator(".provider-circuit-breaker-failure-threshold")).to_have_attribute(
+        "aria-label", "Ошибок до срабатывания"
+    )
+    page.evaluate("() => window.gatewayI18n.changeLanguage('en')")
+
+    flaky.locator(".provider-circuit-breaker-failure-threshold").fill("0")
+    page.click("#saveButton")
+    expect(page.locator("#messageArea")).to_have_class("error")
+    flaky.locator(".provider-circuit-breaker-failure-threshold").fill("1.5")
+    page.click("#saveButton")
+    expect(page.locator("#messageArea")).to_have_class("error")
+    assert saved_circuit_breakers()["flaky"]["failure_threshold"] == 3
+
+    flaky.locator(".provider-circuit-breaker-enabled").uncheck()
+    page.click("#saveButton")
+    expect(page.locator("#messageArea")).to_contain_text("updated successfully")
+    assert saved_circuit_breakers()["flaky"] is None
 
 
 def test_upstream_manual_pause_and_resume_in_browser(page: Page, server):

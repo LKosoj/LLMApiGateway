@@ -361,7 +361,7 @@ def test_image_fallback_commits_once_from_final_success(upstream_status: int) ->
             {"model": "gateway-image", "prompt": "draw"},
             routes,
             [DownstreamHTTPException(upstream_status), (final_payload, 202)],
-            {"data": [{"url": "https://example.test/image.png"}]},
+            {"data": [{"b64_json": "image"}]},
         ) as (execute, _, prepare):
             response = await images.create_images_generation(request)
 

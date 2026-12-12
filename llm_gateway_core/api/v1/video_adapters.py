@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 MISCHIEF_MODEL = "llmgateway/mischief-1"
+HAPPYWAN_MODEL = "llmgateway/happywan"
 
 
 class VideoReference(BaseModel):
@@ -45,9 +46,9 @@ class VideoRequest(BaseModel):
 
     model: str = Field(min_length=1)
     prompt: str = Field(min_length=1)
-    duration: StrictInt | None = Field(default=None, ge=2, le=30)
+    duration: StrictInt | None = Field(default=None, ge=2, le=45)
     resolution: Literal["480p", "720p", "768p", "1080p", "2k"] | None = None
-    aspect_ratio: Literal["16:9", "4:3", "1:1", "3:4", "9:16"] | None = None
+    aspect_ratio: Literal["16:9", "4:3", "1:1", "3:4", "9:16", "adaptive"] | None = None
     seed: StrictInt | None = None
     generate_audio: StrictBool = True
     provider_options: VideoProviderOptions | None = None
@@ -63,6 +64,18 @@ class VideoRequest(BaseModel):
             raise ValueError("Duplicate frame_type")
         if any(reference.frame_type for reference in self.input_references):
             raise ValueError("frame_type belongs in frame_images")
+        if self.model != HAPPYWAN_MODEL:
+            if self.duration is not None and self.duration > 30:
+                raise ValueError("Duration above 30 seconds is supported only by HappyWan")
+            if self.aspect_ratio == "adaptive":
+                raise ValueError("adaptive aspect ratio is supported only by HappyWan")
+        else:
+            if self.duration is not None and self.duration < 4:
+                raise ValueError("HappyWan requires a duration of 4 to 45 seconds")
+            if self.seed is not None or self.provider_options is not None:
+                raise ValueError("HappyWan does not support seed and provider_options")
+            if not self.generate_audio:
+                raise ValueError("HappyWan always generates audio")
         if self.model == MISCHIEF_MODEL:
             if self.duration not in (3, 5):
                 raise ValueError("Mischief 1 requires a duration of 3 or 5 seconds")

@@ -31,9 +31,12 @@ import logging
 from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
+from llm_gateway_core.config.paths import STATIC_DIR
 from llm_gateway_core.middleware.auth import ROLE_MASTER, ROLE_USER
+from llm_gateway_core.services.upstream_routing_state import CircuitBreakerSettings
+from llm_gateway_core.utils.html_cache import get_template
 from llm_gateway_core.utils.ttl_cache import AsyncTtlCache
 
 if TYPE_CHECKING:
@@ -115,6 +118,16 @@ def _provider_models(provider: str, status_rows: list[dict[str, Any]]) -> list[s
     )
 
 
+def _provider_circuit_breaker(
+    upstream_state: Any, provider: str, provider_config: Any
+) -> dict[str, Any] | None:
+    """Breaker snapshot for a provider with a ``circuit_breaker`` block, else None."""
+    settings = CircuitBreakerSettings.from_config(getattr(provider_config, "circuit_breaker", None))
+    if settings is None:
+        return None
+    return upstream_state.circuit_breaker_snapshot(provider, settings)
+
+
 def _referenced_providers(fallback_rules: dict[str, Any]) -> set[str]:
     """Collect every provider name referenced by any fallback target."""
     referenced: set[str] = set()
@@ -129,6 +142,18 @@ def _referenced_providers(fallback_rules: dict[str, Any]) -> set[str]:
         if isinstance(ctx, dict) and ctx.get("provider"):
             referenced.add(ctx["provider"])
     return referenced
+
+
+@router.get("/ui/topology", response_class=HTMLResponse, tags=["Topology UI"])
+async def get_topology_page(request: Request) -> HTMLResponse:
+    html_path = STATIC_DIR / "topology.html"
+    if not html_path.exists():
+        raise HTTPException(status_code=404, detail="Topology page not found.")
+    try:
+        return HTMLResponse(content=await get_template(html_path))
+    except Exception as exc:
+        logger.exception("Error reading topology HTML")
+        raise HTTPException(status_code=500, detail="Could not load topology page.") from exc
 
 
 @router.get("/topology", tags=["Topology"])
@@ -207,6 +232,9 @@ async def get_topology(request: Request) -> JSONResponse:
                         "active_requests": active_by_provider.get(pname, 0),
                         "penalty": _provider_penalty_from_rows(provider_rows),
                         "models": _provider_models_from_rows(provider_rows),
+                        "circuit_breaker": _provider_circuit_breaker(
+                            upstream_state, pname, providers_config.get(pname)
+                        ),
                     },
                     "position": {"x": 600, "y": i * 100},
                 }

@@ -10,6 +10,7 @@ from llm_gateway_core.services.model_selection_strategy import (
     order_by_strategy,
 )
 from llm_gateway_core.services.upstream_latency_stats import UpstreamLatencyStats
+from llm_gateway_core.services.upstream_routing_state import UpstreamRoutingState
 from llm_gateway_core.utils.usage_tracking import (
     build_model_cost_rate_registry,
     calculate_model_cost_usd,
@@ -44,7 +45,35 @@ def _providers(models: dict[str, dict]) -> dict:
     return {"p": SimpleNamespace(models=models, usage_cost_currency="USD", usage_cost_units_per_usd=None)}
 
 
-def _order(rules, strategy, *, providers=None, stats=None, body=None, prompt_tokens=None, is_streaming=False):
+class _SamplePair(random.Random):
+    """Always picks the given two chain positions for p2c."""
+
+    def __init__(self, first: int, second: int) -> None:
+        super().__init__(0)
+        self._pair = [first, second]
+
+    def sample(self, population, k, **_kwargs):
+        return list(self._pair)
+
+
+def _p2c_stats(pair=(0, 1), *, latency=None, success=None, streaming=False) -> UpstreamLatencyStats:
+    stats = UpstreamLatencyStats(rng=_SamplePair(*pair))
+    for model, milliseconds in (latency or {}).items():
+        for _ in range(3):
+            if streaming:
+                stats.record_ttft("p", model, milliseconds)
+            else:
+                stats.record_ms_per_token("p", model, milliseconds * 100, 100)
+    for model, outcomes in (success or {}).items():
+        for outcome in outcomes:
+            stats.record_outcome("p", model, outcome)
+    return stats
+
+
+def _order(
+    rules, strategy, *, providers=None, stats=None, body=None, prompt_tokens=None, is_streaming=False,
+    routing_state=None, memory_key=None,
+):
     providers = providers or {}
     return order_by_strategy(
         rules,
@@ -55,6 +84,8 @@ def _order(rules, strategy, *, providers=None, stats=None, body=None, prompt_tok
         cost_rate_registry=build_model_cost_rate_registry(providers),
         request_body=body or {},
         prompt_tokens=prompt_tokens,
+        routing_state=routing_state,
+        memory_key=memory_key,
     )
 
 
@@ -237,3 +268,174 @@ def test_fastest_exploration_without_unmeasured_priority_picks_any_non_first_pai
     ordered = _order(_rules("p/fast", "p/slow", "p/never"), "fastest", stats=stats, is_streaming=True)
 
     assert _names(ordered) == ["p/slow", "p/fast", "p/never"]
+
+
+_KEY = ("user:1", "gw")
+
+
+def _remembered(provider: str, model: str) -> UpstreamRoutingState:
+    state = UpstreamRoutingState()
+    state.remember_last_good_target(_KEY, provider, model)
+    return state
+
+
+def test_lkgp_moves_remembered_target_to_front() -> None:
+    ordered = _order(
+        _rules("p/a", "p/b", "p/c"), "lkgp", routing_state=_remembered("p", "c"), memory_key=_KEY
+    )
+
+    assert _names(ordered) == ["p/c", "p/a", "p/b"]
+
+
+def test_lkgp_without_memory_keeps_config_order() -> None:
+    ordered = _order(_rules("p/a", "p/b"), "lkgp", routing_state=UpstreamRoutingState(), memory_key=_KEY)
+
+    assert _names(ordered) == ["p/a", "p/b"]
+
+
+def test_lkgp_target_missing_from_chain_keeps_config_order() -> None:
+    ordered = _order(
+        _rules("p/a", "p/b"), "lkgp", routing_state=_remembered("p", "gone"), memory_key=_KEY
+    )
+
+    assert _names(ordered) == ["p/a", "p/b"]
+
+
+def test_lkgp_already_first_is_noop() -> None:
+    ordered = _order(
+        _rules("p/a", "p/b"), "lkgp", routing_state=_remembered("p", "a"), memory_key=_KEY
+    )
+
+    assert _names(ordered) == ["p/a", "p/b"]
+
+
+def test_lkgp_duplicate_pair_moves_first_matching_entry() -> None:
+    rules = _rules("p/a", "p/b", "p/b")
+    rules[1]["upstream_key_pool"] = "first"
+    rules[2]["upstream_key_pool"] = "second"
+
+    ordered = _order(rules, "lkgp", routing_state=_remembered("p", "b"), memory_key=_KEY)
+
+    assert [rule.get("upstream_key_pool") for rule in ordered] == ["first", None, "second"]
+
+
+def test_lkgp_without_routing_state_or_memory_key_fails_loudly() -> None:
+    with pytest.raises(ValueError):
+        _order(_rules("p/a"), "lkgp", memory_key=_KEY)
+    with pytest.raises(ValueError):
+        _order(_rules("p/a"), "lkgp", routing_state=UpstreamRoutingState())
+
+
+def test_unknown_strategy_still_raises() -> None:
+    with pytest.raises(ValueError):
+        _order(_rules("p/a"), "nope")
+
+
+def test_p2c_better_score_first_with_two_targets() -> None:
+    stats = _p2c_stats(latency={"a": 500, "b": 100})
+
+    assert _names(_order(_rules("p/a", "p/b"), "p2c", stats=stats)) == ["p/b", "p/a"]
+
+
+def test_p2c_samples_two_distinct_positions_with_injected_rng() -> None:
+    # Only positions 1 and 3 compete; position 2 is faster but is not drawn.
+    stats = _p2c_stats((1, 3), latency={"a": 900, "b": 400, "c": 10, "d": 100})
+
+    ordered = _order(_rules("p/a", "p/b", "p/c", "p/d"), "p2c", stats=stats)
+
+    assert _names(ordered) == ["p/d", "p/a", "p/b", "p/c"]
+
+
+def test_p2c_low_success_rate_beats_low_latency() -> None:
+    stats = _p2c_stats(
+        latency={"a": 100, "b": 150},
+        success={"a": [True, False, False, False, False, True] * 2, "b": [True] * 5},
+    )
+    # a: 100 / success_rate(a) > 150 / 1.0
+    assert stats.success_rate("p", "a") < 0.66
+
+    assert _names(_order(_rules("p/a", "p/b"), "p2c", stats=stats)) == ["p/b", "p/a"]
+
+
+def test_p2c_success_rate_floor_prevents_division_blowup() -> None:
+    stats = _p2c_stats(latency={"a": 100, "b": 1000}, success={"a": [False] * 6, "b": [True] * 3})
+
+    assert _names(_order(_rules("p/a", "p/b"), "p2c", stats=stats)) == ["p/b", "p/a"]
+
+
+def test_p2c_unmeasured_latency_compares_by_success_rate_then_config_order() -> None:
+    stats = _p2c_stats(success={"a": [False] * 3, "b": [True] * 3})
+    assert _names(_order(_rules("p/a", "p/b"), "p2c", stats=stats)) == ["p/b", "p/a"]
+
+    # Equal reliability: the config order decides.
+    stats = _p2c_stats(latency={"b": 10})
+    assert _names(_order(_rules("p/a", "p/b"), "p2c", stats=stats)) == ["p/a", "p/b"]
+
+
+def test_p2c_unknown_targets_tie_keeps_config_order() -> None:
+    assert _names(_order(_rules("p/a", "p/b", "p/c"), "p2c", stats=_p2c_stats((0, 2)))) == [
+        "p/a", "p/b", "p/c",
+    ]
+
+
+def test_p2c_uses_stream_bucket_of_the_request() -> None:
+    stats = _p2c_stats(latency={"a": 100, "b": 500}, streaming=True)
+    for _ in range(3):
+        stats.record_ms_per_token("p", "a", 90_000, 100)
+        stats.record_ms_per_token("p", "b", 10_000, 100)
+
+    rules = _rules("p/a", "p/b")
+    assert _names(_order(rules, "p2c", stats=stats, is_streaming=True)) == ["p/a", "p/b"]
+    assert _names(_order(rules, "p2c", stats=stats, is_streaming=False)) == ["p/b", "p/a"]
+
+
+def test_p2c_single_target_unchanged() -> None:
+    assert _names(_order(_rules("p/a"), "p2c")) == ["p/a"]
+
+
+def _used(**counts: int) -> UpstreamRoutingState:
+    state = UpstreamRoutingState()
+    for model, count in counts.items():
+        for _ in range(count):
+            state.record_attempt_start("p", model, "key1")
+    return state
+
+
+def test_least_used_puts_least_requested_pair_first() -> None:
+    ordered = _order(_rules("p/a", "p/b", "p/c"), "least-used", routing_state=_used(a=5, b=3, c=1))
+
+    assert _names(ordered) == ["p/c", "p/a", "p/b"]
+
+
+def test_least_used_tie_keeps_config_order_and_rest_in_config_order() -> None:
+    ordered = _order(_rules("p/a", "p/b", "p/c", "p/d"), "least-used", routing_state=_used(a=4, b=2, c=2, d=9))
+
+    assert _names(ordered) == ["p/b", "p/a", "p/c", "p/d"]
+    assert _names(_order(_rules("p/a", "p/b"), "least-used", routing_state=_used())) == ["p/a", "p/b"]
+
+
+def test_least_used_sums_requests_over_all_upstream_keys_of_the_pair() -> None:
+    state = UpstreamRoutingState()
+    for key in ("k1", "k2", "k3"):
+        state.record_attempt_start("p", "a", key)
+    state.record_attempt_start("p", "b", "k1")
+    state.record_attempt_start("p", "b", "k1")
+
+    assert _names(_order(_rules("p/a", "p/b"), "least-used", routing_state=state)) == ["p/b", "p/a"]
+
+
+def test_least_used_ignores_requests_older_than_the_window() -> None:
+    clock = {"now": 1000.0}
+    state = UpstreamRoutingState(monotonic_func=lambda: clock["now"])
+    for _ in range(3):
+        state.record_attempt_start("p", "a", "k1")
+    clock["now"] += 3601
+    state.record_attempt_start("p", "b", "k1")
+
+    # a is idle for over an hour; b has one recent request.
+    assert _names(_order(_rules("p/b", "p/a"), "least-used", routing_state=state)) == ["p/a", "p/b"]
+
+
+def test_least_used_without_routing_state_fails_loudly() -> None:
+    with pytest.raises(ValueError):
+        _order(_rules("p/a", "p/b"), "least-used")

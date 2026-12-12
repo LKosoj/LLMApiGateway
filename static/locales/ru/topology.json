@@ -1,4 +1,7 @@
 {
+  "pageTitle": "LLM Gateway - Топология",
+  "heading": "Топология",
+  "intro": "Как модели шлюза маршрутизируются к провайдерам: слева каждая модель, справа провайдеры из её цепочки резервных маршрутов. Цвет рамки провайдера показывает его состояние (зелёный - работает, красный - ошибка, серый - не настроено); оранжевая пунктирная связь - цель при переполнении контекста. Нажмите на узел, чтобы увидеть детали и выделить цепочку. Данные обновляются каждые 5 секунд.",
   "title": "Топология провайдеров",
   "toolbar": {
     "refreshAction": "Обновить",
@@ -14,7 +17,8 @@
     "loading": "Загрузка топологии…",
     "loadFailed": "Не удалось загрузить топологию.",
     "bundleFailed": "Не удалось загрузить визуализацию топологии.",
-    "retryAction": "Повторить"
+    "retryAction": "Повторить",
+    "requestId": "Идентификатор запроса: {id}"
   },
   "node": {
     "steps": "{count, plural, one {# шаг} few {# шага} many {# шагов} other {# шага}}",
@@ -22,6 +26,7 @@
     "health": "Состояние: {value}",
     "notConfiguredSuffix": "не настроено",
     "penalty": "Штраф: {value}",
+    "circuit": "Предохранитель: {value}",
     "aria": "Узел топологии {label}. {details}"
   },
   "health": {
@@ -29,11 +34,17 @@
     "errorLabel": "ошибка",
     "invalidLabel": "не настроено"
   },
+  "circuit": {
+    "closed": "закрыт",
+    "open": "открыт, ещё {seconds} с",
+    "halfOpen": "проверка"
+  },
   "details": {
     "healthLabel": "Состояние",
     "configuredLabel": "Настроено",
     "activeRequests": "Активные запросы",
     "penaltyLabel": "Штраф",
+    "circuitLabel": "Предохранитель",
     "modelsLabel": "Модели",
     "maxAttempts": "Максимум попыток",
     "flagsLabel": "Флаги",
@@ -42,11 +53,14 @@
     "emptyChain": "— целей нет —",
     "retry": "повторов: {count}",
     "retryWithDelay": "повторов: {count} ({delay})",
-    "closeAction": "Закрыть"
+    "closeAction": "Закрыть",
+    "providerCardLink": "Карточка провайдера",
+    "modelCardLink": "Карточка модели"
   },
   "values": {
     "yesLabel": "да",
-    "noLabel": "нет"
+    "noLabel": "нет",
+    "notAvailable": "Нет данных"
   },
   "edge": {
     "contextOverflowShort": "контекст",
@@ -65,5 +79,8 @@
   "scope": {
     "config": "Конфигурация шлюза — общая",
     "activity": "Активность — по текущему ключу"
+  },
+  "format": {
+    "milliseconds": "{value} мс"
   }
 }

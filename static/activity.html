@@ -84,10 +84,7 @@
 
         <div id="actMeta" class="act-meta"><span id="actMetaText"></span><span id="actStaleBadge" class="stale-badge" hidden></span></div>
 
-        <div id="serverErrorEmpty" class="act-empty" hidden>
-            <strong data-i18n="activity:serverError.title">No data source for 5xx</strong>
-            <span data-i18n="activity:serverError.reason">The gateway does not currently persist a journal of upstream 5xx errors, so this view cannot be populated.</span>
-        </div>
+        <div id="actTotals" class="act-totals" hidden></div>
 
         <div id="actListing">
             <div class="act-table-wrap" tabindex="0">
@@ -109,6 +106,21 @@
                         <tr><td colspan="9" class="act-empty-cell" data-i18n="activity:loading">Loading activity...</td></tr>
                     </tbody>
                 </table>
+                <table class="act-table" id="failedTable" hidden>
+                    <thead>
+                        <tr>
+                            <th data-i18n="activity:table.time">Time</th>
+                            <th data-i18n="activity:table.requestId">Request ID</th>
+                            <th data-master-only hidden data-i18n="activity:table.key">Key</th>
+                            <th data-i18n="activity:table.operation">Operation</th>
+                            <th data-i18n="activity:table.requestedModel">Requested model</th>
+                            <th data-i18n="activity:table.attempts">Attempts</th>
+                            <th data-i18n="activity:table.lastError">Last error</th>
+                            <th data-i18n="activity:table.totalDuration">Total time</th>
+                        </tr>
+                    </thead>
+                    <tbody id="failedTableBody"></tbody>
+                </table>
             </div>
 
             <div class="act-pagination">
@@ -128,6 +140,7 @@
     <script src="/static/shared-auth.js"></script>
     <script src="/static/shared-nav.js"></script>
     <script src="/static/request-drawer.js"></script>
+    <script src="/static/request-attempts.js"></script>
     <script src="/static/activity.js"></script>
 </body>
 </html>

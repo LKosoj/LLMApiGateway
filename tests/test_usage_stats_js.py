@@ -108,7 +108,7 @@ def test_usage_stats_topology_uses_local_vendor_bundle():
     assert "esm.sh" not in html
     assert "type=\"importmap\"" not in html
 
-    js = Path("static/usage-stats.js").read_text(encoding="utf-8")
+    js = Path("static/topology-graph.js").read_text(encoding="utf-8")
     assert "'/static/vendor/topology.bundle.mjs'" in js
     assert "'/static/vendor/topology.bundle.css'" in js
     # The old CDN imports must not come back — they break inside firewalled networks
@@ -298,7 +298,7 @@ def test_usage_recent_statuses_use_a_closed_catalog_map_and_keep_unknown_values_
 
 
 def test_usage_topology_rerenders_locale_without_replacing_react_root():
-    stats = Path("static/usage-stats.js").read_text(encoding="utf-8")
+    stats = Path("static/topology-graph.js").read_text(encoding="utf-8")
 
     assert "localeRevision" in stats
     assert "rerenderLocale:" in stats

@@ -86,7 +86,7 @@ def test_rules_locale_change_preserves_editor_and_eval_state_without_requests(
 
     page.evaluate("() => window.gatewayI18n.changeLanguage('ru')")
     expect(page.locator("html")).to_have_attribute("lang", "ru")
-    expect(page.locator('[data-entity-target="images"]')).to_have_text("Изображения")
+    expect(page.locator('[data-entity-target="images"]')).to_have_text("Изображения и видео")
     expect(page.locator("#saveButton")).to_contain_text("Сохранить")
     expect(page.locator('[data-entity-target="images"]')).to_have_attribute("aria-current", "true")
     expect(page.locator("#saveButton")).to_have_attribute(

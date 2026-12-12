@@ -1,0 +1,102 @@
+/* Provider and model card pages: what report.css does not cover. */
+
+.ec-keys {
+    display: grid;
+    gap: 4px;
+}
+
+.ec-key {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.ec-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0 0 16px;
+}
+
+.ec-links a {
+    text-decoration: none;
+}
+
+.ec-actions-cell {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.ec-test-result {
+    display: block;
+    margin-top: 4px;
+    font-size: 12px;
+}
+
+.ec-test-result[data-state="ok"] {
+    color: var(--success);
+}
+
+.ec-test-result[data-state="fail"] {
+    color: var(--error);
+}
+
+.ec-order {
+    margin: 4px 0 0;
+    padding-inline-start: 22px;
+}
+
+.ec-order li {
+    margin: 2px 0;
+}
+
+.ec-order li[data-first] {
+    font-weight: 700;
+}
+
+.ec-graph {
+    height: 320px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-sunken);
+}
+
+.ec-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+    background: rgba(15, 23, 42, 0.52);
+}
+
+.ec-overlay.visible {
+    display: flex;
+}
+
+.ec-modal {
+    width: min(460px, 100%);
+    padding: 24px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--bg-elevated);
+    color: var(--text);
+    box-shadow: var(--shadow-lg);
+    box-sizing: border-box;
+}
+
+.ec-modal h2 {
+    margin-top: 0;
+    color: var(--text-strong);
+}
+
+.ec-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 16px;
+}

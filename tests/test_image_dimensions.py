@@ -9,7 +9,9 @@ from fastapi import HTTPException
 from PIL import Image
 
 from llm_gateway_core.api.v1 import image_dimensions as image_dimensions_module
+from llm_gateway_core.api.v1.image_adapters import ImageDownstreamResponseError, normalize_downstream_image_response
 from llm_gateway_core.api.v1.image_dimensions import image_dimensions_match
+from llm_gateway_core.config.loader import OperationRoute
 from llm_gateway_core.api.v1.web_safe_fetch import _ValidatedFetchUrl
 from tests import test_images_endpoint as endpoint_support
 
@@ -73,7 +75,7 @@ def test_no_exact_size_does_not_inspect_response(endpoint, size):
     payload = {"model": "gateway/image-gen", "prompt": "Draw a tree"}
     if size is not None:
         payload["size"] = size
-    result = {"data": [{"url": "https://example.com/image.png"}]}
+    result = {"data": [{"b64_json": encoded_image(32, 64)}]}
     with endpoint._client(endpoint_support._FakeDownstreamResponse(result)) as (client, _, upstream):
         upstream.get.reset_mock()
         response = client.post("/v1/images/generations", json=payload,
@@ -203,7 +205,7 @@ def test_image_url_is_downloaded_on_each_size_attempt(endpoint):
         assert safe_get.await_count == 2
         assert upstream.post.await_count == 2
     assert response.status_code == 200
-    assert response.json() == payload
+    assert response.json() == {"data": [{"url": url, "b64_json": encoded_image(32, 64)}]}
 
 
 @pytest.mark.parametrize("size", ["bad", "0x64", 32])
@@ -237,3 +239,89 @@ def test_gif_response_to_gif_request_is_returned_without_retry(endpoint):
     assert response.status_code == 200
     upstream.post.assert_awaited_once()
     assert response.json() == result
+
+
+def _url_image_response(url, content):
+    return httpx.Response(200, content=content, request=httpx.Request("GET", url))
+
+
+@pytest.mark.parametrize("transport", ["generation", "multipart_edit"])
+def test_image_url_response_is_returned_as_b64_json(endpoint, transport):
+    url = "https://example.com/image.jpg"
+    image_bytes = base64.b64decode(encoded_image(32, 64, "JPEG"))
+    payload = {"data": [{"url": url, "revised_prompt": None}]}
+    request = {"model": "gateway/image-gen", "prompt": "Draw a tree"}
+    kwargs = {"headers": {"Authorization": "Bearer test-gateway-key"}}
+    path = "/v1/images/generations"
+    if transport == "multipart_edit":
+        path = "/v1/images/edits"
+        request["model"] = "gateway/image-edit"
+        kwargs.update(data=request, files={"image": ("input.png", endpoint_support.PNG_BYTES, "image/png")})
+    else:
+        kwargs["json"] = request
+    with (
+        patch.object(
+            image_dimensions_module,
+            "_get_with_public_redirects",
+            new=AsyncMock(return_value=(_url_image_response(url, image_bytes), url)),
+        ) as safe_get,
+        endpoint._client(endpoint_support._FakeDownstreamResponse(payload)) as (client, _, _upstream),
+    ):
+        response = client.post(path, **kwargs)
+    assert response.status_code == 200
+    safe_get.assert_awaited_once_with(url)
+    assert response.json()["data"] == [
+        {"url": url, "revised_prompt": None, "b64_json": base64.b64encode(image_bytes).decode()}
+    ]
+
+
+def test_image_url_is_kept_when_client_requests_url(endpoint):
+    url = "https://example.com/image.jpg"
+    payload = {"data": [{"url": url}]}
+    with (
+        patch.object(image_dimensions_module, "_get_with_public_redirects", new=AsyncMock()) as safe_get,
+        endpoint._client(endpoint_support._FakeDownstreamResponse(payload)) as (client, _, _upstream),
+    ):
+        response = client.post(
+            "/v1/images/generations",
+            json={"model": "gateway/image-gen", "prompt": "Draw a tree", "response_format": "url"},
+            headers={"Authorization": "Bearer test-gateway-key"},
+        )
+    assert response.status_code == 200
+    safe_get.assert_not_awaited()
+    assert response.json() == payload
+
+
+@pytest.mark.parametrize("failure", [HTTPException(status_code=400, detail="private"), httpx.ConnectError("down")])
+def test_image_url_download_failure_is_explicit_downstream_error(failure):
+    url = "https://example.com/image.jpg"
+    with patch.object(image_dimensions_module, "_get_with_public_redirects", new=AsyncMock(side_effect=failure)):
+        with pytest.raises(image_dimensions_module.ImageDownstreamResponseError):
+            asyncio.run(image_dimensions_module.inline_image_urls({"data": [{"url": url}]}, AsyncMock()))
+
+
+@pytest.mark.parametrize("transport", ["generation", "multipart_edit"])
+def test_http_200_error_body_falls_back_to_next_route(endpoint, transport):
+    error_body = {"error": {"message": "Provider rejected the prompt", "code": 400}}
+    correct = {"data": [{"b64_json": encoded_image(32, 64)}]}
+    request = {"model": "gateway/image-gen", "prompt": "Draw a tree"}
+    kwargs = {"headers": {"Authorization": "Bearer test-gateway-key"}}
+    path = "/v1/images/generations"
+    if transport == "multipart_edit":
+        path = "/v1/images/edits"
+        request["model"] = "gateway/image-edit"
+        kwargs.update(data=request, files={"image": ("input.png", endpoint_support.PNG_BYTES, "image/png")})
+    else:
+        kwargs["json"] = request
+    responses = [endpoint_support._FakeDownstreamResponse(error_body), endpoint_support._FakeDownstreamResponse(correct)]
+    with endpoint._client(responses) as (client, _, upstream):
+        response = client.post(path, **kwargs)
+    assert upstream.post.await_count == 2
+    assert response.status_code == 200
+    assert response.json() == correct
+
+
+def test_error_body_detail_carries_provider_message():
+    route = OperationRoute(provider="p", model="m", target_path="/images/generations")
+    with pytest.raises(ImageDownstreamResponseError, match="provider error: Provider rejected the prompt"):
+        normalize_downstream_image_response({"error": {"message": "Provider rejected the prompt", "code": 400}}, route, {})

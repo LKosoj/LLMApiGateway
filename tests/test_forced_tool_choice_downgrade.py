@@ -52,6 +52,28 @@ class ForcedToolChoiceErrorDetectionTests(unittest.TestCase):
                 self.assertFalse(is_forced_tool_choice_unsupported_error(error_detail))
 
 
+def _stream_error(provider_text: str) -> RequestErrorDetail:
+    # Streaming requests carry the provider text only in diagnostic_detail.
+    return RequestErrorDetail(
+        "Upstream request failed with HTTP status 400.",
+        status_code=400,
+        diagnostic_detail=f"Upstream request failed with HTTP status 400. Provider error: {provider_text}",
+    )
+
+
+class ForcedToolChoiceStreamDetectionTests(unittest.TestCase):
+    def test_stream_error_reads_the_rejection_from_diagnostic_detail(self):
+        self.assertTrue(is_forced_tool_choice_unsupported_error(_stream_error(ALIBABA_REJECTION)))
+
+    def test_stream_error_with_other_provider_text_is_not_detected(self):
+        for text in (
+            '{"error":{"message":"maximum context length is 8192 tokens, however you requested 9000"}}',
+            '{"error":{"message":"text content is empty"}}',
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(is_forced_tool_choice_unsupported_error(_stream_error(text)))
+
+
 class ForcedToolChoiceDowngradeTests(unittest.TestCase):
     def test_required_is_lowered_to_auto(self):
         payload = {"tool_choice": "required", "tools": [{"type": "function"}]}
@@ -108,7 +130,9 @@ class ForcedToolChoiceRoutingStateTests(unittest.TestCase):
         self.assertFalse(state.get_status_rows()[0]["forced_tool_choice_unsupported"])
 
 
-def _post_tool_call_chat(scenario: _ChatRateLimitHeaderScenario, tool_choice: object = "required"):
+def _post_tool_call_chat(
+    scenario: _ChatRateLimitHeaderScenario, tool_choice: object = "required", stream: bool = False
+):
     return scenario.client.post(
         "/v1/chat/completions",
         json={
@@ -124,6 +148,7 @@ def _post_tool_call_chat(scenario: _ChatRateLimitHeaderScenario, tool_choice: ob
                 }
             ],
             "tool_choice": tool_choice,
+            "stream": stream,
         },
         headers={"Authorization": "Bearer test-gateway-key"},
     )
@@ -155,6 +180,20 @@ class ForcedToolChoiceDispatchTests(unittest.TestCase):
             response = _post_tool_call_chat(scenario)
 
             self.assertEqual(response.status_code, 200)
+            self.assertEqual(_sent_tool_choices(scenario.make_llm_request), ["required", "auto"])
+            self.assertTrue(
+                scenario.upstream_state.forced_tool_choice_unsupported("groq", "groq-model")
+            )
+
+    def test_stream_request_rejected_via_diagnostic_detail_is_retried_as_auto(self):
+        async def fake_make_llm_request(*args, **_kwargs):
+            if args[3].get("tool_choice") == "required":
+                return None, _stream_error(ALIBABA_REJECTION)
+            return _success_response(), None
+
+        with _ChatRateLimitHeaderScenario(fake_make_llm_request) as scenario:
+            _post_tool_call_chat(scenario, stream=True)
+
             self.assertEqual(_sent_tool_choices(scenario.make_llm_request), ["required", "auto"])
             self.assertTrue(
                 scenario.upstream_state.forced_tool_choice_unsupported("groq", "groq-model")

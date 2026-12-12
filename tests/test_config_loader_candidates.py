@@ -936,6 +936,51 @@ def test_strategy_reaches_runtime_rules_for_fallback_and_pool(tmp_path: Path) ->
     assert _build_model_fallback_configs(loader._fallback_rules_base)[0].strategy == "cheapest"  # noqa: SLF001
 
 
+NEW_STRATEGIES = ["lkgp", "p2c", "least-used"]
+
+
+@pytest.mark.parametrize("strategy", NEW_STRATEGIES)
+def test_new_strategies_reach_runtime_rules_without_prices(tmp_path: Path, strategy: str) -> None:
+    # Unlike cheapest, these strategies need no input_rate/output_rate.
+    bundle = (
+        _bundle(tmp_path)
+        .with_candidate(
+            ConfigFile.FALLBACK_RULES, json.dumps([_cheapest_rule(strategy=strategy)]).encode()
+        )
+        .with_candidate(
+            ConfigFile.MODEL_RULES,
+            json.dumps({
+                "upstream_model_pools": {
+                    "gateway/pool": {
+                        "fallback_models": [{"provider": "primary", "model": "pool-model"}],
+                        "strategy": strategy,
+                    }
+                }
+            }).encode(),
+        )
+    )
+
+    loader = ConfigLoader.from_source_bundle(bundle).load_complete()
+
+    assert loader.fallback_rules["gateway/chat"]["strategy"] == strategy
+    assert loader.fallback_rules["gateway/pool"]["strategy"] == strategy
+
+
+@pytest.mark.parametrize("strategy", NEW_STRATEGIES)
+def test_new_strategies_and_rotate_models_are_mutually_exclusive(
+    tmp_path: Path, strategy: str
+) -> None:
+    bundle = _bundle(tmp_path).with_candidate(
+        ConfigFile.FALLBACK_RULES,
+        json.dumps([_cheapest_rule(strategy=strategy, rotate_models=True)]).encode(),
+    )
+
+    with pytest.raises(ConfigError) as error:
+        ConfigLoader.from_source_bundle(bundle).load_complete()
+
+    assert "mutually exclusive" in str(error.value.__cause__)
+
+
 def test_strategy_defaults_to_ordered(tmp_path: Path) -> None:
     loader = ConfigLoader.from_source_bundle(_bundle(tmp_path)).load_complete()
 

@@ -178,6 +178,10 @@ class DeepResearchProcessRunner:
         return self._state
 
     @property
+    def capacity(self) -> int:
+        return self._capacity
+
+    @property
     def active_process_count(self) -> int:
         return len(self._owners)
 

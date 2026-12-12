@@ -30,7 +30,7 @@ from llm_gateway_core.services.accounting import (
     CostSource,
 )
 from llm_gateway_core.services.active_requests import ActiveRequestsRegistry
-from llm_gateway_core.services.upstream_routing_state import fingerprint_api_key
+from llm_gateway_core.services.upstream_routing_state import CircuitBreakerSettings, fingerprint_api_key
 from tests.runtime_test_support import installed_runtime
 
 
@@ -94,6 +94,10 @@ class _FakeTokensUsageDB:
     ):
         self.count_calls.append(api_key_id)
         return len(self.records)
+
+    async def get_usage_records_totals(self, **kwargs):
+        return {"count": len(self.records), "prompt_tokens": 0, "completion_tokens": 0,
+                "cost": 0, "avg_duration_ms": None}
 
     async def get_aggregated_usage(self, period: str, start_date=None, end_date=None, *, api_key_id=None):
         self.aggregated_calls.append((period, start_date, end_date, api_key_id))
@@ -684,6 +688,37 @@ class StatsApiPaginationTests(unittest.TestCase):
         self.assertEqual(rows[0]["provider"], "openrouter")
         self.assertEqual(rows[0]["upstream_key_fingerprint"], "abc123")
         self.assertEqual(rows[0]["health_status"], "healthy")
+
+    def test_upstream_status_rows_expose_circuit_breaker_fields(self):
+        loader = ConfigLoader()
+        loader.providers_config = {
+            "flaky": ProviderDetails(
+                baseUrl="https://flaky.example", apikey="k", circuit_breaker={"failure_threshold": 1}
+            ),
+            "steady": ProviderDetails(baseUrl="https://steady.example", apikey="k"),
+            # The block was removed after the breaker opened: the old state is hidden.
+            "unblocked": ProviderDetails(baseUrl="https://unblocked.example", apikey="k"),
+        }
+        with self._client(_FakeTokensUsageDB(), config_loader=loader) as client:
+            upstream_state = client.app.state.services.upstream_routing_state
+            settings = CircuitBreakerSettings(failure_threshold=1, window_seconds=60.0, open_seconds=30.0)
+            upstream_state.mark_health("flaky", "m", "fp", "error", "HTTP 502")
+            upstream_state.mark_health("steady", "m", "fp", "healthy", None)
+            upstream_state.mark_health("unblocked", "m", "fp", "error", "HTTP 502")
+            upstream_state.circuit_record("flaky", settings, failed=True, probe=False, error_detail="502")
+            upstream_state.circuit_record("unblocked", settings, failed=True, probe=False, error_detail="502")
+            response = client.get(
+                "/v1/api/upstream-status",
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        rows = {row["provider"]: row for row in response.json()["rows"]}
+        self.assertEqual(rows["flaky"]["circuit_state"], "open")
+        self.assertGreater(rows["flaky"]["circuit_open_remaining_seconds"], 0)
+        self.assertIsNone(rows["steady"]["circuit_state"])
+        self.assertIsNone(rows["unblocked"]["circuit_state"])
+        self.assertEqual(rows["unblocked"]["circuit_recent_failures"], 0)
 
     def test_upstream_pause_api_resolves_saved_keys_and_pauses_then_resumes(self):
         loader = ConfigLoader()

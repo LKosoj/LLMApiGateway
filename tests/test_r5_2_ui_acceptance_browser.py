@@ -31,6 +31,8 @@ AXE_PATH = (
 MASTER_PAGES = (
     "/v1/ui/live",
     "/v1/ui/failures",
+    "/v1/ui/jobs",
+    "/v1/ui/topology",
     "/v1/ui/overview",
     "/v1/ui/activity",
     "/v1/ui/docs",
@@ -50,6 +52,7 @@ USER_PAGES = (
     "/v1/ui/activity",
     "/v1/ui/docs",
     "/v1/ui/quota",
+    "/v1/ui/playground",
     "/v1/ui/free-models",
 )
 
@@ -142,6 +145,7 @@ def _create_virtual_key(context: BrowserContext, base_url: str) -> str:
     response = context.request.post(
         f"{base_url}/v1/admin/api-keys",
         data={"name": "r5-2-browser-user"},
+        headers={"Origin": base_url},
     )
     assert response.status == 201, response.text()
     return str(response.json()["api_key"])

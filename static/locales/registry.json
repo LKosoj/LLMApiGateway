@@ -31,7 +31,10 @@
     "free_models",
     "live",
     "failures",
-    "my_key"
+    "provider_card",
+    "model_card",
+    "my_key",
+    "jobs"
   ],
   "pageNamespaces": {
     "runtime": [
@@ -101,9 +104,25 @@
       "common",
       "failures"
     ],
+    "provider-card": [
+      "common",
+      "provider_card"
+    ],
+    "model-card": [
+      "common",
+      "model_card"
+    ],
     "my-key": [
       "common",
       "my_key"
+    ],
+    "jobs": [
+      "common",
+      "jobs"
+    ],
+    "topology": [
+      "common",
+      "topology"
     ]
   }
 }

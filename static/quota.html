@@ -42,6 +42,14 @@
             <h2 class="upstream-quotas-title" data-i18n="quota:upstreamTitle">Upstream Subscriptions</h2>
             <div id="upstream-quotas-grid"></div>
         </section>
+
+        <section id="provider-limits-section" class="upstream-quotas-section" style="display:none;">
+            <h2 class="upstream-quotas-title" data-i18n="quota:providerLimitsTitle">API provider limits</h2>
+            <p class="upstream-card-meta" data-i18n="quota:providerLimitsHint">Limits from the gateway config (per provider key), what the gateway has counted itself, and limits the provider has reported.</p>
+            <div id="provider-limits-error" class="upstream-card-error" role="alert" hidden></div>
+            <p id="provider-limits-empty" class="upstream-card-meta" data-i18n="quota:providerLimitsEmpty" hidden>No provider has limits configured, and none has reported its own.</p>
+            <div id="provider-limits-grid"></div>
+        </section>
     </div>
 
     <script src="/static/vendor/ui-runtime.bundle.js"></script>

@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en" data-i18n-page="provider-card">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title data-i18n="provider_card:pageTitle">LLM Gateway - Provider</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="stylesheet" href="/static/theme.css">
+    <link rel="stylesheet" href="/static/report.css">
+    <link rel="stylesheet" href="/static/entity-card.css">
+    <link rel="stylesheet" href="/static/shared-nav.css">
+    <script src="/static/theme.js"></script>
+</head>
+<body>
+    <div class="top-nav">
+        <div class="top-nav-content">
+            <nav class="gateway-nav-mount" data-gateway-nav hidden></nav>
+            <div class="gateway-nav-actions">
+                <label class="gateway-locale-label" for="localeSelect" data-i18n="common:languageLabel">Language</label>
+                <select id="localeSelect" class="gateway-locale-select" data-locale-select></select>
+                <button id="darkModeToggle" type="button" aria-label="Switch to dark mode" data-i18n-aria-label="common:theme.switchToDark" class="theme-toggle">
+                    <span class="icon-placeholder"></span>
+                </button>
+            </div>
+        </div>
+        <div class="gateway-locale-error" role="alert" data-locale-error hidden></div>
+    </div>
+
+    <main class="rp-page">
+        <div class="rp-head">
+            <div>
+                <h1 id="cardTitle" tabindex="-1"></h1>
+                <p data-i18n="provider_card:intro">One provider: settings, keys, models, availability and recent results.</p>
+            </div>
+            <div class="rp-actions">
+                <span id="updatedAt" class="rp-updated" aria-live="polite"></span>
+                <select id="rangeSelect" class="rp-select" aria-label="Period" data-i18n-aria-label="provider_card:rangeLabel">
+                    <option value="24h" data-i18n="provider_card:ranges.24h">Last 24 hours</option>
+                    <option value="7d" data-i18n="provider_card:ranges.7d">Last 7 days</option>
+                    <option value="30d" data-i18n="provider_card:ranges.30d">Last 30 days</option>
+                </select>
+                <button id="refreshBtn" type="button" class="rp-btn" data-i18n="provider_card:actions.refresh">Refresh</button>
+            </div>
+        </div>
+
+        <div id="messageArea" class="error-banner" hidden></div>
+        <pre id="messageDetail" data-i18n-raw-detail hidden></pre>
+
+        <div id="cardLinks" class="ec-links"></div>
+
+        <section class="rp-kpis">
+            <div class="rp-kpi" id="kpiRequests">
+                <div class="rp-kpi-label" data-i18n="provider_card:kpis.requests">Requests</div>
+                <div class="rp-kpi-value" data-kpi-value>—</div>
+                <div class="rp-kpi-note" data-kpi-note></div>
+            </div>
+            <div class="rp-kpi" id="kpiErrors">
+                <div class="rp-kpi-label" data-i18n="provider_card:kpis.errors">Failed attempts</div>
+                <div class="rp-kpi-value" data-kpi-value>—</div>
+                <div class="rp-kpi-note" data-kpi-note></div>
+            </div>
+            <div class="rp-kpi" id="kpiCost">
+                <div class="rp-kpi-label" data-i18n="provider_card:kpis.cost">Spend</div>
+                <div class="rp-kpi-value" data-kpi-value>—</div>
+                <div class="rp-kpi-note" data-kpi-note></div>
+            </div>
+            <div class="rp-kpi" id="kpiDuration">
+                <div class="rp-kpi-label" data-i18n="provider_card:kpis.duration">Average duration</div>
+                <div class="rp-kpi-value" data-kpi-value>—</div>
+                <div class="rp-kpi-note" data-kpi-note></div>
+            </div>
+        </section>
+
+        <section class="rp-panel">
+            <div class="rp-panel-head">
+                <h2 data-i18n="provider_card:config.heading">config</h2>
+                <span class="rp-hint" data-i18n="provider_card:config.hint">hint</span>
+            </div>
+            <div id="configFacts" class="rp-facts"></div>
+        </section>
+        <section class="rp-panel">
+            <div class="rp-panel-head">
+                <h2 data-i18n="provider_card:keys.heading">keys</h2>
+                <span class="rp-hint" data-i18n="provider_card:keys.hint">hint</span>
+            </div>
+            <div class="rp-table-wrap">
+                <table class="rp-table">
+                    <thead>
+                        <tr>
+                            <th data-i18n="provider_card:keys.columns.fingerprint">fingerprint</th>
+                            <th data-i18n="provider_card:keys.columns.pool">pool</th>
+                            <th data-i18n="provider_card:keys.columns.enabled">enabled</th>
+                        </tr>
+                    </thead>
+                    <tbody id="keysBody"></tbody>
+                </table>
+            </div>
+            <div id="keysEmpty" class="rp-empty" data-i18n="provider_card:keys.empty" hidden>Empty.</div>
+        </section>
+        <section class="rp-panel" id="circuitPanel" hidden>
+            <div class="rp-panel-head">
+                <h2 data-i18n="provider_card:circuit.heading">circuit</h2>
+                <span class="rp-hint" data-i18n="provider_card:circuit.hint">hint</span>
+            </div>
+            <div id="circuitFacts" class="rp-facts"></div>
+            <div class="rp-actions"><button id="circuitResetBtn" type="button" class="rp-btn" data-i18n="provider_card:circuit.reset">Reset circuit breaker</button></div>
+        </section>
+        <section class="rp-panel">
+            <div class="rp-panel-head">
+                <h2 data-i18n="provider_card:models.heading">models</h2>
+                <span class="rp-hint" data-i18n="provider_card:models.hint">hint</span>
+            </div>
+            <div class="rp-table-wrap">
+                <table class="rp-table">
+                    <thead>
+                        <tr>
+                            <th data-i18n="provider_card:models.columns.model">model</th>
+                            <th data-i18n="provider_card:models.columns.price">price</th>
+                            <th data-i18n="provider_card:models.columns.limits">limits</th>
+                            <th data-i18n="provider_card:models.columns.speed">speed</th>
+                            <th data-i18n="provider_card:models.columns.state">state</th>
+                            <th data-i18n="provider_card:models.columns.actions">actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="modelsBody"></tbody>
+                </table>
+            </div>
+            <div id="modelsEmpty" class="rp-empty" data-i18n="provider_card:models.empty" hidden>Empty.</div>
+        </section>
+        <section class="rp-panel">
+            <div class="rp-panel-head">
+                <h2 data-i18n="provider_card:usedIn.heading">usedIn</h2>
+                <span class="rp-hint" data-i18n="provider_card:usedIn.hint">hint</span>
+            </div>
+            <div class="rp-table-wrap">
+                <table class="rp-table">
+                    <thead>
+                        <tr>
+                            <th data-i18n="provider_card:usedIn.columns.gatewayModel">gatewayModel</th>
+                            <th data-i18n="provider_card:usedIn.columns.kind">kind</th>
+                            <th data-i18n="provider_card:usedIn.columns.role">role</th>
+                            <th data-i18n="provider_card:usedIn.columns.position">position</th>
+                            <th data-i18n="provider_card:usedIn.columns.model">model</th>
+                        </tr>
+                    </thead>
+                    <tbody id="usedInBody"></tbody>
+                </table>
+            </div>
+            <div id="usedInEmpty" class="rp-empty" data-i18n="provider_card:usedIn.empty" hidden>Empty.</div>
+        </section>
+        <section class="rp-panel">
+            <div class="rp-panel-head">
+                <h2 data-i18n="provider_card:upstream.heading">upstream</h2>
+                <span class="rp-hint" data-i18n="provider_card:upstream.hint">hint</span>
+            </div>
+            <div class="rp-table-wrap">
+                <table class="rp-table">
+                    <thead>
+                        <tr>
+                            <th data-i18n="provider_card:upstream.columns.model">model</th>
+                            <th data-i18n="provider_card:upstream.columns.key">key</th>
+                            <th data-i18n="provider_card:upstream.columns.attempts">attempts</th>
+                            <th data-i18n="provider_card:upstream.columns.errors">errors</th>
+                            <th data-i18n="provider_card:upstream.columns.success">success</th>
+                            <th data-i18n="provider_card:upstream.columns.topError">topError</th>
+                            <th data-i18n="provider_card:upstream.columns.duration">duration</th>
+                        </tr>
+                    </thead>
+                    <tbody id="upstreamBody"></tbody>
+                </table>
+            </div>
+            <div id="upstreamEmpty" class="rp-empty" data-i18n="provider_card:upstream.empty" hidden>Empty.</div>
+        </section>
+    </main>
+
+    <div id="confirmOverlay" class="ec-overlay" hidden>
+        <div class="ec-modal">
+            <h2 id="confirmTitle" tabindex="-1"></h2>
+            <p id="confirmText"></p>
+            <div class="ec-modal-actions">
+                <button type="button" class="rp-btn" data-dialog-close data-i18n="provider_card:confirm.cancel">Cancel</button>
+                <button id="confirmOk" type="button" class="rp-btn rp-btn-primary" data-i18n="provider_card:confirm.ok">Confirm</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/vendor/ui-runtime.bundle.js"></script>
+    <script src="/static/shared-auth.js"></script>
+    <script src="/static/shared-nav.js"></script>
+    <script src="/static/report.js"></script>
+    <script src="/static/entity-card.js"></script>
+    <script src="/static/provider-card.js"></script>
+</body>
+</html>

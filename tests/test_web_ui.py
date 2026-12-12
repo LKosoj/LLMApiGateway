@@ -224,12 +224,12 @@ def test_gateway_docs_page_renders_catalog_and_connection_sections(page: Page, s
     assert abs(positions[0]["left"] - positions[2]["left"]) <= 2
     assert abs(positions[0]["left"] - positions[4]["left"]) <= 2
     all_service_cards = page.locator(".docs-section .service-card")
-    expect(all_service_cards).to_have_count(22)
+    expect(all_service_cards).to_have_count(25)
     overflowing_elements = all_service_cards.evaluate_all(
         """
         cards => cards.flatMap(card => {
             const cardRect = card.getBoundingClientRect();
-            return [...card.querySelectorAll('table, th, td, code, .param-label')]
+            return [...card.querySelectorAll('table, th, td, code:not(pre code), .param-label')]
                 .filter(element => {
                     const rect = element.getBoundingClientRect();
                     return rect.right > cardRect.right + 1 || rect.left < cardRect.left - 1;
@@ -506,7 +506,7 @@ def test_admin_navigation_is_consistent_across_ui_pages(page: Page, server):
 
     expected_labels = [
         "Live now", "Model failures", "Overview", "Activity", "Analytics (legacy)", "Quota", "Rejections",
-        "Rules Editor", "API Keys", "Pricing", "Playground", "Translator Check", "Free LLM Catalog", "Docs",
+        "Background jobs", "Topology", "Rules Editor", "API Keys", "Pricing", "Playground", "Translator Check", "Free LLM Catalog", "Docs",
     ]
     pages = [
         ("/v1/ui/live", "Live now"),
@@ -518,6 +518,7 @@ def test_admin_navigation_is_consistent_across_ui_pages(page: Page, server):
         ("/v1/ui/rules-editor", "Rules Editor"),
         ("/v1/ui/playground", "Playground"),
         ("/v1/ui/api-keys", "API Keys"),
+        ("/v1/ui/topology", "Topology"),
     ]
 
     for path, active_label in pages:
@@ -1173,6 +1174,34 @@ def test_strategy_select_saves_and_reloads(page: Page, server):
     expect(page.locator("#messageRawDetail")).to_contain_text(
         "uses strategy=cheapest, but providers.json has no input_rate/output_rate for: openai/gpt-4o-mini"
     )
+
+
+def test_new_strategies_are_listed_and_save_and_reload(page: Page, server):
+    add_session(page, server)
+
+    page.goto(f"{server}/v1/ui/rules-editor")
+    page.click('[data-entity-target="rules"]')
+    expect(page.locator("#messageArea")).to_have_attribute("data-loaded", "Fallback Rules")
+    expand_first_card(page, "#rulesList")
+    card = page.locator("#rulesList .rule-card").first
+    values = card.locator(".strategy-select option").evaluate_all("options => options.map(o => o.value)")
+    assert values == ["ordered", "fastest", "cheapest", "lkgp", "p2c", "least-used"]
+    # Labels come from the i18n catalog, not from the raw option values.
+    labels = card.locator(".strategy-select option").all_text_contents()
+    assert all(label.startswith(f"{value} ") and label != value for value, label in zip(values, labels))
+
+    for strategy in ("lkgp", "p2c", "least-used"):
+        card.locator(".strategy-select").select_option(strategy)
+        expect(card.locator(".rotate-models-checkbox")).to_be_disabled()
+        page.click("#saveButton")
+        expect(page.locator("#messageArea")).to_contain_text("updated successfully")
+
+        page.reload()
+        page.click('[data-entity-target="rules"]')
+        expect(page.locator("#messageArea")).to_have_attribute("data-loaded", "Fallback Rules")
+        expand_first_card(page, "#rulesList")
+        card = page.locator("#rulesList .rule-card").first
+        expect(card.locator(".strategy-select")).to_have_value(strategy)
 
 
 def test_strategy_and_rotate_models_disable_each_other(page: Page, server):

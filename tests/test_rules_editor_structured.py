@@ -630,6 +630,31 @@ class RulesEditorStructuredTests(unittest.TestCase):
         )
         self.assertIn('"validate_response_schema": true', self.rules_path.read_text(encoding="utf-8"))
 
+    def _assert_structured_save_persists_strategy(self, strategy):
+        with self._client() as (client, _):
+            response = client.post(
+                "/v1/config/models-rules/structured",
+                json={"rules": [self._cheapest_rule() | {"strategy": strategy}]},
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["rules"][0]["strategy"], strategy)
+        self.assertEqual(
+            self.published_snapshot.config_loader.fallback_rules["gateway-model"]["strategy"],
+            strategy,
+        )
+        self.assertIn(f'"strategy": "{strategy}"', self.rules_path.read_text(encoding="utf-8"))
+
+    def test_structured_save_persists_lkgp_strategy(self):
+        self._assert_structured_save_persists_strategy("lkgp")
+
+    def test_structured_save_persists_p2c_strategy(self):
+        self._assert_structured_save_persists_strategy("p2c")
+
+    def test_structured_save_persists_least_used_strategy(self):
+        self._assert_structured_save_persists_strategy("least-used")
+
     def test_structured_save_persists_strategy(self):
         self._write_priced_providers()
 
@@ -866,6 +891,68 @@ class RulesEditorStructuredTests(unittest.TestCase):
         saved_providers = {item["name"]: item for item in get_response.json()["providers"]}
         self.assertEqual(saved_providers["orouter"]["prompt_cache"], "auto")
         self.assertNotIn("prompt_cache", saved_providers["devbox"])
+
+    def test_structured_save_persists_provider_circuit_breaker(self):
+        payload = {
+            "providers": [
+                {"name": "openrouter", "baseUrl": "https://openrouter.example", "apikey": "DIRECT-KEY"},
+                {"name": "devbox", "baseUrl": "https://devbox.example", "apikey": "DIRECT-KEY"},
+                {
+                    "name": "flaky",
+                    "baseUrl": "https://flaky.example",
+                    "apikey": "DIRECT-KEY",
+                    "circuit_breaker": {"failure_threshold": 3, "window_seconds": 20, "open_seconds": 15},
+                },
+            ]
+        }
+
+        with self._client() as (client, _):
+            save_response = client.post(
+                "/v1/config/providers/structured",
+                json=payload,
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+            get_response = client.get(
+                "/v1/config/providers/structured",
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+
+        self.assertEqual(save_response.status_code, 200, save_response.text)
+        saved = {
+            next(iter(item)): next(iter(item.values()))
+            for item in json.loads(self.providers_path.read_text(encoding="utf-8"))
+        }
+        self.assertEqual(
+            saved["flaky"]["circuit_breaker"],
+            {"failure_threshold": 3, "window_seconds": 20.0, "open_seconds": 15.0},
+        )
+        self.assertNotIn("circuit_breaker", saved["devbox"])
+        returned = {item["name"]: item for item in get_response.json()["providers"]}
+        self.assertEqual(returned["flaky"]["circuit_breaker"]["failure_threshold"], 3)
+        self.assertNotIn("circuit_breaker", returned["devbox"])
+
+    def test_structured_save_rejects_invalid_circuit_breaker(self):
+        before = self.providers_path.read_text(encoding="utf-8")
+        payload = {
+            "providers": [
+                {
+                    "name": "flaky",
+                    "baseUrl": "https://flaky.example",
+                    "apikey": "DIRECT-KEY",
+                    "circuit_breaker": {"failure_threshold": 0},
+                },
+            ]
+        }
+
+        with self._client() as (client, _):
+            save_response = client.post(
+                "/v1/config/providers/structured",
+                json=payload,
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+
+        self.assertIn(save_response.status_code, (400, 422))
+        self.assertEqual(self.providers_path.read_text(encoding="utf-8"), before)
 
     def test_structured_save_rejects_prompt_cache_auto_on_plain_openai_provider(self):
         payload = {

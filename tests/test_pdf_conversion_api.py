@@ -448,6 +448,46 @@ class PdfConversionApiTests(unittest.TestCase):
         tokens_usage_db.insert_usage.assert_not_called()
         tokens_usage_db.insert_usage_once.assert_not_called()
 
+    def test_pdf_job_poll_records_provider_state_for_jobs_page(self):
+        downstream = _FakeDownstreamResponse({"id": "job-3", "status": "failed", "message": "bad scan"})
+
+        with self._client(downstream) as (client, _dispatcher, _fake_http_client):
+            services = client.app.state.services
+            self._seed_master_job(client, "job-3")
+            before = client.portal.call(services.pdf_jobs_db.list_recent, 10)
+            response = client.get(
+                "/v1/pdf/jobs/job-3",
+                params={"model": "gateway/pdf-converter"},
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+            after = client.portal.call(services.pdf_jobs_db.list_recent, 10)
+
+        self.assertEqual(response.status_code, 200)
+        by_id = {row["job_id"]: row for row in before}
+        self.assertEqual(by_id["job-3"]["status"], "unknown")
+        row = {row["job_id"]: row for row in after}["job-3"]
+        self.assertEqual((row["status"], row["status_error"]), ("failed", "bad scan"))
+        self.assertIsNotNone(row["status_updated_at"])
+
+    def test_pdf_job_creation_records_initial_state(self):
+        downstream = _FakeDownstreamResponse({"id": "job-new", "status": "queued"})
+
+        with self._client(downstream) as (client, _dispatcher, _fake_http_client):
+            services = client.app.state.services
+            response = client.post(
+                "/v1/pdf/jobs",
+                files=[
+                    ("file", ("source.pdf", PDF_BYTES, "application/pdf")),
+                    ("model", (None, "gateway/pdf-converter")),
+                ],
+                headers={"Authorization": "Bearer test-gateway-key"},
+            )
+            rows = client.portal.call(services.pdf_jobs_db.list_recent, 10)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        row = {row["job_id"]: row for row in rows}["job-new"]
+        self.assertEqual((row["status"], row["status_error"]), ("running", None))
+
     def test_pdf_download_proxies_raw_artifact(self):
         downstream = _FakeDownstreamResponse(
             b"docx-bytes",

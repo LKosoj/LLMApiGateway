@@ -1,0 +1,178 @@
+{
+  "rangeLabel": "Period",
+  "ranges": {
+    "24h": "Last 24 hours",
+    "7d": "Last 7 days",
+    "30d": "Last 30 days"
+  },
+  "updated": "Updated at {time}",
+  "missingName": "The address has no ?name= parameter, so there is nothing to show.",
+  "kpis": {
+    "requests": "Requests",
+    "errors": "Failed attempts",
+    "errorsNote": "{attempts} attempts, {rate} failed",
+    "cost": "Spend",
+    "duration": "Average duration",
+    "durationNote": "slowest attempt: {max}"
+  },
+  "confirm": {
+    "cancel": "Cancel",
+    "ok": "Confirm",
+    "testTitle": "Send a real request?",
+    "testText": "A real request will be sent to {provider} / {model}. Tokens will be spent.",
+    "cooldownTitle": "Clear the cooldown?",
+    "cooldownText": "{provider} / {model} will be used again right away, even if the provider is still limiting us.",
+    "circuitTitle": "Reset the circuit breaker?",
+    "circuitText": "{provider} will receive requests again at once and the failure counter starts from zero."
+  },
+  "values": {
+    "none": "—",
+    "percent": "{value}%",
+    "ms": "{value} ms",
+    "seconds": "{value} s",
+    "money": "${value}",
+    "rate": "{value}",
+    "price": "in {input} / out {output} per 1M tokens",
+    "free": "free to us",
+    "yes": "Yes",
+    "no": "No"
+  },
+  "reasons": {
+    "cooldown": "cooling down after errors",
+    "paused": "paused by hand",
+    "quota_exhausted": "quota exhausted",
+    "provider_not_configured": "provider is not configured",
+    "circuit_open": "circuit breaker is open"
+  },
+  "keyState": {
+    "ready": "Ready",
+    "cooldown": "cooling down · {time}"
+  },
+  "speed": {
+    "ttft": "first token {value}",
+    "perToken": "{value} per token",
+    "success": "success {value}",
+    "notEnough": "not enough measurements yet"
+  },
+  "circuit": {
+    "states": {
+      "closed": "closed (works)",
+      "open": "open (provider is skipped)",
+      "half_open": "half-open (one probe request)"
+    },
+    "heading": "Circuit breaker",
+    "hint": "after repeated failures the whole provider is skipped for a while",
+    "state": "State",
+    "remaining": "Opens again in",
+    "failures": "Failures in the window",
+    "opened": "Times opened",
+    "lastFailure": "Last failure",
+    "reset": "Reset circuit breaker"
+  },
+  "upstream": {
+    "columns": {
+      "model": "Model",
+      "target": "Model · provider",
+      "key": "Provider key",
+      "attempts": "Attempts",
+      "errors": "Errors",
+      "success": "Successful",
+      "topError": "Main reason",
+      "duration": "Duration (average / longest)"
+    },
+    "durationValue": "{avg} / {max}",
+    "heading": "Results in the period",
+    "hint": "attempts by model and provider key (top 20)",
+    "empty": "No attempts in this period."
+  },
+  "pageTitle": "LLM Gateway - Provider",
+  "documentTitle": "LLM Gateway - Provider {name}",
+  "title": "Provider: {name}",
+  "intro": "Settings, keys, models, availability and recent results of one provider.",
+  "actions": {
+    "refresh": "Refresh",
+    "test": "Test",
+    "clearCooldown": "Clear cooldown"
+  },
+  "links": {
+    "activity": "Requests in Activity",
+    "failures": "Model failures",
+    "usageStats": "Usage statistics",
+    "editor": "Open in editor"
+  },
+  "config": {
+    "heading": "Settings",
+    "hint": "keys are shown only as short fingerprints",
+    "baseUrl": "Address",
+    "type": "Type",
+    "proxy": "Proxy used",
+    "currency": "Cost currency",
+    "routing": "Key selection",
+    "limits": "Limits of the provider",
+    "pools": "Key pools",
+    "headers": "Extra header names",
+    "subscription": "Subscription quota",
+    "pool": "{name}: {strategy}, keys {count}"
+  },
+  "keys": {
+    "heading": "Keys",
+    "hint": "the key itself is never shown",
+    "empty": "No keys: the provider is called without a key.",
+    "columns": {
+      "fingerprint": "Fingerprint",
+      "pool": "Pool",
+      "enabled": "Enabled"
+    }
+  },
+  "models": {
+    "heading": "Models",
+    "hint": "limits from the config next to what the provider reported",
+    "empty": "No models known for this provider.",
+    "columns": {
+      "model": "Model",
+      "price": "Price",
+      "limits": "Limits",
+      "speed": "Speed and success",
+      "state": "State by key",
+      "actions": "Actions"
+    },
+    "configured": "config: {value}",
+    "observed": "reported: {value} (remaining/limit)",
+    "outputCap": "learned output cap: {value} tokens",
+    "noForcedTool": "does not accept a forced tool choice"
+  },
+  "test": {
+    "running": "Checking…",
+    "ok": "works",
+    "fail": "failed",
+    "status": "HTTP {value}",
+    "reply": "reply: {value}",
+    "error": "error: {value}"
+  },
+  "usedIn": {
+    "heading": "Where it is used",
+    "hint": "gateway models and operations that route to this provider",
+    "empty": "No rule uses this provider.",
+    "columns": {
+      "gatewayModel": "Gateway model",
+      "kind": "Rule type",
+      "role": "Role",
+      "position": "Position",
+      "model": "Upstream model"
+    },
+    "kinds": {
+      "fallback": "fallback chain",
+      "fusion": "fusion model",
+      "operation": "operation rule"
+    },
+    "roles": {
+      "target": "chain target",
+      "context_overflow": "long-context backup",
+      "panel": "panel member",
+      "main_model": "main model",
+      "judge_model": "judge",
+      "reserve": "backup",
+      "route": "operation route"
+    }
+  }
+}

@@ -152,3 +152,50 @@
         width: 100%;
     }
 }
+
+/* Секция попыток запроса (static/request-attempts.js) */
+.req-attempt-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.req-attempt {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 0.9em;
+}
+
+.req-attempt[data-success="false"] {
+    border-left: 3px solid var(--danger, #c0392b);
+}
+
+.req-attempt-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.req-attempt-duration {
+    margin-left: auto;
+    color: var(--text-muted, inherit);
+}
+
+.req-attempt-target {
+    margin-top: 4px;
+    overflow-wrap: anywhere;
+}
+
+.req-attempt-meta {
+    color: var(--text-muted, inherit);
+    font-size: 0.9em;
+}
+
+.req-attempt-error {
+    margin-top: 4px;
+    overflow-wrap: anywhere;
+}

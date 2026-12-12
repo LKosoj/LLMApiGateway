@@ -6,6 +6,7 @@
       "status": "complete",
       "html": [],
       "scripts": [
+        "static/cross-links.js",
         "static/report.js",
         "static/shared-auth.js",
         "static/shared-nav.js",
@@ -137,7 +138,8 @@
       ],
       "scripts": [
         "static/activity.js",
-        "static/request-drawer.js"
+        "static/request-drawer.js",
+        "static/request-attempts.js"
       ]
     },
     "live": {
@@ -158,6 +160,25 @@
         "static/failures.js"
       ]
     },
+    "provider-card": {
+      "status": "complete",
+      "html": [
+        "static/provider-card.html"
+      ],
+      "scripts": [
+        "static/entity-card.js",
+        "static/provider-card.js"
+      ]
+    },
+    "model-card": {
+      "status": "complete",
+      "html": [
+        "static/model-card.html"
+      ],
+      "scripts": [
+        "static/model-card.js"
+      ]
+    },
     "my-key": {
       "status": "complete",
       "html": [
@@ -165,6 +186,25 @@
       ],
       "scripts": [
         "static/my-key.js"
+      ]
+    },
+    "jobs": {
+      "status": "complete",
+      "html": [
+        "static/jobs.html"
+      ],
+      "scripts": [
+        "static/jobs.js"
+      ]
+    },
+    "topology": {
+      "status": "complete",
+      "html": [
+        "static/topology.html"
+      ],
+      "scripts": [
+        "static/topology.js",
+        "static/topology-graph.js"
       ]
     }
   },

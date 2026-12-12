@@ -467,6 +467,13 @@
         ]
       },
       {
+        "provider": "gemini_cli",
+        "model": "gemini-claude-opus-5-5-medium",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {},
+        "custom_headers": {}
+      },
+      {
         "provider": "alibaba",
         "model": "qwen4-max",
         "use_provider_order_as_fallback": false,
@@ -678,6 +685,13 @@
   {
     "gateway_model_name": "llmgateway/text",
     "fallback_models": [
+      {
+        "provider": "gemini_cli",
+        "model": "gemini-claude-opus-5-5-medium",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {},
+        "custom_headers": {}
+      },
       {
         "provider": "a6",
         "model": "claude-opus-5-5",

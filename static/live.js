@@ -70,6 +70,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let requestGeneration = 0;
     let unsubscribeLocale = null;
     let stopped = false;
+    // Имена gateway-моделей для ссылок на карточку модели; null, пока не загружены.
+    let gatewayModels = null;
+    let gatewayModelsFailed = false;
 
     function formatNumber(value) {
         return i18n.formatNumber(numberValue(value));
@@ -318,7 +321,10 @@ document.addEventListener('DOMContentLoaded', () => {
             i18n.t('live:drawer.fields.completionTokens'),
             row.completion_tokens != null ? formatNumber(row.completion_tokens) : na(),
         ));
-        return section;
+        const frag = document.createDocumentFragment();
+        frag.appendChild(section);
+        frag.appendChild(window.RequestAttempts.createSection({ apiFetch, requestId: row.request_id, i18n }));
+        return frag;
     }
 
     function openRunningDrawer(row, names) {
@@ -391,6 +397,33 @@ document.addEventListener('DOMContentLoaded', () => {
         return wrap;
     }
 
+    // Ссылки рядом с кнопкой цели (кнопка по-прежнему открывает почасовой график):
+    // карточка провайдера и, если имя модели совпадает с моделью шлюза, карточка модели.
+    function targetLinks(row) {
+        const box = el('div', 'rp-muted');
+        box.setAttribute('data-target-links', '');
+        const { link, providerUrl, modelUrl } = window.gatewayLinks;
+        box.appendChild(link(i18n.t('live:targets.openProvider'), providerUrl(row.provider)));
+        if (gatewayModels && gatewayModels.has(row.model)) {
+            box.append(' · ', link(i18n.t('live:targets.openModel'), modelUrl(row.model)));
+        }
+        return box;
+    }
+
+    function ensureGatewayModels() {
+        // A failed load is reported once and not retried on every poll.
+        if (gatewayModels || gatewayModelsFailed) return;
+        window.gatewayLinks.loadGatewayModels(apiFetch).then((models) => {
+            if (stopped) return;
+            gatewayModels = models;
+            if (lastData) renderTargets(lastData);
+        }).catch((error) => {
+            if (stopped) return;
+            gatewayModelsFailed = true;
+            showError({ key: 'live:targets.modelsFailed' }, error.message);
+        });
+    }
+
     function renderTargets(data) {
         const rows = (data.status || [])
             .filter((row) => numberValue(row.requests_last_day) > 0)
@@ -404,8 +437,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const tr = document.createElement('tr');
             const open = report.targetButton(row.model, row.provider);
             open.addEventListener('click', () => openDetail(row));
+            const head = el('div');
+            head.appendChild(open);
+            head.appendChild(targetLinks(row));
             tr.append(
-                headCell(open),
+                headCell(head),
                 cell(
                     i18n.t('live:targets.columns.key'),
                     el('span', 'rp-mono', i18n.t('live:targets.keyFingerprint', {
@@ -571,6 +607,7 @@ document.addEventListener('DOMContentLoaded', () => {
             };
             clearError();
             render();
+            ensureGatewayModels();
         } catch (error) {
             if (stopped || error?.name === 'AbortError' || generation !== requestGeneration) return;
             if (error.message === 'Authentication required') return;

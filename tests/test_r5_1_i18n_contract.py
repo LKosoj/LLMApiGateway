@@ -54,7 +54,10 @@ def test_r5_1_registry_has_equal_ru_en_catalog_topology() -> None:
         "activity",
         "live",
         "failures",
+        "provider_card",
+        "model_card",
         "my_key",
+        "jobs",
     }
     for locale in registry["locales"]:
         for namespace in registry["namespaces"]:

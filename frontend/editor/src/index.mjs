@@ -3,6 +3,7 @@ import { registerFusion } from './fusion.mjs';
 import { createEditorElements, registerCore, registerEntityPanel, createRulesTabsController } from './core.mjs';
 import { registerOperations } from './operations.mjs';
 import { registerProviders } from './providers.mjs';
+import { registerProviderTest } from './provider-test.mjs';
 import { registerRouter } from './router.mjs';
 import { createEditorState, EDITOR_CONSTANTS } from './state.mjs';
 
@@ -252,6 +253,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     registerCore(ctx);
     registerProviders(ctx);
+    registerProviderTest(ctx);
     registerFallback(ctx);
     registerOperations(ctx);
     registerFusion(ctx);

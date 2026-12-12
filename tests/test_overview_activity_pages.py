@@ -439,7 +439,7 @@ def test_overview_breakdown_tabs_switch_columns_and_rows_and_ru_locale(page: Pag
     expect(page.locator("#topModelsBody")).to_contain_text("openai / gpt-4o-mini")
     expect(page.locator("#topModelsBody")).to_contain_text("98.5%")
 
-    # Keyboard navigation (ArrowRight -> Providers, End -> Clients, Home -> Models)
+    # Keyboard navigation (ArrowRight -> Providers, End -> Provider attempts, ArrowLeft -> Clients, Home -> Models)
     models_tab = page.locator('#breakdownTabs [data-tab="resolved_targets"]')
     models_tab.focus()
     page.keyboard.press("ArrowRight")
@@ -451,6 +451,8 @@ def test_overview_breakdown_tabs_switch_columns_and_rows_and_ru_locale(page: Pag
     expect(page.locator("#topModelsBody")).to_contain_text("210 ms")
 
     page.keyboard.press("End")
+    expect(page.locator('#breakdownTabs [data-tab="upstream"]')).to_be_focused()
+    page.keyboard.press("ArrowLeft")
     expect(page.locator('#breakdownTabs [data-tab="x_titles"]')).to_be_focused()
     expect(page.locator("#topModelsBody")).to_contain_text("tgBot")
 
@@ -599,25 +601,24 @@ def test_activity_drawer_hides_master_only_fields_for_user_role(page: Page, r5_2
     expect(drawer.locator("[data-master-only]")).to_be_hidden()
 
 
-def test_activity_server_error_mode_shows_disclosed_empty_state_without_fetching(page: Page, r5_2_server: str):
+def test_activity_server_error_mode_shows_empty_state_when_nothing_unrescued(page: Page, r5_2_server: str):
     _login(page.context, r5_2_server, MASTER_KEY)
     page.route(
         f"{r5_2_server}/v1/api/usage-records*",
         lambda route: route.fulfill(json={"records": [], "total_records": 0}),
     )
-    seen_rejection_requests = []
+    seen_failed = []
     page.route(
-        f"{r5_2_server}/v1/admin/rejections*",
-        lambda route: (seen_rejection_requests.append(route.request.url), route.fulfill(json={"items": [], "total": 0}))[-1],
+        f"{r5_2_server}/v1/api/failed-requests*",
+        lambda route: (seen_failed.append(route.request.url), route.fulfill(json={"items": [], "total": 0}))[-1],
     )
 
     page.goto(f"{r5_2_server}/v1/ui/activity")
     page.select_option("#filterStatus", "server_error")
 
-    expect(page.locator("#serverErrorEmpty")).to_be_visible()
-    expect(page.locator("#serverErrorEmpty")).to_contain_text("No data source for 5xx")
-    expect(page.locator("#actListing")).to_be_hidden()
-    assert seen_rejection_requests == []
+    expect(page.locator("#failedTableBody")).to_contain_text("No unrescued requests")
+    expect(page.locator("#actListing")).to_be_visible()
+    assert seen_failed
 
 
 def test_activity_rejected_filter_and_key_column_are_master_only(page: Page, r5_2_server: str):
@@ -649,6 +650,227 @@ def test_activity_rejected_filter_and_key_column_are_master_only(page: Page, r5_
     page.wait_for_function("window.gatewayAuth && window.gatewayAuth.state === 'user'")
 
     expect(page.locator('#filterStatus option[value="rejected"]')).to_be_hidden()
-    expect(page.locator("th", has_text="Key")).to_be_hidden()
+    # Обе таблицы (запросы и неспасённые 5xx) прячут колонку ключа от пользователя.
+    key_headers = page.locator("th", has_text="Key")
+    expect(key_headers).to_have_count(2)
+    for index in range(2):
+        expect(key_headers.nth(index)).to_be_hidden()
     key_cell = page.locator("#actTableBody tr").first.locator("td").nth(2)
     expect(key_cell).to_be_hidden()
+
+
+def _filterable_dashboard() -> dict:
+    payload = _rich_dashboard("master")
+    payload["totals"]["cost"] = 5.0
+    payload["filter_options"] = {
+        "operations": ["chat", "embeddings"],
+        "gateway_models": ["llmgateway/light_model"],
+        "providers": ["openrouter", "alibaba"],
+        "models": ["qwen-plus"],
+        "x_titles": ["bot"],
+        "upstream_keys": ["fp-aaa"],
+    }
+    payload["breakdowns"]["providers"] = [
+        {"label": "openrouter", "requests": 80, "cost": 3.0},
+        {"label": "alibaba", "requests": 40, "cost": 1.0},
+        {"label": "free", "requests": 5, "cost": 0},
+    ]
+    payload["breakdowns"]["resolved_targets"] = [
+        {"label": f"prov/model-{index}", "provider": "prov", "model": f"model-{index}", "requests": 100 - index, "cost": 0.1}
+        for index in range(13)
+    ]
+    payload["reliability"] = {
+        "fallback": {
+            "upstream": [
+                {
+                    "provider": "openrouter",
+                    "model": "qwen-plus",
+                    "operation": "chat",
+                    "upstream_key_fingerprint": "fp-aaa",
+                    "attempts": 12,
+                    "successes": 9,
+                    "errors": 3,
+                    "success_rate": 75.0,
+                    "avg_duration_ms": 1200,
+                    "max_duration_ms": 4000,
+                    "top_error_type": "rate_limit",
+                }
+            ],
+            "error_types": [],
+        },
+        "rejections": {},
+    }
+    return payload
+
+
+def _capture_dashboard_requests(page: Page, server: str, payload: dict) -> list[str]:
+    urls: list[str] = []
+
+    def handler(route):
+        urls.append(route.request.url)
+        route.fulfill(json=payload)
+
+    page.route(f"{server}/v1/api/analytics-dashboard*", handler)
+    page.route(f"{server}/health", lambda route: route.fulfill(json={"status": "ok", "phase": "ready"}))
+    return urls
+
+
+def test_overview_filters_reach_the_api_url_and_survive_reload(page: Page, r5_2_server: str):
+    from urllib.parse import parse_qs, urlparse
+
+    _login(page.context, r5_2_server, MASTER_KEY)
+    urls = _capture_dashboard_requests(page, r5_2_server, _filterable_dashboard())
+    page.goto(f"{r5_2_server}/v1/ui/overview")
+    expect(page.locator("#kpiRequests")).not_to_have_text("—")
+
+    page.locator("#filtersPanel > summary").click()
+    expect(page.locator("#providerFilter option")).to_have_count(3)
+    page.select_option("#rangeSelect", "12m")
+    page.select_option("#bucketSelect", "week")
+    page.select_option("#providerFilter", "openrouter")
+    page.select_option("#upstreamKeyFilter", "fp-aaa")
+    page.wait_for_function("document.querySelectorAll('.ov-filter-chip').length === 2")
+
+    query = parse_qs(urlparse(urls[-1]).query)
+    assert query["range"] == ["12m"]
+    assert query["bucket"] == ["week"]
+    assert query["provider"] == ["openrouter"]
+    assert query["upstream_key_fingerprint"] == ["fp-aaa"]
+    expect(page.locator("#filtersCount")).to_have_text("2")
+    # Отказы при фильтре маршрута сервер не считает — вместо ложного нуля показывается «нет данных».
+    expect(page.locator("#kpiRejections")).to_have_text("N/A")
+    expect(page.locator("#kpiRejectionsNote")).to_be_visible()
+    assert "provider=openrouter" in page.url
+
+    page.reload()
+    expect(page.locator("#providerFilter")).to_have_value("openrouter")
+    expect(page.locator("#rangeSelect")).to_have_value("12m")
+    assert parse_qs(urlparse(urls[-1]).query)["provider"] == ["openrouter"]
+
+    page.locator(".ov-filter-chip", has_text="fp-aaa").get_by_role("button").click()
+    page.wait_for_function("document.querySelectorAll('.ov-filter-chip').length === 1")
+    assert "upstream_key_fingerprint" not in parse_qs(urlparse(urls[-1]).query)
+
+    page.click("#resetFiltersBtn")
+    expect(page.locator("#filterChips")).to_be_hidden()
+    assert "provider" not in parse_qs(urlparse(urls[-1]).query)
+    expect(page.locator("#kpiRejections")).to_have_text("5")
+    expect(page.locator("#kpiRejectionsNote")).to_be_hidden()
+
+
+def test_overview_hides_master_filters_and_attempts_tab_for_user(page: Page, r5_2_server: str):
+    from urllib.parse import parse_qs, urlparse
+
+    _login(page.context, r5_2_server, MASTER_KEY)
+    page.route(
+        f"{r5_2_server}/auth/me",
+        lambda route: route.fulfill(json={"role": "user", "key_id": 7, "name": "Team Backend"}),
+    )
+    urls = _capture_dashboard_requests(page, r5_2_server, _filterable_dashboard())
+    page.goto(f"{r5_2_server}/v1/ui/overview?upstream_key_fingerprint=fp-aaa&provider=alibaba")
+    page.wait_for_function("window.gatewayAuth && window.gatewayAuth.state === 'user'")
+    expect(page.locator("#kpiRequests")).not_to_have_text("—")
+
+    expect(page.locator("#upstreamKeyFilter")).to_be_hidden()
+    expect(page.locator("#keyScopeFilter")).to_be_hidden()
+    expect(page.locator('#breakdownTabs [data-tab="upstream"]')).to_be_hidden()
+    query = parse_qs(urlparse(urls[-1]).query)
+    assert query["provider"] == ["alibaba"]
+    assert "upstream_key_fingerprint" not in query
+    # Обычный пользователь не получает ссылок на карточку провайдера.
+    expect(page.locator("#providerCost a")).to_have_count(0)
+
+
+def test_overview_breakdown_show_all_toggle(page: Page, r5_2_server: str):
+    _login(page.context, r5_2_server, MASTER_KEY)
+    _capture_dashboard_requests(page, r5_2_server, _filterable_dashboard())
+    page.goto(f"{r5_2_server}/v1/ui/overview")
+
+    rows = page.locator("#topModelsBody tr")
+    expect(rows).to_have_count(10)
+    expect(page.locator("#breakdownsHint")).to_have_text("Showing 10 of 13.")
+    toggle = page.locator("#breakdownsToggle")
+    expect(toggle).to_have_text("Show all (13)")
+    toggle.click()
+    expect(rows).to_have_count(13)
+    expect(toggle).to_have_attribute("aria-expanded", "true")
+    toggle.click()
+    expect(rows).to_have_count(10)
+
+    # Вкладка с короткой разбивкой не показывает переключатель.
+    page.click('#breakdownTabs [data-tab="providers"]')
+    expect(toggle).to_be_hidden()
+
+
+def test_overview_provider_cost_bars_show_share_and_link_to_provider(page: Page, r5_2_server: str):
+    _login(page.context, r5_2_server, MASTER_KEY)
+    _capture_dashboard_requests(page, r5_2_server, _filterable_dashboard())
+    page.goto(f"{r5_2_server}/v1/ui/overview")
+
+    bars = page.locator("#providerCost .ov-cost-row")
+    # Провайдер без расходов не рисуется; доля считается от общих расходов (5.0),
+    # а то, чего нет в разбивке (сервер режет её до 20 строк), уходит в «Остальные».
+    expect(bars).to_have_count(3)
+    expect(bars.nth(0).locator("a")).to_have_attribute("href", "/v1/ui/provider?name=openrouter")
+    expect(bars.nth(0).locator(".ov-cost-value")).to_contain_text("60%")
+    expect(bars.nth(1).locator(".ov-cost-value")).to_contain_text("20%")
+    expect(bars.nth(2)).to_contain_text("Others")
+    expect(bars.nth(2).locator(".ov-cost-value")).to_contain_text("20%")
+    expect(bars.nth(2).locator("a")).to_have_count(0)
+    expect(page.locator("#providerCostMeta")).to_contain_text("$5.0000")
+
+
+def test_overview_provider_attempts_tab_explains_its_limits(page: Page, r5_2_server: str):
+    _login(page.context, r5_2_server, MASTER_KEY)
+    _capture_dashboard_requests(page, r5_2_server, _filterable_dashboard())
+    page.goto(f"{r5_2_server}/v1/ui/overview")
+
+    page.click('#breakdownTabs [data-tab="upstream"]')
+    expect(page.locator("#breakdownsHead th")).to_have_count(9)
+    row = page.locator("#topModelsBody tr").first
+    expect(row.locator("a").first).to_have_attribute("href", "/v1/ui/provider?name=openrouter")
+    expect(row).to_contain_text("fp-aaa")
+    expect(row).to_contain_text("75%")
+    expect(row).to_contain_text("rate_limit")
+    hint = page.locator("#breakdownsHint")
+    expect(hint).to_contain_text("Up to 20")
+    expect(hint).not_to_contain_text("do not apply")
+
+    page.locator("#filtersPanel > summary").click()
+    page.select_option("#xTitleFilter", "bot")
+    expect(hint).to_contain_text("do not apply to attempts")
+    expect(page.locator("#kpiErrorsNote")).to_be_visible()
+    page.click('#breakdownTabs [data-tab="resolved_targets"]')
+    expect(hint).to_contain_text("Success rate” ignores")
+
+
+def test_overview_sends_client_cost_source_and_key_scope_filters(page: Page, r5_2_server: str):
+    from urllib.parse import parse_qs, urlparse
+
+    _login(page.context, r5_2_server, MASTER_KEY)
+    urls = _capture_dashboard_requests(page, r5_2_server, _filterable_dashboard())
+    # Неизвестное значение фиксированного фильтра из ручной ссылки отбрасывается.
+    page.goto(f"{r5_2_server}/v1/ui/overview?estimated=yes&api_key_scope=foo&x_title=bot")
+    expect(page.locator("#kpiRequests")).not_to_have_text("—")
+    query = parse_qs(urlparse(urls[-1]).query)
+    assert query["x_title"] == ["bot"]
+    assert "estimated" not in query
+    assert "api_key_scope" not in query
+    expect(page.locator("#estimatedFilter")).to_have_value("")
+
+    page.select_option("#estimatedFilter", "true")
+    page.select_option("#keyScopeFilter", "unattributed")
+    page.wait_for_function("document.querySelectorAll('.ov-filter-chip').length === 3")
+    query = parse_qs(urlparse(urls[-1]).query)
+    assert query["estimated"] == ["true"]
+    assert query["api_key_scope"] == ["unattributed"]
+    expect(page.locator(".ov-filter-chip", has_text="estimate")).to_be_visible()
+
+    # Почасовой шаг доступен только для коротких периодов и сбрасывается при длинном.
+    page.select_option("#bucketSelect", "hour")
+    page.select_option("#rangeSelect", "30d")
+    expect(page.locator('#bucketSelect option[value="hour"]')).to_be_disabled()
+    expect(page.locator("#bucketSelect")).to_have_value("")
+    query = parse_qs(urlparse(urls[-1]).query)
+    assert query["range"] == ["30d"]
+    assert "bucket" not in query

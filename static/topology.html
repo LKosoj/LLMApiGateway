@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en" data-i18n-page="topology">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title data-i18n="topology:pageTitle">LLM Gateway - Topology</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="stylesheet" href="/static/theme.css">
+    <link rel="stylesheet" href="/static/report.css">
+    <link rel="stylesheet" href="/static/topology-graph.css">
+    <link rel="stylesheet" href="/static/shared-nav.css">
+    <script src="/static/theme.js"></script>
+</head>
+<body>
+    <div class="top-nav">
+        <div class="top-nav-content">
+            <nav class="gateway-nav-mount" data-gateway-nav hidden></nav>
+            <div class="gateway-nav-actions">
+                <label class="gateway-locale-label" for="localeSelect" data-i18n="common:languageLabel">Language</label>
+                <select id="localeSelect" class="gateway-locale-select" data-locale-select></select>
+                <button id="darkModeToggle" type="button" aria-label="Switch to dark mode" data-i18n-aria-label="common:theme.switchToDark" class="theme-toggle">
+                    <span class="icon-placeholder"></span>
+                </button>
+            </div>
+        </div>
+        <div class="gateway-locale-error" role="alert" data-locale-error hidden></div>
+    </div>
+
+    <main class="rp-page">
+        <div class="rp-head">
+            <div>
+                <h1 data-i18n="topology:heading">Topology</h1>
+                <p data-i18n="topology:intro">How gateway models route to providers.</p>
+            </div>
+        </div>
+
+        <div class="topology-toolbar">
+            <button id="topologyRefreshButton" type="button" class="rp-btn" data-i18n="topology:toolbar.refreshAction">Refresh</button>
+            <label class="topology-auto"><input type="checkbox" id="topologyAutoRefresh" checked> <span data-i18n="topology:toolbar.autoRefresh">Auto-refresh (5s)</span></label>
+            <span class="topology-legend">
+                <span class="topology-legend-item"><span class="topology-swatch swatch-ok"></span><span data-i18n="topology:legend.healthyLabel">ok</span></span>
+                <span class="topology-legend-item"><span class="topology-swatch swatch-error"></span><span data-i18n="topology:legend.errorLabel">error</span></span>
+                <span class="topology-legend-item"><span class="topology-swatch swatch-invalid"></span><span data-i18n="topology:legend.notConfiguredLabel">not configured</span></span>
+                <span class="topology-legend-item"><span class="topology-swatch swatch-ctx"></span><span data-i18n="topology:legend.contextOverflow">context overflow</span></span>
+            </span>
+        </div>
+        <div id="topology-container" class="topology-container-page"></div>
+    </main>
+
+    <script src="/static/vendor/ui-runtime.bundle.js"></script>
+    <script src="/static/shared-auth.js"></script>
+    <script src="/static/shared-nav.js"></script>
+    <script src="/static/cross-links.js"></script>
+    <script src="/static/topology-graph.js"></script>
+    <script src="/static/topology.js"></script>
+</body>
+</html>

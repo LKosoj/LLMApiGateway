@@ -27,7 +27,8 @@
     "of": "of {limit}",
     "unlimited": "no budget limit",
     "left": "{left} left",
-    "leftDays": "{left} left, about {days, plural, one {# day} other {# days}} at the current pace"
+    "leftDays": "{left} left, about {days, plural, one {# day} other {# days}} at the current pace",
+    "reserved": "Reserved for running requests: {amount}"
   },
   "facts": {
     "rpm": "Requests per minute",

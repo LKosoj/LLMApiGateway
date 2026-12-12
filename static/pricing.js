@@ -202,6 +202,18 @@
     }
 
     // ---------- Render table ----------
+    // Ссылка на карточку провайдера для строки, уже сохранённой в providers.json.
+    function appendProviderLink(td, item) {
+        if (item._dirty || !String(item.provider || '').trim()) return;
+        const anchor = window.gatewayLinks.link(
+            i18n.t('pricing:links.provider'),
+            window.gatewayLinks.providerUrl(item.provider),
+            'pricing-provider-link',
+        );
+        anchor.setAttribute('data-i18n', 'pricing:links.provider');
+        td.appendChild(anchor);
+    }
+
     function renderTable() {
         const fragment = document.createDocumentFragment();
         const hasRows = state.length > 0;
@@ -216,6 +228,7 @@
 
                 const providerTd = document.createElement('td');
                 providerTd.textContent = item.provider || '';
+                appendProviderLink(providerTd, item);
                 tr.appendChild(providerTd);
 
                 const modelTd = document.createElement('td');
@@ -287,7 +300,9 @@
                 return td;
             };
 
-            tr.appendChild(makeCell('provider', 'pricing:editor.table.provider'));
+            const providerCell = makeCell('provider', 'pricing:editor.table.provider');
+            appendProviderLink(providerCell, item);
+            tr.appendChild(providerCell);
             const modelTd = makeCell('model', 'pricing:editor.table.model');
             if (item.source === 'openrouter_autofill') {
                 const badge = document.createElement('span');

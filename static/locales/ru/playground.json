@@ -251,5 +251,22 @@
     "speaker": "Спикер",
     "segmentStart": "Начало, с",
     "segmentEnd": "Конец, с"
+  },
+  "route": {
+    "title": "Маршрут ответа",
+    "loading": "Загружаем данные о попытках…",
+    "answered": "Ответил: {provider} / {model} (модель шлюза: {gateway_model})",
+    "attemptsCount": "Попыток: {count, number}",
+    "noSuccess": "Успешной попытки не было.",
+    "noData": "Нет данных о попытках.",
+    "loadFailed": "Не удалось загрузить данные о попытках (HTTP {status, number}).",
+    "attemptOk": "{provider} / {model}: успех, {ms, number} мс",
+    "attemptFail": "{provider} / {model}: ошибка {error}, {ms, number} мс"
+  },
+  "copy": {
+    "curl": "Скопировать как curl",
+    "python": "Скопировать как Python",
+    "done": "Скопировано. Вместо ключа стоит $LLM_GATEWAY_API_KEY.",
+    "failed": "Не удалось скопировать в буфер обмена."
   }
 }

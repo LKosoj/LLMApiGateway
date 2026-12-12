@@ -8,6 +8,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const retryButton = document.getElementById('quota-retry');
     const upstreamSection = document.getElementById('upstream-quotas-section');
     const upstreamGrid = document.getElementById('upstream-quotas-grid');
+    const limitsSection = document.getElementById('provider-limits-section');
+    const limitsGrid = document.getElementById('provider-limits-grid');
+    const limitsEmpty = document.getElementById('provider-limits-empty');
+    const limitsError = document.getElementById('provider-limits-error');
+    const LIMIT_FIELDS = ['rpm', 'rpd', 'tpm', 'tpd', 'max_concurrency'];
     const POLL_INTERVAL_MS = 5000;
     const UPSTREAM_KIND_KEYS = Object.freeze({
         github_copilot: 'quota:upstreamKinds.githubCopilot',
@@ -31,6 +36,10 @@ document.addEventListener('DOMContentLoaded', () => {
     let inFlight = false;
     let stopped = false;
     let upstreamSnapshots = null;
+    let providerLimits = null;
+    let limitsFailed = false;
+    let limitsAbortController = null;
+    let isMaster = false;
     let unsubscribeLocale = null;
 
     function createNode(tagName, className = '', text = null) {
@@ -183,6 +192,12 @@ document.addEventListener('DOMContentLoaded', () => {
             budgetValue.textContent = `${formatUsd(keyData.budget.spent_usd)} / ${formatUsd(keyData.budget.limit_usd)}`;
         }
 
+        const reservedLabel = card.querySelector('[data-quota-field="reserved-label"]');
+        if (reservedLabel) {
+            reservedLabel.textContent = i18n.t('quota:reserved');
+            card.querySelector('[data-quota-field="reserved-value"]').textContent = formatUsd(keyData.budget.reserved_usd);
+        }
+
         const fallbackLabel = card.querySelector('[data-quota-field="fallback-label"]');
         if (fallbackLabel) fallbackLabel.textContent = i18n.t('quota:fallbacks24h');
         const fallbackCount = card.querySelector('[data-quota-field="fallback-count"]');
@@ -265,6 +280,15 @@ document.addEventListener('DOMContentLoaded', () => {
         budgetRow.append(budgetLabel, budgetValue);
 
         const content = [header, rpmMetric, tpmMetric, budgetRow];
+        if (budget.reserved_usd > 0) {
+            const reservedRow = createNode('div', 'quota-budget-row');
+            const reservedLabel = createNode('span', 'quota-budget-label');
+            reservedLabel.dataset.quotaField = 'reserved-label';
+            const reservedValue = createNode('span', 'quota-budget-value');
+            reservedValue.dataset.quotaField = 'reserved-value';
+            reservedRow.append(reservedLabel, reservedValue);
+            content.push(reservedRow);
+        }
         if (budget.limit_usd != null) {
             const budgetPct = budget.limit_usd > 0
                 ? Math.min(100, Math.round(budget.spent_usd / budget.limit_usd * 100)) : 0;
@@ -420,6 +444,7 @@ document.addEventListener('DOMContentLoaded', () => {
             quotaState = data.length === 0 ? 'empty' : 'ready';
             shouldPoll = true;
             renderQuotaState();
+            void loadProviderLimits();
         } catch (error) {
             if (stopped || error?.name === 'AbortError') return;
             if (error.message === 'Authentication required') return;
@@ -611,6 +636,110 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    function limitsText(limits) {
+        return LIMIT_FIELDS
+            .filter((field) => limits[field] != null)
+            .map((field) => `${i18n.t(`quota:limitNames.${field}`)}: ${numberText(limits[field])}`)
+            .join(' · ');
+    }
+
+    function limitLine(...parts) {
+        const line = createNode('div', 'provider-limit-line');
+        line.append(...parts);
+        return line;
+    }
+
+    function renderProviderCard(provider) {
+        const card = createNode('div', 'upstream-card');
+        card.dataset.providerLimitsCard = provider.provider;
+        const header = createNode('div', 'upstream-card-header');
+        header.appendChild(markTechnical(createNode('span', 'upstream-card-provider', provider.provider)));
+        card.appendChild(header);
+
+        const configured = limitsText(provider.limits || {});
+        if (configured) {
+            card.appendChild(limitLine(
+                createNode('strong', '', `${i18n.t('quota:providerConfigured')} (${i18n.t('quota:providerPerKey')}): `),
+                configured,
+            ));
+        }
+        (provider.models || []).forEach((model) => {
+            card.appendChild(limitLine(
+                createNode('strong', '', `${i18n.t('quota:providerModelLimits', {model: model.model})}: `),
+                limitsText(model.limits),
+            ));
+        });
+        if (!configured && (provider.models || []).length === 0) {
+            card.appendChild(limitLine(i18n.t('quota:providerConfiguredNone')));
+        }
+
+        (provider.keys || []).forEach((key) => {
+            const usage = key.usage || {};
+            card.appendChild(limitLine(
+                createNode('strong', '', i18n.t('quota:providerUsage', {
+                    fingerprint: String(key.upstream_key_fingerprint || '').slice(-4),
+                    model: key.model,
+                })),
+            ));
+            card.appendChild(limitLine(i18n.t('quota:providerUsageNote', {
+                rpm: numberText(usage.requests_last_minute),
+                rpd: numberText(usage.requests_last_day),
+                tpm: numberText(usage.tokens_last_minute),
+                tpd: numberText(usage.tokens_last_day),
+            })));
+            Object.entries(key.observed || {}).forEach(([axis, entry]) => {
+                const values = {
+                    axis: i18n.t(`quota:limitNames.${axis}`),
+                    remaining: entry.remaining == null ? '?' : numberText(entry.remaining),
+                    limit: entry.limit == null ? '' : numberText(entry.limit),
+                };
+                let text = i18n.t(entry.limit == null ? 'quota:providerObservedNoLimit' : 'quota:providerObserved', values);
+                if (entry.reset_in_seconds != null) {
+                    text += `, ${i18n.t('quota:providerObservedReset', {time: formatCountdown(entry.reset_in_seconds)})}`;
+                }
+                card.appendChild(limitLine(text));
+            });
+        });
+        return card;
+    }
+
+    function renderProviderLimits() {
+        if (!isMaster) {
+            limitsSection.style.display = 'none';
+            return;
+        }
+        limitsSection.style.display = '';
+        limitsError.hidden = !limitsFailed;
+        limitsError.textContent = limitsFailed ? i18n.t('quota:providerLimitsError') : '';
+        const providers = providerLimits || [];
+        limitsEmpty.hidden = limitsFailed || providers.length > 0 || providerLimits === null;
+        limitsGrid.replaceChildren(...providers.map(renderProviderCard));
+    }
+
+    async function loadProviderLimits() {
+        if (stopped || !isMaster) return;
+        limitsAbortController?.abort();
+        const controller = new AbortController();
+        limitsAbortController = controller;
+        try {
+            const response = await apiFetch('/v1/admin/provider-limits', { signal: controller.signal });
+            if (stopped) return;
+            if (!response.ok) throw new Error(`Provider limits request failed with status ${response.status}`);
+            const data = await response.json();
+            if (stopped) return;
+            providerLimits = Array.isArray(data.providers) ? data.providers : [];
+            limitsFailed = false;
+        } catch (error) {
+            if (stopped || error?.name === 'AbortError') return;
+            if (error.message === 'Authentication required') return;
+            console.error('Provider limits fetch error:', error);
+            limitsFailed = true;
+        } finally {
+            if (limitsAbortController === controller) limitsAbortController = null;
+        }
+        renderProviderLimits();
+    }
+
     function captureLocaleUiState() {
         const scrollElements = [
             quotaGrid,
@@ -649,6 +778,7 @@ document.addEventListener('DOMContentLoaded', () => {
         updateQuotaStateLocale();
         updateQuotaCardsLocale();
         updateUpstreamCardsLocale();
+        renderProviderLimits();
         publishQuotaStatus();
         restoreLocaleUiState(uiState);
     }
@@ -678,6 +808,7 @@ document.addEventListener('DOMContentLoaded', () => {
         stopped = true;
         quotaAbortController?.abort();
         upstreamAbortController?.abort();
+        limitsAbortController?.abort();
         clearPollTimer();
         clearCountdownTimers();
         document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -688,6 +819,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (stopped) return;
         document.addEventListener('visibilitychange', handleVisibilityChange);
         unsubscribeLocale = i18n.subscribe(rerenderLocale);
+        isMaster = identity.role === 'master';
         renderQuotaState();
         void fetchQuotaData();
         if (identity.role === 'master') {

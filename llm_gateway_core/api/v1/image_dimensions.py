@@ -7,7 +7,7 @@ import httpx
 from fastapi import HTTPException
 from PIL import Image
 
-from .image_adapters import SIZE_DIMENSIONS_RE
+from .image_adapters import SIZE_DIMENSIONS_RE, ImageDownstreamResponseError
 from .web_safe_fetch import (
     WEB_FETCH_MAX_REDIRECTS,
     WEB_FETCH_OVERALL_TIMEOUT_SECONDS,
@@ -174,3 +174,41 @@ async def image_dimensions_match(
         )
         raise
     return all(task.result() for task in tasks)
+
+
+async def inline_image_urls(
+    payload: dict,
+    http_client: httpx.AsyncClient,
+    *,
+    use_proxy_client: bool = False,
+) -> dict:
+    """Скачивает картинки, которые провайдер вернул ссылкой, в b64_json (контракт шлюза — b64_json).
+
+    Возвращает копию ответа: исходный ответ провайдера нужен дальше без изменений.
+    """
+    items = payload.get("data")
+    if not isinstance(items, list) or not any(_needs_inline(item) for item in items):
+        return payload
+    inlined_items = []
+    for item in items:
+        if not _needs_inline(item):
+            inlined_items.append(item)
+            continue
+        url = item["url"]
+        try:
+            if use_proxy_client:
+                response = await _fetch_image_via_proxy_client(url, http_client)
+            else:
+                response, _final_url = await _get_with_public_redirects(url)
+            response.raise_for_status()
+            content = response.content
+        except (HTTPException, httpx.HTTPError) as exc:
+            raise ImageDownstreamResponseError("Cannot download image returned by URL.") from exc
+        if not content:
+            raise ImageDownstreamResponseError("Image returned by URL is empty.")
+        inlined_items.append({**item, "b64_json": base64.b64encode(content).decode("ascii")})
+    return {**payload, "data": inlined_items}
+
+
+def _needs_inline(item: object) -> bool:
+    return isinstance(item, dict) and not item.get("b64_json") and isinstance(item.get("url"), str)

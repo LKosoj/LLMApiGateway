@@ -16,6 +16,7 @@ from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from ...config.settings import settings
 from ...config.loader import ConfigLoader
+from ...db.job_status import observe_job_status
 from ...db.pdf_jobs_db import PdfJobsDB
 from ...services.accounting import AccountingError, AccountingValidationError
 from ...services.access_control import enforce_virtual_key_access
@@ -59,6 +60,7 @@ PDF_CONVERSIONS_SECTION = "pdf_conversions"
 PDF_CONVERSION_OPERATION = "pdf_conversion"
 PROTECTED_PDF_CUSTOM_PARAM_KEYS = frozenset({"file", "model"})
 PDF_JOB_SUCCESS_STATUSES = frozenset({"completed", "complete", "succeeded", "success", "done"})
+PDF_JOB_FAILURE_STATUSES = frozenset({"failed", "error", "cancelled", "canceled", "expired"})
 PDF_JOB_CANONICAL_METHOD = "POST"
 PDF_JOB_CANONICAL_ROUTE = "/v1/pdf/jobs"
 MULTIPART_MAX_FIELDS = 64
@@ -460,6 +462,13 @@ def _pdf_jobs_store(request: Request) -> PdfJobsDB:
     return cast("AppServices", request.app.state.services).pdf_jobs_db
 
 
+async def _record_pdf_job_status(request: Request, provider: str, job_id: str, payload: object) -> None:
+    """Keep the provider's latest job state for the admin jobs page."""
+    observed = observe_job_status(payload, success=PDF_JOB_SUCCESS_STATUSES, failure=PDF_JOB_FAILURE_STATUSES)
+    if observed is not None:
+        await _pdf_jobs_store(request).record_status(provider, job_id, *observed)
+
+
 async def _require_pdf_job(request: Request, provider: str, job_id: str) -> dict:
     # Unknown jobs and jobs of other clients are indistinguishable and never reach upstream.
     job = await _pdf_jobs_store(request).get(provider, job_id, _pdf_owner(request))
@@ -685,6 +694,7 @@ async def create_pdf_job(request: Request):
                             status_code=502,
                             detail="PDF provider returned a job ID that is already in use.",
                         )
+                    await _record_pdf_job_status(request, route.provider, upstream_job_id, response_payload)
             return await _finalize_pdf_job_response(
                 owner,
                 response,
@@ -720,6 +730,8 @@ async def get_pdf_job(job_id: str, model: str, request: Request):
         if _is_json_content_type(content_type):
             parsed_response = _parse_json_response_body(response_body)
             response = JSONResponse(content=parsed_response, status_code=status_code)
+            if 200 <= status_code < 300:
+                await _record_pdf_job_status(request, route.provider, job_id, parsed_response)
             return await _finalize_pdf_job_response(
                 owner,
                 response,

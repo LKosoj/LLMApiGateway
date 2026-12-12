@@ -1,4 +1,7 @@
 {
+  "pageTitle": "LLM Gateway - Topology",
+  "heading": "Topology",
+  "intro": "How gateway models route to providers: each model on the left is linked to the providers of its fallback chain on the right. Node border colors show provider health (green - ok, red - error, grey - not configured); an orange dashed edge is the context overflow target. Click a node to see its details and highlight the chain. Data refreshes every 5 seconds.",
   "title": "Provider topology",
   "toolbar": {
     "refreshAction": "Refresh",
@@ -14,7 +17,8 @@
     "loading": "Loading topology…",
     "loadFailed": "Could not load the topology.",
     "bundleFailed": "Could not load the topology visualization.",
-    "retryAction": "Retry"
+    "retryAction": "Retry",
+    "requestId": "Request ID: {id}"
   },
   "node": {
     "steps": "{count, plural, one {# step} other {# steps}}",
@@ -22,6 +26,7 @@
     "health": "Health: {value}",
     "notConfiguredSuffix": "not configured",
     "penalty": "Penalty: {value}",
+    "circuit": "Circuit breaker: {value}",
     "aria": "Topology node {label}. {details}"
   },
   "health": {
@@ -29,11 +34,17 @@
     "errorLabel": "error",
     "invalidLabel": "not configured"
   },
+  "circuit": {
+    "closed": "closed (normal)",
+    "open": "open, {seconds} s left",
+    "halfOpen": "probing"
+  },
   "details": {
     "healthLabel": "Health",
     "configuredLabel": "Configured",
     "activeRequests": "Active requests",
     "penaltyLabel": "Penalty",
+    "circuitLabel": "Circuit breaker",
     "modelsLabel": "Models",
     "maxAttempts": "Max total attempts",
     "flagsLabel": "Flags",
@@ -42,11 +53,14 @@
     "emptyChain": "— no targets —",
     "retry": "retry: {count}",
     "retryWithDelay": "retry: {count} ({delay})",
-    "closeAction": "Close"
+    "closeAction": "Close",
+    "providerCardLink": "Provider card",
+    "modelCardLink": "Model card"
   },
   "values": {
     "yesLabel": "yes",
-    "noLabel": "no"
+    "noLabel": "no",
+    "notAvailable": "N/A"
   },
   "edge": {
     "contextOverflowShort": "ctx",
@@ -65,5 +79,8 @@
   "scope": {
     "config": "Gateway configuration — shared",
     "activity": "Activity — scoped to current key"
+  },
+  "format": {
+    "milliseconds": "{value} ms"
   }
 }

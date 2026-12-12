@@ -290,6 +290,7 @@ def test_virtual_key_session_never_requests_master_only_provider_config(
         created = master_context.request.post(
             f"{free_models_server}/v1/admin/api-keys",
             data={"name": "p2-4-free-models-virtual"},
+            headers={"Origin": free_models_server},
         )
         assert created.status == 201, created.text()
         virtual_key = str(created.json()["api_key"])

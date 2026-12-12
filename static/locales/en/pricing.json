@@ -69,5 +69,8 @@
     "heading": "Row details",
     "close": "Close",
     "open": "View rate details"
+  },
+  "links": {
+    "provider": "Provider card"
   }
 }

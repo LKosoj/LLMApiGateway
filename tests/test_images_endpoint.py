@@ -434,7 +434,7 @@ class ImagesEndpointTests(unittest.TestCase):
     def test_post_images_edits_json_uses_edit_route(self):
         downstream_payload = {
             "created": 456,
-            "data": [{"url": "https://example.com/edited.png"}],
+            "data": [{"b64_json": "edited"}],
         }
 
         with self._client(_FakeDownstreamResponse(downstream_payload)) as (client, dispatcher, fake_http_client):

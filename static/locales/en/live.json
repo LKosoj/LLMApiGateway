@@ -81,7 +81,10 @@
       "invalid": "Key rejected",
       "unknown": "Not checked"
     },
-    "empty": "No model received requests in the last 24 hours."
+    "empty": "No model received requests in the last 24 hours.",
+    "openProvider": "Provider card",
+    "openModel": "Model card",
+    "modelsFailed": "Could not load the list of gateway models: links to model cards are unavailable."
   },
   "delta": {
     "up": "▲ {percent} vs the previous 24 hours",

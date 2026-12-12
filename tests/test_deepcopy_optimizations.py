@@ -22,12 +22,17 @@ from tests._async_compat import run_async
 
 
 class TestSanitizePayloadCopies:
-    def test_sanitize_returns_new_dict(self):
-        original = {"model": "gpt-4", "messages": [{"role": "user", "content": "hi"}]}
+    def test_sanitize_copies_only_when_something_changes(self):
+        # Copy-on-write: a clean payload is returned as is, without allocations.
+        clean = {"model": "gpt-4", "messages": [{"role": "user", "content": "hi"}]}
+        assert sanitize_payload(clean) is clean
+
+        original = {"model": "gpt-4", "messages": [{"role": "user", "content": "hi \ud800"}]}
         result = sanitize_payload(original)
         assert result is not original
         assert result["messages"] is not original["messages"]
         assert result["messages"][0] is not original["messages"][0]
+        assert original["messages"][0]["content"] == "hi \ud800"
 
     def test_sanitize_does_not_mutate_original(self):
         original = {"model": "gpt-4", "messages": [{"role": "user", "content": "hi 😀"}]}

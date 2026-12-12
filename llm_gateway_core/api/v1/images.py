@@ -28,7 +28,7 @@ from .image_adapters import (
     estimate_image_request_processing_weight,
     normalize_downstream_image_response,
 )
-from .image_dimensions import image_dimensions_match, requested_image_dimensions
+from .image_dimensions import image_dimensions_match, inline_image_urls, requested_image_dimensions
 from .operation_fallback_log import (
     clear_route_key_fingerprint,
     record_operation_route_attempt,
@@ -529,6 +529,12 @@ async def _proxy_image_with_fallback(
                             route,
                             request_payload,
                         )
+                        if str(request_payload.get("response_format") or "").strip() != "url":
+                            response_payload = await inline_image_urls(
+                                response_payload,
+                                effective_client,
+                                use_proxy_client=route.provider in proxy_http_clients,
+                            )
                     except ImageRouteConfigError as exc:
                         logger.error(
                             "Invalid %s response mapping for '%s': %s",

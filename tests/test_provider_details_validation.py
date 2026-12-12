@@ -74,6 +74,46 @@ class ProviderDetailsValidationTests(unittest.TestCase):
                 custom_headers={"Authorization": "Bearer leak"},
             )
 
+    def test_circuit_breaker_absent_means_disabled(self):
+        details = ProviderDetails(baseUrl="https://provider.example", apikey="DIRECT-KEY")
+        self.assertIsNone(details.circuit_breaker)
+
+    def test_circuit_breaker_empty_block_uses_defaults(self):
+        details = ProviderDetails(baseUrl="https://provider.example", apikey="DIRECT-KEY", circuit_breaker={})
+        self.assertEqual(details.circuit_breaker.failure_threshold, 5)
+        self.assertEqual(details.circuit_breaker.window_seconds, 60.0)
+        self.assertEqual(details.circuit_breaker.open_seconds, 30.0)
+
+    def test_circuit_breaker_accepts_explicit_values(self):
+        details = ProviderDetails(
+            baseUrl="https://provider.example",
+            apikey="DIRECT-KEY",
+            circuit_breaker={"failure_threshold": 3, "window_seconds": 20, "open_seconds": 7.5},
+        )
+        self.assertEqual(details.circuit_breaker.failure_threshold, 3)
+        self.assertEqual(details.circuit_breaker.window_seconds, 20.0)
+        self.assertEqual(details.circuit_breaker.open_seconds, 7.5)
+
+    def test_circuit_breaker_rejects_invalid_values(self):
+        provider = {"baseUrl": "https://provider.example", "apikey": "DIRECT-KEY"}
+        bad_thresholds = [0, -1, 1.5, "5", True, 1001]
+        bad_seconds = [0, -1, "30", True, float("nan"), float("inf"), 86401]
+        for value in bad_thresholds:
+            with self.subTest(failure_threshold=value), self.assertRaises(ValidationError):
+                ProviderDetails(**provider, circuit_breaker={"failure_threshold": value})
+        for field in ("window_seconds", "open_seconds"):
+            for value in bad_seconds:
+                with self.subTest(field=field, value=value), self.assertRaises(ValidationError):
+                    ProviderDetails(**provider, circuit_breaker={field: value})
+
+    def test_circuit_breaker_rejects_unknown_field(self):
+        with self.assertRaises(ValidationError):
+            ProviderDetails(
+                baseUrl="https://provider.example",
+                apikey="DIRECT-KEY",
+                circuit_breaker={"failure_treshold": 3},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

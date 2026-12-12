@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import time
-from collections import defaultdict, deque
-from dataclasses import dataclass
+from collections import OrderedDict, defaultdict, deque
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, UTC
 from threading import Lock
 from typing import Any, Iterable, Literal, Mapping
@@ -25,6 +26,11 @@ DEFAULT_COOLDOWN_SECONDS = 600.0
 PENALTY_DECAY_SECONDS = 300.0
 DEFAULT_SESSION_AFFINITY_TTL_SECONDS = 3600.0
 MAX_SESSION_AFFINITY_ENTRIES = 4096
+# strategy=lkgp: the remembered target lives this long from the moment it changed.
+LAST_GOOD_TTL_SECONDS = 1800.0
+MAX_LAST_GOOD_ENTRIES = 4096
+# strategy=least-used: look-back window of the per-pair request counter.
+LEAST_USED_WINDOW_SECONDS = 3600.0
 KeySelectionStrategy = Literal["round-robin", "fill-first", "priority"]
 
 # Single 429 hits get a short transient cooldown. A second (or later) 429 hit
@@ -43,6 +49,14 @@ RATE_LIMIT_EXHAUSTION_WINDOW_SECONDS = 86400.0
 DAILY_QUOTA_MIN_COOLDOWN_SECONDS = 60.0
 UPSTREAM_OVERLOAD_COOLDOWN_SECONDS = 15.0
 COOLDOWN_CEILING_SECONDS = 86400.0
+
+# Provider circuit breaker. A half-open probe whose verdict never arrives (a
+# killed task, a skipped finalizer) is taken over by the next request after
+# this many seconds instead of blocking the provider forever.
+CIRCUIT_PROBE_TIMEOUT_SECONDS = 300.0
+CIRCUIT_OPEN_REASON = "provider circuit breaker is open"
+CIRCUIT_PROBE_BUSY_REASON = "provider circuit breaker is half-open: probe request in progress"
+CircuitStateName = Literal["closed", "open", "half_open"]
 
 # 401/403 is an access problem (revoked key, model not on the plan), not a
 # transient upstream hiccup, so it is not classified as a temporary failure.
@@ -100,6 +114,50 @@ class UpstreamQuotaLimits:
             tpd=_positive_int("tpd"),
             max_concurrency=_positive_int("max_concurrency"),
         )
+
+
+@dataclass(frozen=True)
+class CircuitBreakerSettings:
+    """Per-provider breaker thresholds, passed on every call so config reloads apply at once."""
+
+    failure_threshold: int
+    window_seconds: float
+    open_seconds: float
+
+    @classmethod
+    def from_config(cls, config: Any) -> "CircuitBreakerSettings | None":
+        if config is None:
+            return None
+        return cls(
+            failure_threshold=int(config.failure_threshold),
+            window_seconds=float(config.window_seconds),
+            open_seconds=float(config.open_seconds),
+        )
+
+
+@dataclass
+class _CircuitState:
+    state: CircuitStateName = "closed"
+    # Monotonic timestamps of counted failures inside the sliding window.
+    failures: deque[float] = field(default_factory=deque)
+    open_until: float | None = None
+    probe_started_at: float | None = None
+    window_seconds: float = 0.0
+    opened_count: int = 0
+    last_opened_at: str | None = None
+    last_failure: str | None = None
+
+
+@dataclass(frozen=True)
+class CircuitAdmission:
+    allowed: bool
+    probe: bool = False
+    reason: str | None = None
+
+
+def is_circuit_open_reason(detail: object) -> bool:
+    """True for the skip reasons produced by an open/half-open provider breaker."""
+    return str(detail).startswith("provider circuit breaker")
 
 
 @dataclass(frozen=True)
@@ -201,6 +259,18 @@ class UpstreamRoutingState:
         # it must call a tool is a property of the model/endpoint, not of the
         # credential used to reach it.
         self._forced_tool_choice_unsupported: set[tuple[str, str]] = set()
+        # Output-token ceilings named by upstream rejections, keyed by
+        # (provider, model), not by upstream key: the ceiling is a property of
+        # the model/endpoint. In-memory only; the smallest ceiling seen wins.
+        self._output_token_caps: dict[tuple[str, str], int] = {}
+        # strategy=lkgp memory: (client scope, gateway model) -> (provider,
+        # model, expires_at). LRU-bounded; in-memory only.
+        self._last_good_targets: OrderedDict[
+            tuple[str, str], tuple[str, str, float]
+        ] = OrderedDict()
+        # Circuit breaker per provider (not per model or key); only providers
+        # with a ``circuit_breaker`` block ever get an entry.
+        self._circuits: dict[str, _CircuitState] = {}
 
     def record_forced_tool_choice_unsupported(self, provider: str, model: str) -> None:
         """Remember that this model rejects a forced ``tool_choice``."""
@@ -210,6 +280,19 @@ class UpstreamRoutingState:
     def forced_tool_choice_unsupported(self, provider: str, model: str) -> bool:
         with self._lock:
             return (provider, model) in self._forced_tool_choice_unsupported
+
+    def record_output_token_cap(self, provider: str, model: str, cap: int) -> int:
+        """Remember the model's output-token ceiling; return the effective (smallest) one."""
+        if cap <= 0:
+            raise ValueError(f"output token cap must be positive, got {cap}")
+        with self._lock:
+            effective = min(self._output_token_caps.get((provider, model), cap), cap)
+            self._output_token_caps[(provider, model)] = effective
+            return effective
+
+    def output_token_cap(self, provider: str, model: str) -> int | None:
+        with self._lock:
+            return self._output_token_caps.get((provider, model))
 
     def select_key(
         self,
@@ -380,6 +463,51 @@ class UpstreamRoutingState:
             self._trim_numeric_window(key_requests, now, 86400.0)
             self._state_for(ref)
 
+    def remember_last_good_target(
+        self, memory_key: tuple[str, str], provider: str, model: str
+    ) -> None:
+        """Remember the target that last answered ``memory_key`` (strategy=lkgp).
+
+        The TTL is absolute: a repeated success of the same target does not
+        extend it, so the primary model gets a chance to come back.
+        """
+        now = self._monotonic_func()
+        with self._lock:
+            entry = self._last_good_targets.get(memory_key)
+            if entry is not None and entry[2] > now and entry[:2] == (provider, model):
+                self._last_good_targets.move_to_end(memory_key)
+                return
+            self._last_good_targets[memory_key] = (provider, model, now + LAST_GOOD_TTL_SECONDS)
+            self._last_good_targets.move_to_end(memory_key)
+            self._prune_last_good_targets(now)
+
+    def last_good_target(self, memory_key: tuple[str, str]) -> tuple[str, str] | None:
+        """The remembered ``(provider, model)`` for ``memory_key``, or ``None`` when absent or stale."""
+        now = self._monotonic_func()
+        with self._lock:
+            entry = self._last_good_targets.get(memory_key)
+            if entry is None:
+                return None
+            if entry[2] <= now:
+                del self._last_good_targets[memory_key]
+                return None
+            self._last_good_targets.move_to_end(memory_key)
+            return entry[0], entry[1]
+
+    def request_counts(
+        self, pairs: Iterable[tuple[str, str]], window_seconds: float
+    ) -> dict[tuple[str, str], int]:
+        """Attempts per ``(provider, model)`` in the last ``window_seconds``, summed over upstream keys."""
+        wanted = set(pairs)
+        counts = dict.fromkeys(wanted, 0)
+        now = self._monotonic_func()
+        with self._lock:
+            # items(), not indexing: the windows are a defaultdict and a read must not add entries.
+            for (provider, model, _fingerprint), window in self._request_windows.items():
+                if (provider, model) in wanted:
+                    counts[(provider, model)] += self._count_since(window, now, window_seconds)
+        return counts
+
     def acquire_concurrency(
         self,
         provider: str,
@@ -420,6 +548,25 @@ class UpstreamRoutingState:
     def resume_key(self, provider: str, key_fingerprint: str, *, model: str | None) -> None:
         with self._lock:
             self._manual_pauses.pop((provider, key_fingerprint, model), None)
+
+    def clear_cooldown(self, provider: str, key_fingerprint: str, *, model: str | None) -> int:
+        """Drop the active cooldown of a key; ``model=None`` covers every model of the key.
+
+        Returns how many targets had a cooldown. Penalty, error history and the
+        rate-limit ladder stay: only the wait is lifted.
+        """
+        cleared = 0
+        now = self._monotonic_func()
+        with self._lock:
+            for (state_provider, state_model, fingerprint), state in self._states.items():
+                if state_provider != provider or fingerprint != key_fingerprint:
+                    continue
+                if model is not None and state_model != model:
+                    continue
+                if self._cooldown_remaining(state, now) is not None:
+                    state.cooldown_until = None
+                    cleared += 1
+        return cleared
 
     def get_manual_pauses(self) -> list[dict[str, Any]]:
         now = self._monotonic_func()
@@ -771,6 +918,153 @@ class UpstreamRoutingState:
 
         return [rule for _index, rule in sorted(enumerate(rules), key=_rule_penalty)]
 
+    def circuit_admit(self, provider: str, settings: CircuitBreakerSettings) -> CircuitAdmission:
+        """Decide whether a request may go to ``provider``; at most one probe when half-open."""
+        now = self._monotonic_func()
+        with self._lock:
+            circuit = self._circuits.setdefault(provider, _CircuitState())
+            circuit.window_seconds = settings.window_seconds
+            if circuit.state == "open":
+                assert circuit.open_until is not None
+                remaining = circuit.open_until - now
+                if remaining > 0:
+                    return CircuitAdmission(
+                        allowed=False,
+                        reason=f"{CIRCUIT_OPEN_REASON} (retry in {math.ceil(remaining)}s)",
+                    )
+                circuit.state = "half_open"
+                circuit.probe_started_at = None
+            if circuit.state == "half_open":
+                started = circuit.probe_started_at
+                if started is None or now - started >= CIRCUIT_PROBE_TIMEOUT_SECONDS:
+                    circuit.probe_started_at = now
+                    return CircuitAdmission(allowed=True, probe=True)
+                return CircuitAdmission(allowed=False, reason=CIRCUIT_PROBE_BUSY_REASON)
+            return CircuitAdmission(allowed=True)
+
+    def circuit_release_probe(self, provider: str) -> None:
+        """Free the half-open probe slot when the probe produced no verdict."""
+        with self._lock:
+            circuit = self._circuits.get(provider)
+            if circuit is not None and circuit.state == "half_open":
+                circuit.probe_started_at = None
+
+    def circuit_record(
+        self,
+        provider: str,
+        settings: CircuitBreakerSettings,
+        *,
+        failed: bool,
+        probe: bool,
+        success: bool = False,
+        error_detail: object | None = None,
+    ) -> None:
+        """Record one attempt outcome; ``failed`` means a counted availability failure."""
+        now = self._monotonic_func()
+        with self._lock:
+            circuit = self._circuits.setdefault(provider, _CircuitState())
+            circuit.window_seconds = settings.window_seconds
+            if probe:
+                if circuit.state != "half_open":
+                    return
+                if success:
+                    circuit.state = "closed"
+                    circuit.failures.clear()
+                    circuit.open_until = None
+                    circuit.probe_started_at = None
+                elif failed:
+                    circuit.last_failure = str(error_detail)[:200]
+                    self._circuit_open_locked(circuit, settings, now)
+                else:
+                    # Not an availability verdict (429, 4xx, model behaviour):
+                    # keep probing instead of closing on a non-answer.
+                    circuit.probe_started_at = None
+                return
+            if circuit.state != "closed" or not failed:
+                return
+            circuit.failures.append(now)
+            self._trim_numeric_window(circuit.failures, now, settings.window_seconds)
+            circuit.last_failure = str(error_detail)[:200]
+            if len(circuit.failures) >= settings.failure_threshold:
+                self._circuit_open_locked(circuit, settings, now)
+
+    def _circuit_open_locked(self, circuit: _CircuitState, settings: CircuitBreakerSettings, now: float) -> None:
+        circuit.state = "open"
+        circuit.open_until = now + settings.open_seconds
+        circuit.probe_started_at = None
+        circuit.failures.clear()
+        circuit.opened_count += 1
+        circuit.last_opened_at = self._utc_now_iso()
+
+    def _circuit_effective_state(self, circuit: _CircuitState, now: float) -> CircuitStateName:
+        if circuit.state == "open" and circuit.open_until is not None and now >= circuit.open_until:
+            return "half_open"
+        return circuit.state
+
+    def reset_circuit(self, provider: str) -> bool:
+        """Close the provider's breaker and forget its counted failures.
+
+        Returns False when the provider has no breaker state yet.
+        """
+        with self._lock:
+            circuit = self._circuits.get(provider)
+            if circuit is None:
+                return False
+            circuit.state = "closed"
+            circuit.failures.clear()
+            circuit.open_until = None
+            circuit.probe_started_at = None
+            return True
+
+    def circuit_remaining_seconds(self, provider: str) -> float | None:
+        """Seconds until the breaker may let a probe through; None when closed or unknown."""
+        now = self._monotonic_func()
+        with self._lock:
+            circuit = self._circuits.get(provider)
+            if circuit is None:
+                return None
+            effective = self._circuit_effective_state(circuit, now)
+            if effective == "closed":
+                return None
+            if effective == "half_open":
+                return 1.0
+            return max(0.0, (circuit.open_until or now) - now)
+
+    def circuit_breaker_snapshot(
+        self, provider: str, settings: CircuitBreakerSettings | None
+    ) -> dict[str, Any] | None:
+        """Read-only breaker view for status/topology; None when the provider has no breaker."""
+        if settings is None:
+            return None
+        now = self._monotonic_func()
+        with self._lock:
+            circuit = self._circuits.get(provider)
+            if circuit is None:
+                state: CircuitStateName = "closed"
+                remaining = 0.0
+                recent = 0
+                opened_count = 0
+                last_opened_at = None
+                last_failure = None
+            else:
+                state = self._circuit_effective_state(circuit, now)
+                remaining = max(0.0, (circuit.open_until or now) - now) if state == "open" else 0.0
+                recent = self._count_since(circuit.failures, now, settings.window_seconds)
+                opened_count = circuit.opened_count
+                last_opened_at = circuit.last_opened_at
+                last_failure = circuit.last_failure
+            return {
+                "state": state,
+                "open_remaining_seconds": round(remaining, 2),
+                "recent_failures": recent,
+                "failure_threshold": settings.failure_threshold,
+                "window_seconds": settings.window_seconds,
+                "open_seconds": settings.open_seconds,
+                "opened_count": opened_count,
+                "last_opened_at": last_opened_at,
+                "last_failure": last_failure,
+            }
+
     def get_status_rows(self) -> list[dict[str, Any]]:
         now = self._monotonic_func()
         with self._lock:
@@ -809,9 +1103,29 @@ class UpstreamRoutingState:
                         # not reentrant, so the public getter would deadlock.
                         "forced_tool_choice_unsupported": (provider, model)
                         in self._forced_tool_choice_unsupported,
+                        "learned_output_token_cap": self._output_token_caps.get((provider, model)),
+                        **self._circuit_status_fields(provider, now),
                     }
                 )
             return rows
+
+    def _circuit_status_fields(self, provider: str, now: float) -> dict[str, Any]:
+        # Called with the lock held: reads the dict directly.
+        circuit = self._circuits.get(provider)
+        if circuit is None:
+            return {
+                "circuit_state": None,
+                "circuit_open_remaining_seconds": 0.0,
+                "circuit_recent_failures": 0,
+            }
+        state = self._circuit_effective_state(circuit, now)
+        return {
+            "circuit_state": state,
+            "circuit_open_remaining_seconds": (
+                round(max(0.0, (circuit.open_until or now) - now), 2) if state == "open" else 0.0
+            ),
+            "circuit_recent_failures": self._count_since(circuit.failures, now, circuit.window_seconds),
+        }
 
     def _observed_limits_snapshot(self, ref: tuple[str, str, str], now: float) -> dict[str, dict[str, Any]]:
         axis_map = self._observed_limits.get(ref)
@@ -830,6 +1144,10 @@ class UpstreamRoutingState:
                 "observed_at": entry.observed_at,
             }
         return snapshot
+
+    def key_fingerprints_for_rule(self, provider_config: Any, rule: Mapping[str, Any]) -> list[str]:
+        """Fingerprints of the upstream keys a fallback rule can use."""
+        return self._fingerprints_for_rule(provider_config, rule)
 
     def _fingerprints_for_rule(self, provider_config: Any, rule: Mapping[str, Any]) -> list[str]:
         if provider_config is None:
@@ -899,6 +1217,13 @@ class UpstreamRoutingState:
         while len(self._session_affinity) > MAX_SESSION_AFFINITY_ENTRIES:
             oldest_key = next(iter(self._session_affinity))
             self._session_affinity.pop(oldest_key, None)
+
+    def _prune_last_good_targets(self, now: float) -> None:
+        expired = [key for key, entry in self._last_good_targets.items() if entry[2] <= now]
+        for key in expired:
+            del self._last_good_targets[key]
+        while len(self._last_good_targets) > MAX_LAST_GOOD_ENTRIES:
+            self._last_good_targets.popitem(last=False)
 
     def _candidate_by_fingerprint(
         self,

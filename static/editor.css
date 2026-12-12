@@ -1655,3 +1655,71 @@ select:focus {
         grid-template-columns: 1fr;
     }
 }
+
+.provider-test-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.provider-test-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.provider-test-row .provider-test-model-input {
+    flex: 1 1 220px;
+    min-width: 0;
+}
+
+.provider-test-result:empty {
+    display: none;
+}
+
+.provider-test-result[data-state="ok"] {
+    border-left: 3px solid var(--success, #16a34a);
+}
+
+.provider-test-result[data-state="fail"] {
+    border-left: 3px solid var(--danger, #dc2626);
+}
+
+.provider-test-result {
+    padding: 8px 12px;
+    overflow-wrap: anywhere;
+}
+
+.provider-test-modal-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-modal, 300);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+    background: rgba(15, 23, 42, 0.52);
+}
+
+.provider-test-modal-overlay.visible {
+    display: flex;
+}
+
+.provider-test-modal {
+    width: min(460px, 100%);
+    padding: 24px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--bg-elevated);
+    color: var(--text);
+    box-shadow: var(--shadow-lg);
+    box-sizing: border-box;
+}
+
+.provider-test-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+}

@@ -7,7 +7,8 @@
       "usage_cost_units_per_usd": 80.0,
       "available_models": [
         "wan3.0-video",
-        "MiniMax-H3"
+        "MiniMax-H3",
+        "happywan"
       ],
       "routing": {
         "strategy": "round-robin",

@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from ...config.schemas import OperationRoute
+from ...db.job_status import observe_job_status
 from ...db.video_jobs_db import VideoJobsDB
 from ...services.access_control import enforce_virtual_key_access
 from ...services.active_requests import get_active_requests_registry
@@ -44,6 +45,7 @@ OPERATION = "video_generation"
 CREATE_REFUSAL_STATUSES = frozenset({400, 401, 402, 403, 404, 413, 415, 422})
 # Any other status means the provider is still working on the task.
 TERMINAL_TASK_STATUSES = frozenset({"completed", "failed", "cancelled", "canceled", "expired"})
+SUCCESS_TASK_STATUSES = frozenset({"completed"})
 
 
 def _owner(request: Request) -> str:
@@ -129,6 +131,15 @@ def _track_job(request: Request, payload: dict, job: dict) -> None:
         model=job["route"]["model"],
         x_title=extract_request_x_title(request),
     )
+
+
+async def _record_status(request: Request, payload: dict, job: dict) -> None:
+    """Keep the provider's latest task state for the admin jobs page."""
+    observed = observe_job_status(
+        payload, success=SUCCESS_TASK_STATUSES, failure=TERMINAL_TASK_STATUSES - SUCCESS_TASK_STATUSES,
+    )
+    if observed is not None:
+        await _store(request).record_status(job["id"], *observed)
 
 
 async def _load_job(request: Request, job_id: str) -> dict:
@@ -283,6 +294,7 @@ async def create_video(body: VideoRequest, request: Request):
                 model=route.model, success=True, started_at=started_at,
             )
             _track_job(request, payload, job)
+            await _record_status(request, payload, job)
             return await _account_task(request, owner, payload, job, upstream.status_code)
         raise HTTPException(502, "All video providers refused task creation")
 
@@ -305,6 +317,7 @@ async def get_video(job_id: str, request: Request):
         if payload["id"] != job["upstream_id"]:
             raise HTTPException(502, "Video provider returned a different task ID")
         _track_job(request, payload, job)
+        await _record_status(request, payload, job)
         return await _account_task(request, owner, payload, job)
 
     return await _with_accounting(request, operation)

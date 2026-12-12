@@ -50,6 +50,8 @@
     "freeModels": "Free LLM Catalog",
     "live": "Live now",
     "failures": "Model failures",
+    "jobs": "Background jobs",
+    "topology": "Topology",
     "myKey": "My key",
     "short": {
       "live": "Live",
@@ -93,5 +95,18 @@
     "audioSpeech": "Speech",
     "audioTranscription": "Transcription",
     "audioDiarization": "Diarization"
+  },
+  "attempts": {
+    "heading": "Attempts (fallback)",
+    "loading": "Loading attempts…",
+    "empty": "No attempt log found for this request.",
+    "loadFailed": "Could not load attempts (status {status}).",
+    "number": "Attempt {value}",
+    "success": "Success",
+    "failed": "Failed",
+    "key": "Provider key: {value}",
+    "notAvailable": "N/A",
+    "milliseconds": "{value} ms",
+    "seconds": "{value} s"
   }
 }

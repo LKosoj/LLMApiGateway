@@ -50,7 +50,7 @@ def test_topology_bundle_has_no_remote_runtime_fallback() -> None:
     entrypoint = (ROOT / "frontend" / "topology" / "entry.mjs").read_text(
         encoding="utf-8"
     )
-    consumer = (ROOT / "static" / "usage-stats.js").read_text(encoding="utf-8")
+    consumer = (ROOT / "static" / "topology-graph.js").read_text(encoding="utf-8")
     forbidden_hosts = ("esm.sh", "unpkg.com", "cdn.jsdelivr.net", "cdnjs.cloudflare.com")
 
     assert not any(host in entrypoint for host in forbidden_hosts)

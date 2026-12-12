@@ -701,7 +701,8 @@ def test_deeply_nested_structured_envelope_is_safe_request_invalid(
 
         response = await client.post(
             path,
-            content=("[" * 10_000 + "]" * 10_000).encode(),
+            # Python 3.14 json parses 10k levels; 100k still hits RecursionError.
+            content=("[" * 100_000 + "]" * 100_000).encode(),
             headers={"content-type": "application/json"},
         )
 

@@ -1,0 +1,178 @@
+{
+  "rangeLabel": "Period",
+  "ranges": {
+    "24h": "Last 24 hours",
+    "7d": "Last 7 days",
+    "30d": "Last 30 days"
+  },
+  "updated": "Updated at {time}",
+  "missingName": "The address has no ?name= parameter, so there is nothing to show.",
+  "kpis": {
+    "requests": "Requests",
+    "errors": "Failed attempts",
+    "errorsNote": "{attempts} attempts, {rate} failed",
+    "cost": "Spend",
+    "duration": "Average duration",
+    "durationNote": "slowest attempt: {max}"
+  },
+  "confirm": {
+    "cancel": "Cancel",
+    "ok": "Confirm",
+    "cooldownTitle": "Clear the cooldown?",
+    "cooldownText": "{provider} / {model} will be used again right away, even if the provider is still limiting us.",
+    "circuitTitle": "Reset the circuit breaker?",
+    "circuitText": "{provider} will receive requests again at once and the failure counter starts from zero."
+  },
+  "values": {
+    "none": "—",
+    "percent": "{value}%",
+    "ms": "{value} ms",
+    "seconds": "{value} s",
+    "money": "${value}",
+    "rate": "{value}",
+    "price": "in {input} / out {output} per 1M tokens",
+    "free": "free to us",
+    "yes": "Yes",
+    "no": "No"
+  },
+  "reasons": {
+    "cooldown": "cooling down after errors",
+    "paused": "paused by hand",
+    "quota_exhausted": "quota exhausted",
+    "provider_not_configured": "provider is not configured",
+    "circuit_open": "circuit breaker is open"
+  },
+  "keyState": {
+    "ready": "Ready",
+    "cooldown": "cooling down · {time}"
+  },
+  "speed": {
+    "ttft": "first token {value}",
+    "perToken": "{value} per token",
+    "success": "success {value}",
+    "notEnough": "not enough measurements yet"
+  },
+  "circuit": {
+    "states": {
+      "closed": "closed (works)",
+      "open": "open (provider is skipped)",
+      "half_open": "half-open (one probe request)"
+    }
+  },
+  "upstream": {
+    "columns": {
+      "model": "Model",
+      "target": "Model · provider",
+      "key": "Provider key",
+      "attempts": "Attempts",
+      "errors": "Errors",
+      "success": "Successful",
+      "topError": "Main reason",
+      "duration": "Duration (average / longest)"
+    },
+    "durationValue": "{avg} / {max}",
+    "heading": "Results in the period",
+    "hint": "attempts by model and provider key (top 20)",
+    "empty": "No attempts in this period."
+  },
+  "pageTitle": "LLM Gateway - Model",
+  "documentTitle": "LLM Gateway - Model {name}",
+  "title": "Model: {name}",
+  "intro": "The chain of providers behind one gateway model, which one goes first now and why, reliability and spend.",
+  "actions": {
+    "refresh": "Refresh",
+    "provider": "Provider",
+    "activity": "Requests",
+    "clearCooldown": "Clear cooldown",
+    "resetCircuit": "Reset circuit breaker"
+  },
+  "links": {
+    "editor": "Open in editor",
+    "failures": "Model failures",
+    "usageStats": "Usage statistics"
+  },
+  "kinds": {
+    "fallback": "fallback chain",
+    "fusion": "fusion model",
+    "operation": "operation rule",
+    "router": "router model"
+  },
+  "roles": {
+    "target": "chain target",
+    "context_overflow": "long context",
+    "panel": "panel member",
+    "main_model": "main",
+    "judge_model": "judge",
+    "reserve": "backup",
+    "route": "operation route"
+  },
+  "targets": {
+    "heading": "Chain",
+    "hint": "in the order written in the rule; the real order depends on the strategy below",
+    "empty": "This model has no targets in its rule.",
+    "pool": "key pool: {name}",
+    "columns": {
+      "position": "#",
+      "target": "Model · provider",
+      "state": "State now",
+      "speed": "Speed and success",
+      "price": "Price",
+      "requests": "Requests in the last hour",
+      "actions": "Actions"
+    }
+  },
+  "state": {
+    "available": "Available"
+  },
+  "preview": {
+    "heading": "Who goes first now",
+    "hint": "a preview that changes nothing",
+    "strategies": {
+      "ordered": "Strategy ordered: targets are tried in the order of the rule.",
+      "fastest": "Strategy fastest: the target with the lowest measured delay goes first. In real traffic about 5% of requests try another target to refresh measurements.",
+      "cheapest": "Strategy cheapest: the target with the lowest expected price goes first.",
+      "p2c": "Strategy p2c: two targets are drawn at random and the better one goes first, so the first target is random. Below is the chance of each target to be first, based on the same measurements.",
+      "least-used": "Strategy least-used: the target with the fewest requests in the last hour goes first.",
+      "lkgp": "Strategy lkgp: the order depends on which target last worked for the calling client key, so one order for everyone cannot be shown. The list below is the starting order."
+    },
+    "assumption": "Price is compared for a request of {tokens} prompt tokens with an answer of the same size.",
+    "penaltyNote": "Dynamic penalty is on: after the strategy, targets with recent errors move down (stable sort).",
+    "limitsNote": "Availability does not take the local request limits (rpm, tpm, concurrency) into account: a target that has hit its own limit may still be shown as available.",
+    "rotateNote": "Rotation is on: the start target changes from request to request.",
+    "errors": {
+      "price_missing": "Cannot compare prices"
+    },
+    "kinds": {
+      "any": "Order",
+      "streaming": "Streaming requests",
+      "non_streaming": "Regular requests"
+    },
+    "firstNow": "goes first now",
+    "skipped": "skipped: {reasons}",
+    "noneAvailable": "No target is available right now.",
+    "p2cLine": "chance to be first {chance}, score {score}"
+  },
+  "settings": {
+    "heading": "Rule settings",
+    "hint": "what the rule says",
+    "kind": "Rule type",
+    "fields": {
+      "strategy": "Strategy",
+      "rotate_models": "Rotate models",
+      "dynamic_penalty": "Dynamic penalty",
+      "max_total_attempts": "Attempt limit",
+      "strip_think_tags": "Strip think tags",
+      "compress_tool_results": "Compress tool results",
+      "tool_call_rescue": "Tool call rescue",
+      "validate_response_schema": "Validate response schema",
+      "selector_model": "Selector model",
+      "include_details_default": "Details by default"
+    }
+  },
+  "graph": {
+    "heading": "Topology",
+    "hint": "gateway, this model and its providers; numbers are chain positions",
+    "aria": "Topology of this model",
+    "overflow": "long context"
+  }
+}

@@ -10,7 +10,12 @@ from pathlib import Path
 from uuid import uuid4
 
 from ..config.paths import resolve_db_dir
+from .job_status import add_status_columns
 from .write_batcher import apply_runtime_pragmas
+
+
+# A frozen charge means the provider reported the task completed.
+EFFECTIVE_STATUS_SQL = "CASE WHEN billing_payload IS NOT NULL THEN 'completed' ELSE COALESCE(status, 'unknown') END"
 
 
 def _row_to_job(row: sqlite3.Row) -> dict:
@@ -39,6 +44,7 @@ class VideoJobsDB:
                     UNIQUE(owner, provider, upstream_id)
                 )
             """)
+            add_status_columns(connection, "video_jobs")
             connection.commit()
 
     def _connect(self) -> sqlite3.Connection:
@@ -61,7 +67,9 @@ class VideoJobsDB:
             with closing(self._connect()) as connection:
                 connection.row_factory = sqlite3.Row
                 connection.execute(
-                    "INSERT OR IGNORE INTO video_jobs VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+                    "INSERT OR IGNORE INTO video_jobs "
+                    "(id, owner, gateway_model, provider, route, upstream_id, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (job["id"], owner, gateway_model, route["provider"], json.dumps(route), upstream_id, job["created_at"]),
                 )
                 connection.commit()
@@ -103,3 +111,32 @@ class VideoJobsDB:
                 return json.loads(row[0])
 
         return await asyncio.to_thread(freeze)
+
+    async def record_status(self, job_id: str, status: str, error: str | None) -> None:
+        """Remember the task state from the latest provider answer."""
+        def write():
+            with closing(self._connect()) as connection:
+                connection.execute(
+                    "UPDATE video_jobs SET status = ?, status_error = ?, status_updated_at = ? WHERE id = ?",
+                    (status, error, datetime.now(UTC).isoformat(), job_id),
+                )
+                connection.commit()
+
+        await asyncio.to_thread(write)
+
+    async def list_recent(self, limit: int, *, status: str | None = None) -> list[dict]:
+        """Newest jobs first, without route and billing payload (read-only, for the admin jobs page)."""
+        where, params = ("", ()) if status is None else (f"WHERE {EFFECTIVE_STATUS_SQL} = ? ", (status,))
+
+        def read():
+            with closing(self._connect()) as connection:
+                connection.row_factory = sqlite3.Row
+                rows = connection.execute(
+                    "SELECT id, owner, gateway_model, provider, upstream_id, created_at, "
+                    f"{EFFECTIVE_STATUS_SQL} AS status, status_error, status_updated_at "
+                    f"FROM video_jobs {where}ORDER BY created_at DESC, id DESC LIMIT ?",
+                    (*params, limit),
+                ).fetchall()
+                return [dict(row) for row in rows]
+
+        return await asyncio.to_thread(read)

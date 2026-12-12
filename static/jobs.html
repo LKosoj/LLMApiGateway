@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en" data-i18n-page="jobs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title data-i18n="jobs:pageTitle">LLM Gateway - Background jobs</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="stylesheet" href="/static/theme.css">
+    <link rel="stylesheet" href="/static/report.css">
+    <link rel="stylesheet" href="/static/shared-nav.css">
+    <script src="/static/theme.js"></script>
+</head>
+<body>
+    <div class="top-nav">
+        <div class="top-nav-content">
+            <nav class="gateway-nav-mount" data-gateway-nav hidden></nav>
+            <div class="gateway-nav-actions">
+                <label class="gateway-locale-label" for="localeSelect" data-i18n="common:languageLabel">Language</label>
+                <select id="localeSelect" class="gateway-locale-select" data-locale-select></select>
+                <button id="darkModeToggle" type="button" aria-label="Switch to dark mode" data-i18n-aria-label="common:theme.switchToDark" class="theme-toggle">
+                    <span class="icon-placeholder"></span>
+                </button>
+            </div>
+        </div>
+        <div class="gateway-locale-error" role="alert" data-locale-error hidden></div>
+    </div>
+
+    <main class="rp-page">
+        <div class="rp-head">
+            <div>
+                <h1 data-i18n="jobs:heading">Background jobs</h1>
+                <p data-i18n="jobs:intro">Video and PDF jobs the gateway has accepted and the state of deep research runs.</p>
+            </div>
+            <div class="rp-actions">
+                <span id="updatedAt" class="rp-updated" aria-live="polite"></span>
+                <button id="refreshBtn" type="button" class="rp-btn" data-i18n="jobs:actions.refresh">Refresh</button>
+            </div>
+        </div>
+
+        <div id="messageArea" class="error-banner" hidden></div>
+        <pre id="messageDetail" data-i18n-raw-detail hidden></pre>
+
+        <section class="rp-kpis">
+            <div class="rp-kpi" id="kpiDeepResearch">
+                <div class="rp-kpi-label" data-i18n="jobs:deepResearch.label">Deep research</div>
+                <div class="rp-kpi-value" data-kpi-value>—</div>
+                <div class="rp-kpi-note" data-kpi-note></div>
+            </div>
+        </section>
+
+        <section class="rp-panel">
+            <div class="rp-panel-head">
+                <h2 data-i18n="jobs:list.heading">Video and PDF jobs</h2>
+                <span class="rp-hint" id="listHint"></span>
+            </div>
+            <div class="rp-chains-controls">
+                <select id="typeFilter" class="rp-select" aria-label="Job type" data-i18n-aria-label="jobs:filters.type">
+                    <option value="" data-i18n="jobs:filters.allTypes">All types</option>
+                    <option value="video" data-i18n="jobs:types.video">Video</option>
+                    <option value="pdf" data-i18n="jobs:types.pdf">PDF</option>
+                </select>
+                <select id="statusFilter" class="rp-select" aria-label="Status" data-i18n-aria-label="jobs:filters.status">
+                    <option value="" data-i18n="jobs:filters.allStatuses">All statuses</option>
+                    <option value="running" data-i18n="jobs:statuses.running">Running</option>
+                    <option value="completed" data-i18n="jobs:statuses.completed">Completed</option>
+                    <option value="failed" data-i18n="jobs:statuses.failed">Failed</option>
+                    <option value="unknown" data-i18n="jobs:statuses.unknown">Unknown</option>
+                </select>
+            </div>
+            <div class="rp-table-wrap">
+                <table class="rp-table">
+                    <thead>
+                        <tr>
+                            <th data-i18n="jobs:columns.id">Job</th>
+                            <th data-i18n="jobs:columns.type">Type</th>
+                            <th data-i18n="jobs:columns.model">Gateway model</th>
+                            <th data-i18n="jobs:columns.owner">Owner</th>
+                            <th data-i18n="jobs:columns.status">Status</th>
+                            <th data-i18n="jobs:columns.created">Created</th>
+                            <th data-i18n="jobs:columns.updated">Updated</th>
+                        </tr>
+                    </thead>
+                    <tbody id="jobsBody"></tbody>
+                </table>
+            </div>
+            <div id="jobsEmpty" class="rp-empty" data-i18n="jobs:list.empty" hidden>No jobs yet.</div>
+            <div class="rp-panel-body">
+                <p class="rp-muted" data-i18n="jobs:list.note">The status is the provider's answer from the client's latest poll of the job.</p>
+            </div>
+        </section>
+    </main>
+
+    <script src="/static/vendor/ui-runtime.bundle.js"></script>
+    <script src="/static/shared-auth.js"></script>
+    <script src="/static/shared-nav.js"></script>
+    <script src="/static/report.js"></script>
+    <script src="/static/jobs.js"></script>
+</body>
+</html>

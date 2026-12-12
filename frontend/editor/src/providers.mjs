@@ -393,6 +393,9 @@ export function registerProviders(ctx) {
         maxConcurrency: 'editor:tooltips.maxConcurrency',
         switchOnLeadingIdeograph: 'editor:tooltips.switchOnLeadingIdeograph',
         promptCache: 'editor:tooltips.promptCache',
+        circuitFailureThreshold: 'editor:tooltips.circuitFailureThreshold',
+        circuitWindowSeconds: 'editor:tooltips.circuitWindowSeconds',
+        circuitOpenSeconds: 'editor:tooltips.circuitOpenSeconds',
         modelApiTypes: 'editor:tooltips.modelApiTypes',
         modelApiType: 'editor:tooltips.modelApiType',
     };
@@ -414,6 +417,68 @@ export function registerProviders(ctx) {
             sharedLimits[key] = value;
         });
         return sharedLimits;
+    }
+
+    // Mirrors CircuitBreakerConfig defaults/limits in config/schemas.py.
+    const CIRCUIT_BREAKER_FIELDS = [
+        {
+            key: 'failure_threshold',
+            className: 'provider-circuit-breaker-failure-threshold',
+            defaultValue: 5,
+            integer: true,
+            max: 1000,
+            labelKey: 'editor:fields.circuitFailureThreshold',
+            tooltipKey: 'circuitFailureThreshold',
+            label: 'Failures before opening',
+        },
+        {
+            key: 'window_seconds',
+            className: 'provider-circuit-breaker-window-seconds',
+            defaultValue: 60,
+            integer: false,
+            max: 86400,
+            labelKey: 'editor:fields.circuitWindowSeconds',
+            tooltipKey: 'circuitWindowSeconds',
+            label: 'Failure window, s',
+        },
+        {
+            key: 'open_seconds',
+            className: 'provider-circuit-breaker-open-seconds',
+            defaultValue: 30,
+            integer: false,
+            max: 86400,
+            labelKey: 'editor:fields.circuitOpenSeconds',
+            tooltipKey: 'circuitOpenSeconds',
+            label: 'Open time, s',
+        },
+    ];
+
+    // Returns undefined when the breaker is off, otherwise the full block with
+    // every field explicit (empty fields take the schema defaults).
+    function parseCircuitBreaker(values, providerName) {
+        if (!values.enabled) {
+            return undefined;
+        }
+        const circuitBreaker = {};
+        CIRCUIT_BREAKER_FIELDS.forEach(field => {
+            const raw = String(values[field.key] ?? '').trim();
+            if (!raw) {
+                circuitBreaker[field.key] = field.defaultValue;
+                return;
+            }
+            const value = Number(raw);
+            const valid = field.integer
+                ? Number.isSafeInteger(value)
+                : Number.isFinite(value);
+            if (!valid || value <= 0 || value > field.max) {
+                throw new Error(
+                    `Provider '${providerName}' circuit breaker ${field.key} must be a positive ` +
+                    `${field.integer ? 'integer' : 'number'} up to ${field.max}.`,
+                );
+            }
+            circuitBreaker[field.key] = value;
+        });
+        return circuitBreaker;
     }
 
     function splitProviderModelsMetadata(value) {
@@ -797,6 +862,16 @@ export function registerProviders(ctx) {
         if (promptCacheSelect && promptCacheSelect.value) {
             providerPayload.prompt_cache = promptCacheSelect.value;
         }
+        const circuitBreakerValues = {
+            enabled: Boolean(providerCard.querySelector('.provider-circuit-breaker-enabled')?.checked),
+        };
+        CIRCUIT_BREAKER_FIELDS.forEach(field => {
+            circuitBreakerValues[field.key] = providerCard.querySelector(`.${field.className}`)?.value ?? '';
+        });
+        const circuitBreaker = parseCircuitBreaker(circuitBreakerValues, name);
+        if (circuitBreaker) {
+            providerPayload.circuit_breaker = circuitBreaker;
+        }
         if (routing) {
             providerPayload.routing = routing;
         }
@@ -1015,6 +1090,55 @@ export function registerProviders(ctx) {
         sharedLimitsSection.appendChild(sharedLimitsRow);
         advancedGrid.appendChild(sharedLimitsSection);
 
+        const circuitSection = document.createElement('div');
+        circuitSection.className = 'upstream-limits-section';
+        const circuitTitle = document.createElement('div');
+        circuitTitle.className = 'field-label';
+        ctx.bindLocalizedText(circuitTitle, 'editor:fields.circuitBreaker');
+        circuitSection.appendChild(circuitTitle);
+        const circuitHint = document.createElement('div');
+        circuitHint.className = 'field-hint';
+        ctx.bindLocalizedText(circuitHint, 'editor:hints.circuitBreaker');
+        circuitSection.appendChild(circuitHint);
+        const circuitCheckbox = document.createElement('input');
+        circuitCheckbox.type = 'checkbox';
+        circuitCheckbox.className = 'provider-circuit-breaker-enabled';
+        circuitCheckbox.checked = Boolean(initialData.circuit_breaker);
+        const circuitToggle = document.createElement('label');
+        circuitToggle.className = 'toggle-field';
+        circuitToggle.appendChild(circuitCheckbox);
+        const circuitToggleLabel = document.createElement('span');
+        ctx.bindLocalizedText(circuitToggleLabel, 'editor:toggles.circuitBreaker');
+        circuitToggle.appendChild(circuitToggleLabel);
+        circuitSection.appendChild(circuitToggle);
+        const circuitRow = document.createElement('div');
+        circuitRow.className = 'fields-grid';
+        const circuitInputs = CIRCUIT_BREAKER_FIELDS.map(spec => {
+            const input = ctx.createNumberInput(spec.className, '');
+            // Seconds accept fractions (> 0), so only the threshold is stepped by 1.
+            input.min = spec.integer ? '1' : '0';
+            input.step = spec.integer ? '1' : 'any';
+            input.value = initialData.circuit_breaker?.[spec.key] ?? '';
+            const field = ctx.createFieldGroup(spec.label, input);
+            ctx.bindLocalizedText(field.querySelector('.field-label-text'), spec.labelKey);
+            ctx.bindLocalizedAttribute(input, 'aria-label', spec.labelKey);
+            ctx.attachFieldTooltip(field, PROVIDER_FIELD_TOOLTIPS[spec.tooltipKey]);
+            circuitRow.appendChild(field);
+            return { spec, input };
+        });
+        const syncCircuitInputs = () => {
+            circuitInputs.forEach(({ spec, input }) => {
+                input.disabled = !circuitCheckbox.checked;
+                if (circuitCheckbox.checked && !input.value) {
+                    input.value = String(spec.defaultValue);
+                }
+            });
+        };
+        circuitCheckbox.addEventListener('change', syncCircuitInputs);
+        syncCircuitInputs();
+        circuitSection.appendChild(circuitRow);
+        advancedGrid.appendChild(circuitSection);
+
         const splitModels = splitProviderModelsMetadata(initialData.models);
         const modelsInput = ctx.createTextarea('provider-models-input', '{"pricing": {"input": 0.1}}');
         modelsInput.value = normalizeProviderModelsMetadata(splitModels.extra);
@@ -1063,6 +1187,7 @@ export function registerProviders(ctx) {
         advancedDetails.appendChild(advancedGrid);
 
         cardBody.appendChild(fieldsGrid);
+        cardBody.appendChild(ctx.buildProviderTestPanel(card));
         cardBody.appendChild(advancedDetails);
         card.appendChild(cardHeader);
         card.appendChild(cardBody);
@@ -1200,6 +1325,7 @@ export function registerProviders(ctx) {
         parseAvailableModels,
         normalizeAvailableModels,
         parseSharedUpstreamLimits,
+        parseCircuitBreaker,
         splitProviderModelsMetadata,
         buildUpstreamLimitsSection,
         buildModelApiTypesSection,

@@ -849,11 +849,9 @@ export function registerOperations(ctx) {
             provider,
             model,
             target_path,
+            custom_body_params: ctx.parseObjectTextarea(customBodyParamsInput.value, 'Custom body params'),
             custom_headers: ctx.parseObjectTextarea(customHeadersInput.value, 'Custom headers'),
         };
-        if (!options.video) {
-            routePayload.custom_body_params = ctx.parseObjectTextarea(customBodyParamsInput.value, 'Custom body params');
-        }
 
         if (request_format) {
             routePayload.request_format = request_format;
