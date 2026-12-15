@@ -132,3 +132,6 @@ model_rotation.sqlite
 .*.swp
 *~
 .cli-proxy/runtime/
+.specstory/
+reference/
+ref/
