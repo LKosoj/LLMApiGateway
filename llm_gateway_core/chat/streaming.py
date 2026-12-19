@@ -750,9 +750,6 @@ def _sanitize_openai_stream_think_tags(response: StreamingResponse, requested_mo
                         sanitized_choices.append(choice)
                         continue
 
-                    if sanitize_delta_tool_calls(choice_index, delta):
-                        modified = True
-
                     content = delta.get("content")
                     if not isinstance(content, str):
                         sanitized_choices.append(choice)
