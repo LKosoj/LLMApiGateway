@@ -45,7 +45,10 @@ from .model_behavior import (
     detect_upstream_provider_error_text,
     text_contains_ideograph,
 )
-from .sanitizers import strip_think_blocks as _strip_think_blocks
+from .sanitizers import (
+    StreamCitationFilter,
+    strip_think_blocks as _strip_think_blocks,
+)
 from ..services.tool_call_rescue import (
     DIALECT_TAG_MARKERS,
     RescuedToolCall,
@@ -771,6 +774,174 @@ def _sanitize_openai_stream_think_tags(response: StreamingResponse, requested_mo
             yield buffer.encode("utf-8")
 
     logging.info("Enabled streaming <think> tag stripping for model '%s'.", requested_model)
+    return replace_streaming_response_body(
+        response,
+        sanitized_stream_generator(),
+    )
+
+
+def _sanitize_openai_stream_citations(response: StreamingResponse, requested_model: str) -> StreamingResponse:
+    source_iterator = response.body_iterator
+
+    async def sanitized_stream_generator():
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        buffer = ""
+        choice_states: dict[int, StreamCitationFilter] = {}
+        last_template_chunk: dict | None = None
+
+        def get_choice_state(choice_index: int) -> StreamCitationFilter:
+            state = choice_states.get(choice_index)
+            if state is None:
+                state = StreamCitationFilter()
+                choice_states[choice_index] = state
+            return state
+
+        def serialize_event(payload: dict) -> bytes:
+            return f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n".encode()
+
+        async for chunk in source_iterator:
+            text_chunk = decoder.decode(chunk) if isinstance(chunk, bytes) else str(chunk)
+            buffer = _append_normalized_sse_chunk(buffer, text_chunk)
+            events = buffer.split("\n\n")
+            buffer = events.pop() if not buffer.endswith("\n\n") else ""
+
+            for event in events:
+                stripped_event = event.strip()
+                if not stripped_event:
+                    continue
+
+                data_payload = _extract_sse_data_payload(event)
+                if data_payload is None:
+                    yield f"{event}\n\n".encode()
+                    continue
+
+                data = data_payload.strip()
+                if data == "[DONE]":
+                    for choice_index, state in choice_states.items():
+                        pending_sources = state.flush()
+                        if pending_sources and last_template_chunk is not None:
+                            yield serialize_event(
+                                _build_openai_stream_delta_chunk(
+                                    last_template_chunk,
+                                    {"index": choice_index},
+                                    choice_index,
+                                    pending_sources,
+                                )
+                            )
+                    yield b"data: [DONE]\n\n"
+                    continue
+
+                try:
+                    chunk_json = sanitize_payload(json.loads(data))
+                except Exception:
+                    yield f"{event}\n\n".encode()
+                    continue
+
+                if not isinstance(chunk_json, dict):
+                    yield f"{event}\n\n".encode()
+                    continue
+
+                if _is_openai_stream_error_chunk(chunk_json):
+                    for state in choice_states.values():
+                        state.flush(include_sources=False)
+                    yield f"{event}\n\n".encode()
+                    return
+
+                last_template_chunk = _extract_stream_template(chunk_json)
+                top_level_citations = chunk_json.get("citations")
+                choices = chunk_json.get("choices")
+                if not isinstance(choices, list) or not choices:
+                    if top_level_citations:
+                        targets = list(choice_states.values()) or [get_choice_state(0)]
+                        for state in targets:
+                            state.add_citations(top_level_citations)
+                    yield f"{event}\n\n".encode()
+                    continue
+
+                modified = False
+                sanitized_choices: list[dict] = []
+                for choice_index, choice in enumerate(choices):
+                    if not isinstance(choice, dict):
+                        sanitized_choices.append(choice)
+                        continue
+
+                    state = get_choice_state(choice_index)
+                    if top_level_citations:
+                        state.add_citations(top_level_citations)
+
+                    delta = choice.get("delta")
+                    if isinstance(delta, dict) and delta.get("annotations"):
+                        state.add_annotations(delta.get("annotations"))
+                    if choice.get("annotations"):
+                        state.add_annotations(choice.get("annotations"))
+                    message = choice.get("message")
+                    if isinstance(message, dict) and message.get("annotations"):
+                        state.add_annotations(message.get("annotations"))
+
+                    finish_reason = choice.get("finish_reason")
+                    if finish_reason is not None:
+                        if isinstance(delta, dict) and isinstance(delta.get("content"), str):
+                            original_content = delta["content"]
+                            sanitized_content = state.feed_text(original_content)
+                            pending_sources = state.flush()
+                            combined = sanitized_content + pending_sources
+                            if combined != original_content:
+                                modified = True
+                                if combined:
+                                    delta["content"] = combined
+                                else:
+                                    delta.pop("content", None)
+                        else:
+                            pending_sources = state.flush()
+                            if pending_sources:
+                                yield serialize_event(
+                                    _build_openai_stream_delta_chunk(
+                                        chunk_json,
+                                        choice,
+                                        choice_index,
+                                        pending_sources,
+                                    )
+                                )
+                        sanitized_choices.append(choice)
+                        continue
+
+                    if not isinstance(delta, dict):
+                        sanitized_choices.append(choice)
+                        continue
+
+                    content = delta.get("content")
+                    if not isinstance(content, str):
+                        sanitized_choices.append(choice)
+                        continue
+
+                    sanitized_content = state.feed_text(content)
+                    if sanitized_content == content:
+                        sanitized_choices.append(choice)
+                        continue
+
+                    modified = True
+                    if sanitized_content:
+                        delta["content"] = sanitized_content
+                        sanitized_choices.append(choice)
+                        continue
+
+                    delta.pop("content", None)
+                    if delta:
+                        sanitized_choices.append(choice)
+
+                if not modified:
+                    yield f"{event}\n\n".encode()
+                    continue
+
+                if not sanitized_choices and not chunk_json.get("usage"):
+                    continue
+
+                chunk_json["choices"] = sanitized_choices
+                yield serialize_event(chunk_json)
+
+        if buffer.strip():
+            yield buffer.encode("utf-8")
+
     return replace_streaming_response_body(
         response,
         sanitized_stream_generator(),

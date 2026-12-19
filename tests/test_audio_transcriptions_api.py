@@ -615,8 +615,8 @@ class AudioTranscriptionsApiTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 413)
-        self.assertEqual(response.json()["detail"], "Downstream request failed with status 413.")
-        self.assertNotIn("Payload Too Large", response.text)
+        self.assertIn("Downstream request failed with status 413:", response.json()["detail"])
+        self.assertIn("Payload Too Large", response.json()["detail"])
         fake_http_client.post.assert_awaited_once()
 
     def test_audio_transcriptions_rejects_missing_file(self):

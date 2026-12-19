@@ -53,7 +53,11 @@ def _redact_key_value(match: "re.Match[str]") -> str:
     return f"{name}{separator}[redacted]"
 
 
-def redact_provider_error_text(text: object) -> str:
+def redact_provider_error_text(
+    text: object,
+    *,
+    max_length: int | None = MAX_PROVIDER_ERROR_TEXT_LENGTH,
+) -> str:
     """Return a bounded, credential-safe summary of a raw upstream error.
 
     Redaction order: ``Bearer <token>`` headers, other standalone auth-scheme
@@ -61,9 +65,10 @@ def redact_provider_error_text(text: object) -> str:
     pairs for common credential names (whose value may itself carry a scheme
     prefix, e.g. ``authorization: Basic <token>``), our own and third-party
     API key prefixes, JWT-shaped tokens, then bare URLs. Whitespace is
-    collapsed to single spaces and the result is truncated to
-    :data:`MAX_PROVIDER_ERROR_TEXT_LENGTH` characters. Empty/``None`` input
-    (and input that redacts down to nothing) becomes ``"Provider error"``.
+    collapsed to single spaces and the result is truncated to ``max_length``
+    characters when set (defaults to :data:`MAX_PROVIDER_ERROR_TEXT_LENGTH`).
+    Empty/``None`` input (and input that redacts down to nothing) becomes
+    ``"Provider error"``.
     """
     if text is None:
         return "Provider error"
@@ -79,7 +84,7 @@ def redact_provider_error_text(text: object) -> str:
     redacted = _URL_PATTERN.sub("[redacted-url]", redacted)
     redacted = _WHITESPACE_PATTERN.sub(" ", redacted).strip()
 
-    if len(redacted) > MAX_PROVIDER_ERROR_TEXT_LENGTH:
-        redacted = redacted[: MAX_PROVIDER_ERROR_TEXT_LENGTH - 3].rstrip() + "..."
+    if max_length is not None and len(redacted) > max_length:
+        redacted = redacted[: max_length - 3].rstrip() + "..."
 
     return redacted or "Provider error"

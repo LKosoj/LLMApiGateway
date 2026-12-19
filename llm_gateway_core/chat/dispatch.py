@@ -57,12 +57,14 @@ from .sanitizers import (
     expects_json_object_response as _expects_json_object_response,
     response_format_type as _response_format_type,
     sanitize_json_object_response_content as _sanitize_json_object_response_content,
+    sanitize_openai_response_citations as _sanitize_openai_response_citations,
     sanitize_openai_response_content_think_tags as _sanitize_openai_response_content_think_tags,
 )
 from .streaming import (
     _sanitize_anthropic_response_content_think_tags,
     _sanitize_anthropic_stream_think_tags,
     _sanitize_openai_json_object_stream,
+    _sanitize_openai_stream_citations,
     _sanitize_openai_stream_think_tags,
     _sanitize_openai_stream_tool_call_rescue,
     detect_leading_ideograph_stream,
@@ -262,8 +264,10 @@ def _finalize_chat_success_response(
             if strip_think_tags and _response_format_type(request_body_json) == "json_schema":
                 _sanitize_openai_response_content_think_tags(response_data, requested_model)
             _sanitize_json_object_response_content(response_data, requested_model)
-        elif strip_think_tags:
-            _sanitize_openai_response_content_think_tags(response_data, requested_model)
+        else:
+            if strip_think_tags:
+                _sanitize_openai_response_content_think_tags(response_data, requested_model)
+            _sanitize_openai_response_citations(response_data, requested_model)
         return response_data
 
     if isinstance(response_data, StreamingResponse):
@@ -283,6 +287,7 @@ def _finalize_chat_success_response(
                 requested_model,
                 build_tool_schema_map(request_body_json.get("tools")),
             )
+        response_data = _sanitize_openai_stream_citations(response_data, requested_model)
         return response_data
 
     return response_data

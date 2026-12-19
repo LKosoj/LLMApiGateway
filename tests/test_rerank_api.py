@@ -365,8 +365,8 @@ class RerankApiTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json()["detail"], "Downstream request failed with status 500.")
-        self.assertNotIn("rerank-downstream-500", response.text)
+        self.assertIn("Downstream request failed with status 500:", response.json()["detail"])
+        self.assertIn("rerank-downstream-500", response.json()["detail"])
         fake_http_client.post.assert_awaited_once()
 
 

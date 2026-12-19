@@ -132,6 +132,15 @@ class ProviderErrorRedactionTests(unittest.TestCase):
         self.assertLessEqual(len(redacted), MAX_PROVIDER_ERROR_TEXT_LENGTH)
         self.assertTrue(redacted.endswith("..."))
 
+    def test_custom_max_length_preserves_full_error_while_redacting_secrets(self):
+        text = ("Upstream error detail. " * 20) + "Bearer super-secret-value"
+        redacted = redact_provider_error_text(text, max_length=4000)
+
+        self.assertGreater(len(redacted), MAX_PROVIDER_ERROR_TEXT_LENGTH)
+        self.assertIn("Bearer [redacted]", redacted)
+        self.assertNotIn("super-secret-value", redacted)
+        self.assertFalse(redacted.endswith("..."))
+
     def test_is_idempotent_for_already_clean_text(self):
         clean = "Provider rejected the request due to invalid parameters"
         once = redact_provider_error_text(clean)

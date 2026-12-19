@@ -54,22 +54,35 @@ def test_multipart_connect_only_does_not_retry_http_error():
 
 
 class OperationProxyErrorDisclosureTests(unittest.TestCase):
-    def test_downstream_http_error_detail_does_not_echo_response_body(self):
+    def test_downstream_http_error_detail_includes_body_and_redacts_secrets(self):
         response = httpx.Response(
             500,
-            text='{"error":"SECRET_UPSTREAM_BODY"}',
+            text='{"error":"quota exceeded","auth":"Bearer super-secret-token","key":"sk-live123456"}',
             request=httpx.Request("POST", "https://provider.example/v1/run"),
         )
 
         detail = extract_downstream_error_detail(response)
 
-        self.assertEqual(detail, "Downstream request failed with status 500.")
-        self.assertNotIn("SECRET_UPSTREAM_BODY", detail)
+        self.assertIn("Downstream request failed with status 500:", detail)
+        self.assertIn("quota exceeded", detail)
+        self.assertNotIn("super-secret-token", detail)
+        self.assertNotIn("sk-live123456", detail)
 
-    def test_downstream_http_error_body_is_not_logged(self):
+    def test_downstream_http_error_empty_body_uses_status_only(self):
         response = httpx.Response(
-            500,
-            text='{"error":"SECRET_UPSTREAM_BODY"}',
+            502,
+            text="   ",
+            request=httpx.Request("POST", "https://provider.example/v1/run"),
+        )
+
+        detail = extract_downstream_error_detail(response)
+
+        self.assertEqual(detail, "Downstream request failed with status 502.")
+
+    def test_downstream_http_error_body_is_logged_with_secrets_redacted(self):
+        response = httpx.Response(
+            503,
+            text='{"error":"enterprise quota exceeds range","token":"Bearer secret-token-123"}',
             request=httpx.Request("POST", "https://provider.example/v1/run"),
         )
 
@@ -77,7 +90,8 @@ class OperationProxyErrorDisclosureTests(unittest.TestCase):
             extract_downstream_error_detail(response)
 
         logged = " ".join(str(arg) for call in warning_mock.call_args_list for arg in call.args)
-        self.assertNotIn("SECRET_UPSTREAM_BODY", logged)
+        self.assertIn("enterprise quota exceeds range", logged)
+        self.assertNotIn("secret-token-123", logged)
 
     def test_sanitized_target_url_for_log_drops_query_and_fragment(self):
         sanitized = sanitize_target_url_for_log("https://provider.example/v1/run?token=SECRET_TOKEN#SECRET")
@@ -85,9 +99,11 @@ class OperationProxyErrorDisclosureTests(unittest.TestCase):
         self.assertEqual(sanitized, "https://provider.example/v1/run")
         self.assertNotIn("SECRET_TOKEN", sanitized)
 
-    def test_json_proxy_http_error_detail_does_not_echo_response_body(self):
+    def test_json_proxy_http_error_detail_includes_body_and_redacts_secrets(self):
         http_client = Mock(spec=httpx.AsyncClient)
-        http_client.post = AsyncMock(return_value=_FakeDownstreamResponse(500, "SECRET_UPSTREAM_BODY"))
+        http_client.post = AsyncMock(
+            return_value=_FakeDownstreamResponse(500, "upstream error with Bearer top-secret-val")
+        )
 
         with self.assertRaises(HTTPException) as exc_info:
             run_async(
@@ -100,12 +116,17 @@ class OperationProxyErrorDisclosureTests(unittest.TestCase):
             )
 
         self.assertEqual(exc_info.exception.status_code, 503)
-        self.assertEqual(exc_info.exception.detail, "Downstream request failed with status 500.")
-        self.assertNotIn("SECRET_UPSTREAM_BODY", str(exc_info.exception.detail))
+        self.assertEqual(
+            exc_info.exception.detail,
+            "Downstream request failed with status 500: upstream error with Bearer [redacted]",
+        )
+        self.assertNotIn("top-secret-val", str(exc_info.exception.detail))
 
-    def test_raw_json_proxy_http_error_detail_does_not_echo_response_body(self):
+    def test_raw_json_proxy_http_error_detail_includes_body_and_redacts_secrets(self):
         http_client = Mock(spec=httpx.AsyncClient)
-        http_client.post = AsyncMock(return_value=_FakeDownstreamResponse(400, "SECRET_UPSTREAM_BODY"))
+        http_client.post = AsyncMock(
+            return_value=_FakeDownstreamResponse(400, "invalid param api_key=sk-secret999")
+        )
 
         with self.assertRaises(HTTPException) as exc_info:
             run_async(
@@ -118,8 +139,8 @@ class OperationProxyErrorDisclosureTests(unittest.TestCase):
             )
 
         self.assertEqual(exc_info.exception.status_code, 400)
-        self.assertEqual(exc_info.exception.detail, "Downstream request failed with status 400.")
-        self.assertNotIn("SECRET_UPSTREAM_BODY", str(exc_info.exception.detail))
+        self.assertIn("Downstream request failed with status 400: invalid param", exc_info.exception.detail)
+        self.assertNotIn("sk-secret999", str(exc_info.exception.detail))
 
     def test_network_errors_use_generic_client_detail(self):
         request = httpx.Request("POST", "https://provider.example/v1/run?token=SECRET_TOKEN")

@@ -9,12 +9,14 @@ import json
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+from ...utils.provider_error_redaction import redact_provider_error_text
 from ...utils.text_sanitize import sanitize_payload
 from .operation_runtime import MultipartFilePayload
 
 logger = logging.getLogger(__name__)
 
 RETRYABLE_OPERATION_STATUS_CODES = frozenset({408, 409, 429})
+DOWNSTREAM_ERROR_BODY_MAX_CHARS = 4000
 
 
 class DownstreamHTTPException(HTTPException):
@@ -49,7 +51,37 @@ async def read_json_request_body(request: Request, endpoint_name: str) -> dict:
         raise HTTPException(status_code=400, detail="Request body must be a JSON object.") from exc
 
 
+def _extract_response_error_body(response: httpx.Response) -> str:
+    raw_text: str | None = None
+    try:
+        text = getattr(response, "text", None)
+    except Exception:
+        text = None
+    if isinstance(text, str):
+        raw_text = text
+    else:
+        content = getattr(response, "content", None)
+        if isinstance(content, bytes):
+            raw_text = content.decode("utf-8", errors="replace")
+        elif isinstance(content, str):
+            raw_text = content
+
+    if not raw_text or not raw_text.strip():
+        return ""
+    return redact_provider_error_text(raw_text, max_length=DOWNSTREAM_ERROR_BODY_MAX_CHARS)
+
+
 def extract_downstream_error_detail(response: httpx.Response) -> str:
+    body_detail = _extract_response_error_body(response)
+    if body_detail:
+        logger.warning(
+            "Downstream operation request failed with status %s (body_bytes=%s): %s",
+            response.status_code,
+            _response_body_length(response),
+            body_detail,
+        )
+        return f"Downstream request failed with status {response.status_code}: {body_detail}"
+
     logger.warning(
         "Downstream operation request failed with status %s and body_bytes=%s",
         response.status_code,
@@ -138,12 +170,26 @@ async def proxy_json_to_downstream(
 
                 if response.status_code >= 400:
                     error_detail = (await response.aread()).decode("utf-8", errors="replace")
-                    active_logger.warning(
-                        "Streaming operation downstream error status %s from %s body_bytes=%s",
-                        response.status_code,
-                        sanitized_target_url,
-                        len(error_detail.encode("utf-8")),
+                    redacted_error = (
+                        redact_provider_error_text(error_detail, max_length=DOWNSTREAM_ERROR_BODY_MAX_CHARS)
+                        if error_detail.strip()
+                        else ""
                     )
+                    if redacted_error:
+                        active_logger.warning(
+                            "Streaming operation downstream error status %s from %s (body_bytes=%s): %s",
+                            response.status_code,
+                            sanitized_target_url,
+                            len(error_detail.encode("utf-8")),
+                            redacted_error,
+                        )
+                    else:
+                        active_logger.warning(
+                            "Streaming operation downstream error status %s from %s body_bytes=%s",
+                            response.status_code,
+                            sanitized_target_url,
+                            len(error_detail.encode("utf-8")),
+                        )
                     await stream_context.__aexit__(None, None, None)
 
                     if should_retry_operation_status(response.status_code) and attempt_number < total_attempts:
@@ -156,9 +202,14 @@ async def proxy_json_to_downstream(
                         )
                         continue
 
+                    detail = (
+                        f"Downstream request failed with status {response.status_code}: {redacted_error}"
+                        if redacted_error
+                        else f"Downstream request failed with status {response.status_code}."
+                    )
                     raise DownstreamHTTPException(
                         status_code=downstream_error_status_code(response.status_code),
-                        detail=f"Downstream request failed with status {response.status_code}.",
+                        detail=detail,
                     )
 
                 async def _stream_body():

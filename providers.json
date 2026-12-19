@@ -5,11 +5,6 @@
       "apikey": "${APIKEY_BETTERTOKEN}",
       "usage_cost_currency": "RUB",
       "usage_cost_units_per_usd": 80.0,
-      "available_models": [
-        "wan3.0-video",
-        "MiniMax-H3",
-        "happywan"
-      ],
       "routing": {
         "strategy": "round-robin",
         "session_affinity": false,

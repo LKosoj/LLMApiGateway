@@ -247,8 +247,8 @@ class EmbeddingsEndpointTests(unittest.TestCase):
                     )
 
                 self.assertEqual(response.status_code, 400 if status_code == 400 else 503)
-                self.assertEqual(response.json()["detail"], f"Downstream request failed with status {status_code}.")
-                self.assertNotIn(f"downstream-{status_code}", response.text)
+                self.assertIn(f"Downstream request failed with status {status_code}:", response.json()["detail"])
+                self.assertIn(f"downstream-{status_code}", response.json()["detail"])
                 fake_http_client.post.assert_awaited_once()
 
     def test_post_embeddings_retries_same_route_when_operation_route_configures_retry(self):

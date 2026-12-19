@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from ..services.request_handler import replace_streaming_response_body
 from ..services.stream_observation import STREAM_EVENT_MAX_BYTES, SSEFramer, parse_sse_json
+from .sanitizers import StreamCitationFilter, resolve_text_citations
 
 
 def chat_request_to_responses(payload: dict) -> dict:
@@ -143,7 +144,7 @@ def responses_response_to_chat(payload: dict) -> dict:
                 if part.get("type") == "output_text":
                     if not isinstance(part.get("text"), str):
                         return incomplete_error
-                    message["content"] += part["text"]
+                    message["content"] += resolve_text_citations(part["text"], part.get("annotations"))
                 elif part.get("type") == "refusal":
                     if not isinstance(part.get("refusal"), str):
                         return incomplete_error
@@ -201,7 +202,22 @@ def responses_stream_to_chat(
             "model": model,
         }
         tools = {}
+        citation_filter = StreamCitationFilter()
         completed = False
+
+        def collect_response_annotations(response_obj: dict) -> None:
+            output = response_obj.get("output")
+            if not isinstance(output, list):
+                return
+            for out_item in output:
+                if not isinstance(out_item, dict) or out_item.get("type") != "message":
+                    continue
+                content_parts = out_item.get("content")
+                if not isinstance(content_parts, list):
+                    continue
+                for part in content_parts:
+                    if isinstance(part, dict) and part.get("type") == "output_text":
+                        citation_filter.add_annotations(part.get("annotations"))
 
         def wrap(delta: dict, *, finish_reason=None, usage=None) -> bytes:
             chunk = {**metadata, "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}]}
@@ -226,8 +242,30 @@ def responses_stream_to_chat(
                         model=info.get("model", model),
                     )
                 return [wrap({"role": "assistant", "content": ""})]
+            if kind == "response.output_text.delta":
+                delta_value = data.get("delta")
+                if delta_value is None:
+                    return []
+                if isinstance(delta_value, str):
+                    filtered = citation_filter.feed_text(delta_value)
+                    if not filtered:
+                        return []
+                    return [wrap({"content": filtered})]
+                return [wrap({"content": delta_value})]
+            if kind == "response.output_text.annotation.added":
+                annotation = data.get("annotation")
+                if isinstance(annotation, dict):
+                    citation_filter.add_annotations([annotation])
+                return []
+            if kind == "response.output_text.done":
+                citation_filter.add_annotations(data.get("annotations"))
+                return []
+            if kind == "response.content_part.done":
+                part = data.get("part")
+                if isinstance(part, dict) and part.get("type") == "output_text":
+                    citation_filter.add_annotations(part.get("annotations"))
+                return []
             if kind in {
-                "response.output_text.delta",
                 "response.refusal.delta",
                 "response.reasoning_summary_text.delta",
             }:
@@ -235,7 +273,6 @@ def responses_stream_to_chat(
                 if delta_value is None:
                     return []
                 key = {
-                    "response.output_text.delta": "content",
                     "response.refusal.delta": "refusal",
                     "response.reasoning_summary_text.delta": "reasoning_content",
                 }[kind]
@@ -290,11 +327,17 @@ def responses_stream_to_chat(
                 if "error" in result:
                     completed = True
                     return [("data: " + json.dumps(result) + "\n\n").encode()]
+                collect_response_annotations(response_obj)
+                pending_sources = citation_filter.flush()
                 completed = True
-                return [
-                    wrap({}, finish_reason=result["choices"][0]["finish_reason"], usage=result.get("usage")),
-                    b"data: [DONE]\n\n",
-                ]
+                chunks_out = []
+                if pending_sources:
+                    chunks_out.append(wrap({"content": pending_sources}))
+                chunks_out.append(
+                    wrap({}, finish_reason=result["choices"][0]["finish_reason"], usage=result.get("usage"))
+                )
+                chunks_out.append(b"data: [DONE]\n\n")
+                return chunks_out
             if kind in {"error", "response.failed"}:
                 completed = True
                 response_obj = data.get("response")
