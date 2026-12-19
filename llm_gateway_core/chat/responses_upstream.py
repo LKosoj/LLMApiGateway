@@ -10,7 +10,12 @@ from fastapi.responses import StreamingResponse
 
 from ..services.request_handler import replace_streaming_response_body
 from ..services.stream_observation import STREAM_EVENT_MAX_BYTES, SSEFramer, parse_sse_json
-from .sanitizers import StreamCitationFilter, resolve_text_citations
+from .sanitizers import (
+    StreamCitationFilter,
+    StreamToolArgumentsCitationFilter,
+    resolve_text_citations,
+    sanitize_tool_call_arguments,
+)
 
 
 def chat_request_to_responses(payload: dict) -> dict:
@@ -156,7 +161,10 @@ def responses_response_to_chat(payload: dict) -> dict:
                 {
                     "id": item["call_id"],
                     "type": "function",
-                    "function": {"name": item["name"], "arguments": item["arguments"]},
+                    "function": {
+                        "name": item["name"],
+                        "arguments": sanitize_tool_call_arguments(item["arguments"]),
+                    },
                 }
             )
         elif item.get("type") == "reasoning":
@@ -202,6 +210,7 @@ def responses_stream_to_chat(
             "model": model,
         }
         tools = {}
+        tool_arg_filters: dict[int, StreamToolArgumentsCitationFilter] = {}
         citation_filter = StreamCitationFilter()
         completed = False
 
@@ -284,6 +293,10 @@ def responses_stream_to_chat(
                     return []
                 index = len(tools)
                 tools[output_index] = index
+                arg_filter = StreamToolArgumentsCitationFilter()
+                tool_arg_filters[output_index] = arg_filter
+                raw_args = item.get("arguments", "")
+                filtered_args = arg_filter.feed(raw_args) if isinstance(raw_args, str) else raw_args
                 return [
                     wrap(
                         {
@@ -292,7 +305,7 @@ def responses_stream_to_chat(
                                     "index": index,
                                     "id": item.get("call_id", ""),
                                     "type": "function",
-                                    "function": {"name": item.get("name", ""), "arguments": item.get("arguments", "")},
+                                    "function": {"name": item.get("name", ""), "arguments": filtered_args},
                                 }
                             ]
                         }
@@ -303,11 +316,34 @@ def responses_stream_to_chat(
                 delta_value = data.get("delta")
                 if output_index not in tools or delta_value is None:
                     return []
+                if isinstance(delta_value, str):
+                    arg_filter = tool_arg_filters.get(output_index)
+                    if arg_filter is not None:
+                        delta_value = arg_filter.feed(delta_value)
+                        if not delta_value:
+                            return []
                 return [
                     wrap(
                         {
                             "tool_calls": [
                                 {"index": tools[output_index], "function": {"arguments": delta_value}}
+                            ]
+                        }
+                    )
+                ]
+            if kind == "response.function_call_arguments.done":
+                output_index = data.get("output_index")
+                arg_filter = tool_arg_filters.get(output_index) if output_index is not None else None
+                if arg_filter is None or output_index not in tools:
+                    return []
+                pending_args = arg_filter.flush()
+                if not pending_args:
+                    return []
+                return [
+                    wrap(
+                        {
+                            "tool_calls": [
+                                {"index": tools[output_index], "function": {"arguments": pending_args}}
                             ]
                         }
                     )
@@ -331,6 +367,18 @@ def responses_stream_to_chat(
                 pending_sources = citation_filter.flush()
                 completed = True
                 chunks_out = []
+                for out_idx, arg_filter in tool_arg_filters.items():
+                    pending_args = arg_filter.flush()
+                    if pending_args and out_idx in tools:
+                        chunks_out.append(
+                            wrap(
+                                {
+                                    "tool_calls": [
+                                        {"index": tools[out_idx], "function": {"arguments": pending_args}}
+                                    ]
+                                }
+                            )
+                        )
                 if pending_sources:
                     chunks_out.append(wrap({"content": pending_sources}))
                 chunks_out.append(

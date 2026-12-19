@@ -47,6 +47,7 @@ from .model_behavior import (
 )
 from .sanitizers import (
     StreamCitationFilter,
+    StreamToolArgumentsCitationFilter,
     strip_think_blocks as _strip_think_blocks,
 )
 from ..services.tool_call_rescue import (
@@ -749,6 +750,9 @@ def _sanitize_openai_stream_think_tags(response: StreamingResponse, requested_mo
                         sanitized_choices.append(choice)
                         continue
 
+                    if sanitize_delta_tool_calls(choice_index, delta):
+                        modified = True
+
                     content = delta.get("content")
                     if not isinstance(content, str):
                         sanitized_choices.append(choice)
@@ -787,6 +791,7 @@ def _sanitize_openai_stream_citations(response: StreamingResponse, requested_mod
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         buffer = ""
         choice_states: dict[int, StreamCitationFilter] = {}
+        tool_arg_filters: dict[tuple[int, int], StreamToolArgumentsCitationFilter] = {}
         last_template_chunk: dict | None = None
 
         def get_choice_state(choice_index: int) -> StreamCitationFilter:
@@ -795,6 +800,60 @@ def _sanitize_openai_stream_citations(response: StreamingResponse, requested_mod
                 state = StreamCitationFilter()
                 choice_states[choice_index] = state
             return state
+
+        def get_tool_arg_filter(choice_index: int, tool_index: int) -> StreamToolArgumentsCitationFilter:
+            key = (choice_index, tool_index)
+            arg_filter = tool_arg_filters.get(key)
+            if arg_filter is None:
+                arg_filter = StreamToolArgumentsCitationFilter()
+                tool_arg_filters[key] = arg_filter
+            return arg_filter
+
+        def sanitize_delta_tool_calls(choice_index: int, delta_obj: dict) -> bool:
+            tool_calls = delta_obj.get("tool_calls")
+            if not isinstance(tool_calls, list):
+                return False
+            changed = False
+            for pos, tc in enumerate(tool_calls):
+                if not isinstance(tc, dict):
+                    continue
+                fn = tc.get("function")
+                if not isinstance(fn, dict):
+                    continue
+                raw_args = fn.get("arguments")
+                if not isinstance(raw_args, str):
+                    continue
+                tc_index = tc.get("index")
+                resolved_tc_index = tc_index if isinstance(tc_index, int) and not isinstance(tc_index, bool) else pos
+                sanitized_args = get_tool_arg_filter(choice_index, resolved_tc_index).feed(raw_args)
+                if sanitized_args != raw_args:
+                    fn["arguments"] = sanitized_args
+                    changed = True
+            return changed
+
+        def build_pending_tool_arg_chunks(template: dict, choice_index: int) -> list[bytes]:
+            out: list[bytes] = []
+            for (c_idx, tc_index), arg_filter in list(tool_arg_filters.items()):
+                if c_idx != choice_index:
+                    continue
+                pending_args = arg_filter.flush()
+                if pending_args:
+                    synthetic = {
+                        **template,
+                        "choices": [
+                            {
+                                "index": choice_index,
+                                "delta": {
+                                    "tool_calls": [
+                                        {"index": tc_index, "function": {"arguments": pending_args}}
+                                    ]
+                                },
+                                "finish_reason": None,
+                            }
+                        ],
+                    }
+                    out.append(serialize_event(synthetic))
+            return out
 
         def serialize_event(payload: dict) -> bytes:
             return f"data: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n".encode()
@@ -817,6 +876,10 @@ def _sanitize_openai_stream_citations(response: StreamingResponse, requested_mod
 
                 data = data_payload.strip()
                 if data == "[DONE]":
+                    if last_template_chunk is not None:
+                        for c_idx in sorted({idx for idx, _ in tool_arg_filters}):
+                            for pending_chunk in build_pending_tool_arg_chunks(last_template_chunk, c_idx):
+                                yield pending_chunk
                     for choice_index, state in choice_states.items():
                         pending_sources = state.flush()
                         if pending_sources and last_template_chunk is not None:
@@ -880,6 +943,11 @@ def _sanitize_openai_stream_citations(response: StreamingResponse, requested_mod
 
                     finish_reason = choice.get("finish_reason")
                     if finish_reason is not None:
+                        if isinstance(delta, dict) and sanitize_delta_tool_calls(choice_index, delta):
+                            modified = True
+                        if last_template_chunk is not None:
+                            for pending_chunk in build_pending_tool_arg_chunks(last_template_chunk, choice_index):
+                                yield pending_chunk
                         if isinstance(delta, dict) and isinstance(delta.get("content"), str):
                             original_content = delta["content"]
                             sanitized_content = state.feed_text(original_content)
@@ -908,6 +976,9 @@ def _sanitize_openai_stream_citations(response: StreamingResponse, requested_mod
                     if not isinstance(delta, dict):
                         sanitized_choices.append(choice)
                         continue
+
+                    if sanitize_delta_tool_calls(choice_index, delta):
+                        modified = True
 
                     content = delta.get("content")
                     if not isinstance(content, str):

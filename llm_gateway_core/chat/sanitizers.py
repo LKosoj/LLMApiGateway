@@ -179,6 +179,16 @@ PUA_CITATION_UNCLOSED_TAIL_RE = re.compile(
     r"\ue200(?:cite|entity|navlist|filecite|image|product)[\ue202-\ue20fA-Za-z0-9_.:-]*$"
 )
 PUA_CITATION_CHAR_RE = re.compile(r"[\ue200-\ue20f]")
+BARE_OPENAI_CITATION_RE = re.compile(
+    r"(?<![A-Za-z0-9_])cite(?:turn\d+(?:search|view|news|finance|weather|sports|file|image|video|map|browse|fetch|open|click)\d+)+(?![A-Za-z0-9_])"
+)
+_JSON_PUA_ESCAPE_RE = re.compile(r"\\u[eE]20[0-9a-fA-F]")
+_JSON_PUA_START_RE = re.compile(r"(?:\ue200|\\u[eE]200)")
+_JSON_PUA_END_RE = re.compile(r"(?:\ue201|\\u[eE]201)")
+_JSON_PUA_ANY_RE = re.compile(r"(?:[\ue200-\ue20f]|\\u[eE]20[0-9a-fA-F])")
+_JSON_PUA_UNCLOSED_CITATION_RE = re.compile(
+    r"^(?:\ue200|\\u[eE]200)(?:cite|entity|navlist|filecite|image|product)(?:[\ue202-\ue20fA-Za-z0-9_.:-]|\\u[eE]20[2-9a-fA-F])*$"
+)
 PUA_STREAM_BUFFER_MAX_CHARS = 4096
 _STREAM_EMITTED_TEXT_MAX_CHARS = 524288
 _ALLOWED_CITATION_SCHEMES = frozenset({"http", "https"})
@@ -297,13 +307,63 @@ def format_markdown_citation(citation: UrlCitation) -> str:
 
 
 def strip_pua_citation_markers(text: str) -> str:
-    """Strip OpenAI Private Use Area citation blocks and stray PUA marker characters."""
-    if not text or not PUA_CITATION_CHAR_RE.search(text):
+    """Strip OpenAI Private Use Area citation blocks, stray PUA chars, and bare citation tokens."""
+    if not text:
         return text
-    cleaned = PUA_CITATION_BLOCK_RE.sub("", text)
-    if PUA_CITATION_START in cleaned:
-        cleaned = PUA_CITATION_UNCLOSED_TAIL_RE.sub("", cleaned)
-    return PUA_CITATION_CHAR_RE.sub("", cleaned)
+    cleaned = text
+    if PUA_CITATION_CHAR_RE.search(cleaned):
+        cleaned = PUA_CITATION_BLOCK_RE.sub("", cleaned)
+        if PUA_CITATION_START in cleaned:
+            cleaned = PUA_CITATION_UNCLOSED_TAIL_RE.sub("", cleaned)
+        cleaned = PUA_CITATION_CHAR_RE.sub("", cleaned)
+    if "citeturn" in cleaned:
+        cleaned = BARE_OPENAI_CITATION_RE.sub("", cleaned)
+    return cleaned
+
+
+def _sanitize_json_value_citations(value: object) -> tuple[object, bool]:
+    if isinstance(value, str):
+        cleaned = strip_pua_citation_markers(value)
+        return cleaned, cleaned != value
+    if isinstance(value, list):
+        changed = False
+        out_list = []
+        for item in value:
+            cleaned_item, item_changed = _sanitize_json_value_citations(item)
+            if item_changed:
+                changed = True
+            out_list.append(cleaned_item)
+        return (out_list, True) if changed else (value, False)
+    if isinstance(value, dict):
+        changed = False
+        out_dict = {}
+        for key, item in value.items():
+            cleaned_item, item_changed = _sanitize_json_value_citations(item)
+            if item_changed:
+                changed = True
+            out_dict[key] = cleaned_item
+        return (out_dict, True) if changed else (value, False)
+    return value, False
+
+
+def sanitize_tool_call_arguments(arguments: str) -> str:
+    """Strip PUA and bare OpenAI citation markers from JSON-encoded tool call arguments."""
+    if not arguments:
+        return arguments
+    if (
+        not PUA_CITATION_CHAR_RE.search(arguments)
+        and not _JSON_PUA_ESCAPE_RE.search(arguments)
+        and "citeturn" not in arguments
+    ):
+        return arguments
+    try:
+        parsed = json.loads(arguments)
+    except json.JSONDecodeError:
+        return arguments
+    sanitized, changed = _sanitize_json_value_citations(parsed)
+    if not changed:
+        return arguments
+    return json.dumps(sanitized, ensure_ascii=False)
 
 
 def _dedupe_citations_by_url(citations: list[UrlCitation]) -> list[UrlCitation]:
@@ -341,7 +401,12 @@ def resolve_text_citations(
 
     parsed_annotations = extract_url_citations(annotations)
     parsed_extra = extract_top_level_citations(extra_citations)
-    if not parsed_annotations and not parsed_extra and not PUA_CITATION_CHAR_RE.search(text):
+    if (
+        not parsed_annotations
+        and not parsed_extra
+        and not PUA_CITATION_CHAR_RE.search(text)
+        and "citeturn" not in text
+    ):
         return text
 
     text_len = len(text)
@@ -442,7 +507,12 @@ class StreamCitationFilter:
         if not text:
             return ""
 
-        if not self._inside_pua and PUA_CITATION_START not in text and not PUA_CITATION_CHAR_RE.search(text):
+        if (
+            not self._inside_pua
+            and PUA_CITATION_START not in text
+            and not PUA_CITATION_CHAR_RE.search(text)
+            and "citeturn" not in text
+        ):
             self._record_emitted(text)
             return text
 
@@ -483,6 +553,8 @@ class StreamCitationFilter:
             cursor = start_idx + 1
 
         emitted = "".join(out_parts)
+        if "citeturn" in emitted:
+            emitted = BARE_OPENAI_CITATION_RE.sub("", emitted)
         if emitted:
             self._record_emitted(emitted)
         return emitted
@@ -506,6 +578,122 @@ class StreamCitationFilter:
         return suffix
 
 
+class StreamToolArgumentsCitationFilter:
+    """Stateful streaming filter for JSON-encoded tool-call ``arguments`` deltas.
+
+    Strips both literal UTF-8 (``\\ue200...\\ue201``) and JSON-escaped
+    (``\\\\ue200...\\\\ue201``) PUA citation blocks across chunk boundaries while
+    never swallowing JSON string delimiters (``"``).
+    """
+
+    def __init__(self, *, max_buffer_chars: int = PUA_STREAM_BUFFER_MAX_CHARS) -> None:
+        self._max_buffer_chars = max_buffer_chars
+        self._inside_pua = False
+        self._pua_buffer = ""
+        self._escape_tail = ""
+
+    @staticmethod
+    def _split_trailing_escape_prefix(text: str) -> tuple[str, str]:
+        if not text:
+            return "", ""
+        max_check = min(5, len(text))
+        for length in range(max_check, 0, -1):
+            suffix = text[-length:]
+            lower = suffix.lower()
+            if "\\ue20".startswith(lower):
+                return text[:-length], suffix
+        return text, ""
+
+    def _release_pua_buffer(self) -> str:
+        buf = self._pua_buffer
+        self._pua_buffer = ""
+        self._inside_pua = False
+        if not buf or _JSON_PUA_UNCLOSED_CITATION_RE.match(buf):
+            return ""
+        cleaned = _JSON_PUA_ANY_RE.sub("", buf)
+        if "citeturn" in cleaned:
+            cleaned = BARE_OPENAI_CITATION_RE.sub("", cleaned)
+        return cleaned
+
+    def feed(self, text: str) -> str:
+        if not text:
+            return ""
+
+        combined = self._escape_tail + text
+        self._escape_tail = ""
+
+        if (
+            not self._inside_pua
+            and not _JSON_PUA_ANY_RE.search(combined)
+            and "citeturn" not in combined
+        ):
+            safe, tail = self._split_trailing_escape_prefix(combined)
+            self._escape_tail = tail
+            return safe
+
+        safe, tail = self._split_trailing_escape_prefix(combined)
+        self._escape_tail = tail
+        if not safe:
+            return ""
+
+        out_parts: list[str] = []
+        cursor = 0
+        text_len = len(safe)
+
+        while cursor < text_len:
+            if self._inside_pua:
+                end_match = _JSON_PUA_END_RE.search(safe, cursor)
+                quote_idx = safe.find('"', cursor)
+                if quote_idx != -1 and (end_match is None or quote_idx < end_match.start()):
+                    self._pua_buffer += safe[cursor:quote_idx]
+                    released = self._release_pua_buffer()
+                    if released:
+                        out_parts.append(released)
+                    out_parts.append('"')
+                    cursor = quote_idx + 1
+                    continue
+                if end_match is None:
+                    self._pua_buffer += safe[cursor:]
+                    if len(self._pua_buffer) > self._max_buffer_chars:
+                        released = self._release_pua_buffer()
+                        if released:
+                            out_parts.append(released)
+                    break
+                cursor = end_match.end()
+                self._pua_buffer = ""
+                self._inside_pua = False
+                continue
+
+            start_match = _JSON_PUA_START_RE.search(safe, cursor)
+            if start_match is None:
+                segment = _JSON_PUA_ANY_RE.sub("", safe[cursor:])
+                if "citeturn" in segment:
+                    segment = BARE_OPENAI_CITATION_RE.sub("", segment)
+                if segment:
+                    out_parts.append(segment)
+                break
+
+            if start_match.start() > cursor:
+                segment = _JSON_PUA_ANY_RE.sub("", safe[cursor:start_match.start()])
+                if "citeturn" in segment:
+                    segment = BARE_OPENAI_CITATION_RE.sub("", segment)
+                if segment:
+                    out_parts.append(segment)
+            self._inside_pua = True
+            self._pua_buffer = start_match.group(0)
+            cursor = start_match.end()
+
+        return "".join(out_parts)
+
+    def flush(self) -> str:
+        tail = self._escape_tail
+        self._escape_tail = ""
+        if self._inside_pua:
+            self._pua_buffer += tail
+            return self._release_pua_buffer()
+        return tail
+
+
 def sanitize_openai_response_citations(response_data: dict, requested_model: str) -> None:
     choices = response_data.get("choices")
     if not isinstance(choices, list):
@@ -521,20 +709,38 @@ def sanitize_openai_response_citations(response_data: dict, requested_model: str
             continue
 
         content = message.get("content")
-        if not isinstance(content, str):
-            continue
+        if isinstance(content, str):
+            annotations = message.get("annotations")
+            if annotations is None:
+                annotations = choice.get("annotations")
 
-        annotations = message.get("annotations")
-        if annotations is None:
-            annotations = choice.get("annotations")
+            sanitized_content = resolve_text_citations(
+                content,
+                annotations,
+                extra_citations=top_level_citations,
+            )
+            if sanitized_content != content:
+                logging.info(
+                    "Sanitized citations/PUA markers in non-stream response content for model '%s'.",
+                    requested_model,
+                )
+                message["content"] = sanitized_content
 
-        sanitized_content = resolve_text_citations(
-            content,
-            annotations,
-            extra_citations=top_level_citations,
-        )
-        if sanitized_content == content:
-            continue
-
-        logging.info("Sanitized citations/PUA markers in non-stream response content for model '%s'.", requested_model)
-        message["content"] = sanitized_content
+        tool_calls = message.get("tool_calls")
+        if isinstance(tool_calls, list):
+            for tool_call in tool_calls:
+                if not isinstance(tool_call, dict):
+                    continue
+                fn = tool_call.get("function")
+                if not isinstance(fn, dict):
+                    continue
+                raw_args = fn.get("arguments")
+                if not isinstance(raw_args, str):
+                    continue
+                sanitized_args = sanitize_tool_call_arguments(raw_args)
+                if sanitized_args != raw_args:
+                    logging.info(
+                        "Sanitized citations/PUA markers in non-stream tool_call arguments for model '%s'.",
+                        requested_model,
+                    )
+                    fn["arguments"] = sanitized_args

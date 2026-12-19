@@ -409,3 +409,203 @@ def test_stream_citation_filter_skips_url_already_present_in_text_and_drops_uncl
     assert "citeturn" not in full
     assert full.count("https://example.com/already") == 1
     assert "- [New Ref](https://example.com/new)" in full
+
+
+def test_strip_pua_citation_markers_strips_bare_citeturn_tokens_and_preserves_prose():
+    bare = (
+        "В приложении карта тем. "
+        "citeturn699132view3turn699132view2turn699132view1turn699132view0turn699132view4"
+    )
+    assert strip_pua_citation_markers(bare).strip() == "В приложении карта тем."
+    assert resolve_text_citations(bare).strip() == "В приложении карта тем."
+    assert strip_pua_citation_markers("Please cite turn 3.") == "Please cite turn 3."
+
+
+def test_non_stream_tool_calls_arguments_strip_pua_escaped_and_bare_citations():
+    response_data = {
+        "id": "chatcmpl-tc-1",
+        "object": "chat.completion",
+        "choices": [
+            {
+                "index": 0,
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {
+                                "name": "agent_tools.deliver_to_user",
+                                "arguments": json.dumps(
+                                    {
+                                        "text": (
+                                            "Готово. "
+                                            "\ue200cite\ue202turn699132view3\ue202turn699132view2\ue201"
+                                        ),
+                                        "notes": "См. citeturn699132view1turn699132view0",
+                                    },
+                                    ensure_ascii=True,
+                                ),
+                            },
+                        }
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        ],
+    }
+
+    result = _finalize_chat_success_response(response_data, "gpt-5", {"model": "gpt-5", "stream": False})
+    parsed_args = json.loads(result["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
+    assert parsed_args["text"].strip() == "Готово."
+    assert parsed_args["notes"].strip() == "См."
+
+    responses_payload = {
+        "id": "resp-tc-1",
+        "status": "completed",
+        "model": "gpt-5",
+        "output": [
+            {
+                "type": "function_call",
+                "call_id": "call_2",
+                "name": "agent_tools.deliver_to_user",
+                "arguments": (
+                    '{"text": "Отчёт. '
+                    '\ue200cite\ue202turn699132view3\ue201 '
+                    'citeturn699132view4"}'
+                ),
+            }
+        ],
+    }
+    chat_result = responses_response_to_chat(responses_payload)
+    parsed_resp_args = json.loads(chat_result["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"])
+    assert parsed_resp_args["text"].strip() == "Отчёт."
+
+
+def test_stream_tool_calls_arguments_strip_split_pua_and_escaped_pua_citations():
+    responses_events = [
+        _sse_event("response.created", {"type": "response.created", "response": {"id": "resp-tc-s1", "model": "gpt-5"}}),
+        _sse_event(
+            "response.output_item.added",
+            {
+                "type": "response.output_item.added",
+                "output_index": 0,
+                "item": {"type": "function_call", "call_id": "call_s1", "name": "deliver_to_user", "arguments": ""},
+            },
+        ),
+        _sse_event(
+            "response.function_call_arguments.delta",
+            {"type": "response.function_call_arguments.delta", "output_index": 0, "delta": '{"text": "Готово. \\u'},
+        ),
+        _sse_event(
+            "response.function_call_arguments.delta",
+            {"type": "response.function_call_arguments.delta", "output_index": 0, "delta": 'e200cite\\ue202turn699132view3\\ue2'},
+        ),
+        _sse_event(
+            "response.function_call_arguments.delta",
+            {"type": "response.function_call_arguments.delta", "output_index": 0, "delta": '01"}'},
+        ),
+        _sse_event(
+            "response.completed",
+            {
+                "type": "response.completed",
+                "response": {
+                    "id": "resp-tc-s1",
+                    "status": "completed",
+                    "model": "gpt-5",
+                    "output": [
+                        {
+                            "type": "function_call",
+                            "call_id": "call_s1",
+                            "name": "deliver_to_user",
+                            "arguments": '{"text": "Готово."}',
+                        }
+                    ],
+                },
+            },
+        ),
+    ]
+
+    async def responses_source():
+        for ev in responses_events:
+            yield ev
+
+    openai_stream_chunks = [
+        {
+            "id": "c-tc-1",
+            "model": "gpt-5",
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {
+                                "index": 0,
+                                "id": "call_o1",
+                                "type": "function",
+                                "function": {"name": "deliver_to_user", "arguments": '{"text": "Ответ. \ue200ci'},
+                            }
+                        ],
+                    },
+                }
+            ],
+        },
+        {
+            "id": "c-tc-1",
+            "model": "gpt-5",
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": {
+                        "tool_calls": [
+                            {"index": 0, "function": {"arguments": 'te\ue202turn699132view3\ue201"}'}}
+                        ]
+                    },
+                }
+            ],
+        },
+        {"id": "c-tc-1", "model": "gpt-5", "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]},
+    ]
+
+    async def openai_source():
+        for chunk in openai_stream_chunks:
+            yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode("utf-8")
+        yield b"data: [DONE]\n\n"
+
+    def collect_tool_args(raw_sse: bytes) -> str:
+        parts: list[str] = []
+        for block in raw_sse.decode("utf-8").split("\n\n"):
+            if not block.startswith("data: "):
+                continue
+            payload = block[6:].strip()
+            if payload == "[DONE]":
+                continue
+            data = json.loads(payload)
+            for choice in data.get("choices") or []:
+                for tc in (choice.get("delta") or {}).get("tool_calls") or []:
+                    arg = (tc.get("function") or {}).get("arguments")
+                    if isinstance(arg, str):
+                        parts.append(arg)
+        return "".join(parts)
+
+    async def scenario():
+        converted = responses_stream_to_chat(
+            StreamingResponse(responses_source(), media_type="text/event-stream"),
+            "gpt-5",
+        )
+        raw1 = await _collect_stream_bytes(converted)
+        args1 = json.loads(collect_tool_args(raw1))
+        assert args1["text"].strip() == "Готово."
+
+        sanitized = _finalize_chat_success_response(
+            StreamingResponse(openai_source(), media_type="text/event-stream"),
+            "gpt-5",
+            {"model": "gpt-5", "stream": True},
+        )
+        raw2 = await _collect_stream_bytes(sanitized)
+        args2 = json.loads(collect_tool_args(raw2))
+        assert args2["text"].strip() == "Ответ."
+
+    run_async(scenario())
