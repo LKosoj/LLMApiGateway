@@ -62,7 +62,7 @@ CHAT_DEPENDENCY_GRAPH: dict[str, set[str]] = {
     "model_behavior": {"sanitizers"},
     "dialects": set(),
     "accounting": set(),
-    "responses_upstream": set(),
+    "responses_upstream": {"sanitizers"},
     "streaming": {"accounting", "dialects", "model_behavior", "sanitizers"},
     "key_routing": set(),
     "stream_observer": set(),

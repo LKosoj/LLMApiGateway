@@ -464,6 +464,100 @@ def resolve_text_citations(
     return result
 
 
+_WORD_CHAR_RE = re.compile(r"[A-Za-z0-9_]")
+_JSON_HEX4_RE = re.compile(r"[0-9a-fA-F]{4}")
+_JSON_STRING_SPECIAL_RE = re.compile(r'["\\]')
+_BARE_CITATION_TAIL_MAX_CHARS = 256
+
+
+class _StreamBareCitationTail:
+    """Strips bare ``citeturn...`` tokens from streamed text across chunk boundaries.
+
+    Holds back a trailing word that may still grow into a citation token and remembers
+    whether previously emitted text ended with a word character, so token boundaries
+    match the non-stream ``BARE_OPENAI_CITATION_RE`` semantics.
+
+    With ``json_escapes`` the text is a raw JSON fragment: escape sequences are judged
+    by the character they decode to, and an incomplete trailing escape is held back.
+    """
+
+    def __init__(self, *, json_escapes: bool = False) -> None:
+        self._json_escapes = json_escapes
+        self._held = ""
+        self._prev_is_word = False
+
+    def _boundary_view(self, text: str) -> tuple[str, int]:
+        """Return a same-length view of ``text`` for token boundary checks and the index
+        where an incomplete trailing escape starts (``len(text)`` if there is none)."""
+        if not self._json_escapes or "\\" not in text:
+            return text, len(text)
+        view: list[str] = []
+        text_len = len(text)
+        i = 0
+        while i < text_len:
+            if text[i] != "\\":
+                view.append(text[i])
+                i += 1
+                continue
+            if i + 1 >= text_len or (text[i + 1] == "u" and i + 6 > text_len):
+                view.append(" " * (text_len - i))
+                return "".join(view), i
+            if text[i + 1] != "u":
+                view.append("  ")
+                i += 2
+                continue
+            hex_digits = text[i + 2 : i + 6]
+            if _JSON_HEX4_RE.fullmatch(hex_digits) and _WORD_CHAR_RE.match(chr(int(hex_digits, 16))):
+                view.append("_" * 6)
+            else:
+                view.append(" " * 6)
+            i += 6
+        return "".join(view), text_len
+
+    def _strip(self, text: str, view: str) -> str:
+        if "citeturn" not in text:
+            return text
+        context = "_" if self._prev_is_word else " "
+        parts: list[str] = []
+        last = 0
+        for match in BARE_OPENAI_CITATION_RE.finditer(context + view):
+            parts.append(text[last : match.start() - 1])
+            last = match.end() - 1
+        parts.append(text[last:])
+        return "".join(parts)
+
+    def feed(self, text: str) -> str:
+        text = self._held + text
+        view, cut = self._boundary_view(text)
+        word_start = cut
+        scan_limit = max(0, cut - _BARE_CITATION_TAIL_MAX_CHARS - 1)
+        while word_start > scan_limit and _WORD_CHAR_RE.match(view[word_start - 1]):
+            word_start -= 1
+        word = view[word_start:cut]
+        at_boundary = word_start > 0 or not self._prev_is_word
+        if (
+            word
+            and at_boundary
+            and len(word) <= _BARE_CITATION_TAIL_MAX_CHARS
+            and ("cite".startswith(word) or word.startswith("cite"))
+        ):
+            cut = word_start
+        self._held = text[cut:]
+        cleaned = self._strip(text[:cut], view[:cut])
+        if cut:
+            self._prev_is_word = _WORD_CHAR_RE.match(view[cut - 1]) is not None
+        return cleaned
+
+    def flush(self) -> str:
+        text = self._held
+        self._held = ""
+        view, _ = self._boundary_view(text)
+        cleaned = self._strip(text, view)
+        if text:
+            self._prev_is_word = _WORD_CHAR_RE.match(view[-1]) is not None
+        return cleaned
+
+
 class StreamCitationFilter:
     """Stateful streaming filter that strips PUA citation blocks across chunk boundaries
     and materializes collected ``url_citation`` annotations before stream completion."""
@@ -476,6 +570,7 @@ class StreamCitationFilter:
         self._citation_order: list[str] = []
         self._emitted_parts: list[str] = []
         self._emitted_chars = 0
+        self._bare_tail = _StreamBareCitationTail()
 
     def _record_emitted(self, text: str) -> None:
         if not text:
@@ -513,8 +608,9 @@ class StreamCitationFilter:
             and not PUA_CITATION_CHAR_RE.search(text)
             and "citeturn" not in text
         ):
-            self._record_emitted(text)
-            return text
+            emitted = self._bare_tail.feed(text)
+            self._record_emitted(emitted)
+            return emitted
 
         out_parts: list[str] = []
         cursor = 0
@@ -552,9 +648,7 @@ class StreamCitationFilter:
             self._pua_buffer = PUA_CITATION_START
             cursor = start_idx + 1
 
-        emitted = "".join(out_parts)
-        if "citeturn" in emitted:
-            emitted = BARE_OPENAI_CITATION_RE.sub("", emitted)
+        emitted = self._bare_tail.feed("".join(out_parts))
         if emitted:
             self._record_emitted(emitted)
         return emitted
@@ -564,8 +658,10 @@ class StreamCitationFilter:
             self._inside_pua = False
             self._pua_buffer = ""
 
+        tail = self._bare_tail.flush()
+        self._record_emitted(tail)
         if not include_sources or not self._citation_order:
-            return ""
+            return tail
 
         citations = [self._citations_by_url[url] for url in self._citation_order]
         self._citations_by_url.clear()
@@ -575,15 +671,16 @@ class StreamCitationFilter:
         suffix = _format_sources_suffix(citations, emitted_text)
         if suffix:
             self._record_emitted(suffix)
-        return suffix
+        return tail + suffix
 
 
 class StreamToolArgumentsCitationFilter:
     """Stateful streaming filter for JSON-encoded tool-call ``arguments`` deltas.
 
     Strips both literal UTF-8 (``\\ue200...\\ue201``) and JSON-escaped
-    (``\\\\ue200...\\\\ue201``) PUA citation blocks across chunk boundaries while
-    never swallowing JSON string delimiters (``"``).
+    (``\\\\ue200...\\\\ue201``) PUA citation blocks across chunk boundaries.
+    Tracks JSON structure so that, like ``sanitize_tool_call_arguments``, only string
+    values are cleaned: object keys and JSON delimiters pass through unchanged.
     """
 
     def __init__(self, *, max_buffer_chars: int = PUA_STREAM_BUFFER_MAX_CHARS) -> None:
@@ -591,6 +688,12 @@ class StreamToolArgumentsCitationFilter:
         self._inside_pua = False
         self._pua_buffer = ""
         self._escape_tail = ""
+        self._bare_tail = _StreamBareCitationTail(json_escapes=True)
+        self._containers: list[str] = []
+        self._expect_key = False
+        self._in_string = False
+        self._string_is_key = False
+        self._escape_pending = False
 
     @staticmethod
     def _split_trailing_escape_prefix(text: str) -> tuple[str, str]:
@@ -610,15 +713,74 @@ class StreamToolArgumentsCitationFilter:
         self._inside_pua = False
         if not buf or _JSON_PUA_UNCLOSED_CITATION_RE.match(buf):
             return ""
-        cleaned = _JSON_PUA_ANY_RE.sub("", buf)
-        if "citeturn" in cleaned:
-            cleaned = BARE_OPENAI_CITATION_RE.sub("", cleaned)
-        return cleaned
+        return _JSON_PUA_ANY_RE.sub("", buf)
 
     def feed(self, text: str) -> str:
-        if not text:
-            return ""
+        out_parts: list[str] = []
+        cursor = 0
+        text_len = len(text)
+        while cursor < text_len:
+            if not self._in_string:
+                char = text[cursor]
+                if char == '"':
+                    self._in_string = True
+                    self._string_is_key = self._expect_key
+                elif char in "{[":
+                    self._containers.append(char)
+                    self._expect_key = char == "{"
+                elif char in "}]":
+                    if self._containers:
+                        self._containers.pop()
+                    self._expect_key = False
+                elif char == ",":
+                    self._expect_key = bool(self._containers) and self._containers[-1] == "{"
+                elif char == ":":
+                    self._expect_key = False
+                out_parts.append(char)
+                cursor += 1
+                continue
 
+            end = cursor
+            if self._escape_pending:
+                self._escape_pending = False
+                end += 1
+            closed = False
+            while end < text_len:
+                special = _JSON_STRING_SPECIAL_RE.search(text, end)
+                if special is None:
+                    end = text_len
+                    break
+                end = special.start()
+                if text[end] == '"':
+                    closed = True
+                    break
+                if end + 1 >= text_len:
+                    self._escape_pending = True
+                    end = text_len
+                    break
+                end += 2
+
+            segment = text[cursor:end]
+            if self._string_is_key:
+                out_parts.append(segment)
+            elif segment:
+                out_parts.append(self._feed_value(segment))
+            cursor = end
+            if closed:
+                if not self._string_is_key:
+                    out_parts.append(self._end_value())
+                out_parts.append('"')
+                self._in_string = False
+                self._expect_key = False
+                cursor += 1
+        return "".join(out_parts)
+
+    def flush(self) -> str:
+        if self._in_string and not self._string_is_key:
+            return self._end_value()
+        return ""
+
+    def _feed_value(self, text: str) -> str:
         combined = self._escape_tail + text
         self._escape_tail = ""
 
@@ -629,7 +791,7 @@ class StreamToolArgumentsCitationFilter:
         ):
             safe, tail = self._split_trailing_escape_prefix(combined)
             self._escape_tail = tail
-            return safe
+            return self._bare_tail.feed(safe)
 
         safe, tail = self._split_trailing_escape_prefix(combined)
         self._escape_tail = tail
@@ -643,15 +805,6 @@ class StreamToolArgumentsCitationFilter:
         while cursor < text_len:
             if self._inside_pua:
                 end_match = _JSON_PUA_END_RE.search(safe, cursor)
-                quote_idx = safe.find('"', cursor)
-                if quote_idx != -1 and (end_match is None or quote_idx < end_match.start()):
-                    self._pua_buffer += safe[cursor:quote_idx]
-                    released = self._release_pua_buffer()
-                    if released:
-                        out_parts.append(released)
-                    out_parts.append('"')
-                    cursor = quote_idx + 1
-                    continue
                 if end_match is None:
                     self._pua_buffer += safe[cursor:]
                     if len(self._pua_buffer) > self._max_buffer_chars:
@@ -667,31 +820,29 @@ class StreamToolArgumentsCitationFilter:
             start_match = _JSON_PUA_START_RE.search(safe, cursor)
             if start_match is None:
                 segment = _JSON_PUA_ANY_RE.sub("", safe[cursor:])
-                if "citeturn" in segment:
-                    segment = BARE_OPENAI_CITATION_RE.sub("", segment)
                 if segment:
                     out_parts.append(segment)
                 break
 
             if start_match.start() > cursor:
                 segment = _JSON_PUA_ANY_RE.sub("", safe[cursor:start_match.start()])
-                if "citeturn" in segment:
-                    segment = BARE_OPENAI_CITATION_RE.sub("", segment)
                 if segment:
                     out_parts.append(segment)
             self._inside_pua = True
             self._pua_buffer = start_match.group(0)
             cursor = start_match.end()
 
-        return "".join(out_parts)
+        return self._bare_tail.feed("".join(out_parts))
 
-    def flush(self) -> str:
+    def _end_value(self) -> str:
         tail = self._escape_tail
         self._escape_tail = ""
         if self._inside_pua:
             self._pua_buffer += tail
-            return self._release_pua_buffer()
-        return tail
+            tail = self._release_pua_buffer()
+        released = self._bare_tail.feed(tail) + self._bare_tail.flush()
+        self._bare_tail = _StreamBareCitationTail(json_escapes=True)
+        return released
 
 
 def sanitize_openai_response_citations(response_data: dict, requested_model: str) -> None:

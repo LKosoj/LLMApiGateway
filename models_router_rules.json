@@ -12,9 +12,9 @@
       },
       {
         "type": "gateway_model",
-        "model": "llmgateway/free",
+        "model": "llmgateway/fast",
         "description": "Free-tier models. Best for throwaway and bulk work: simple rewrites, boilerplate, quick lookups, short chat replies.",
-        "cost_hint": "free"
+        "cost_hint": "standard"
       },
       {
         "type": "gateway_model",
