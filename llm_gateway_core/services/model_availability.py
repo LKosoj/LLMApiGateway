@@ -132,19 +132,21 @@ async def verify_configured_models(
     operation_rules: Mapping[str, Mapping[str, Mapping[str, Any]]] | None,
     provider_models_service: ProviderModelsService,
     http_client: httpx.AsyncClient,
+    proxy_http_clients: Mapping[str, httpx.AsyncClient] | None = None,
 ) -> ModelAvailabilityReport:
     """Fetch /models from every referenced provider and diff against config."""
     pairs = _collect_provider_model_pairs(fallback_rules, operation_rules)
     if not pairs:
         return ModelAvailabilityReport(results=[])
 
+    proxy_clients = proxy_http_clients or {}
     tasks = [
         _check_single_provider(
             provider_name=name,
             configured_models=models,
             providers_config=providers_config,
             service=provider_models_service,
-            http_client=http_client,
+            http_client=proxy_clients.get(name, http_client),
         )
         for name, models in pairs.items()
     ]
@@ -184,6 +186,7 @@ async def run_startup_model_verification(
     operation_rules: Mapping[str, Mapping[str, Mapping[str, Any]]] | None,
     provider_models_service: ProviderModelsService,
     http_client: httpx.AsyncClient,
+    proxy_http_clients: Mapping[str, httpx.AsyncClient] | None = None,
 ) -> ModelAvailabilityReport | None:
     """Run verification according to ``mode``.
 
@@ -211,6 +214,7 @@ async def run_startup_model_verification(
         operation_rules=operation_rules,
         provider_models_service=provider_models_service,
         http_client=http_client,
+        proxy_http_clients=proxy_http_clients,
     )
     log_availability_report(report)
 

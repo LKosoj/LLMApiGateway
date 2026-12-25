@@ -1008,6 +1008,7 @@ async def lifespan(app: FastAPI):
             operation_rules=initial_snapshot.config_loader.operation_rules,
             provider_models_service=initial_snapshot.provider_models_service,
             http_client=http_client,
+            proxy_http_clients=initial_snapshot.proxy_http_clients,
         )
 
         start_usage_stats_cleanup_task(

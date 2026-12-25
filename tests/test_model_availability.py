@@ -107,9 +107,11 @@ class _FakeService:
         # responses: provider -> either list[str] or Exception
         self._responses = responses
         self.calls: list[str] = []
+        self.clients_by_provider: dict[str, object] = {}
 
     async def get_models(self, provider_name, provider_config, http_client):
         self.calls.append(provider_name)
+        self.clients_by_provider[provider_name] = http_client
         value = self._responses[provider_name]
         if isinstance(value, Exception):
             raise value
@@ -221,6 +223,35 @@ class VerifyConfiguredModelsTests(unittest.TestCase):
         self.assertEqual(report.results, [])
         self.assertFalse(report.has_failures)
 
+    def test_uses_provider_proxy_client_when_configured(self):
+        providers = self._build_providers(["p_proxy", "p_direct"])
+        service = _FakeService({"p_proxy": ["m1"], "p_direct": ["m2"]})
+        fallback_rules = {
+            "gw": {
+                "fallback_models": [
+                    {"provider": "p_proxy", "model": "m1"},
+                    {"provider": "p_direct", "model": "m2"},
+                ]
+            }
+        }
+        shared_client = AsyncMock()
+        proxy_client = AsyncMock()
+
+        report = run_async(
+            verify_configured_models(
+                providers_config=providers,
+                fallback_rules=fallback_rules,
+                operation_rules=None,
+                provider_models_service=service,
+                http_client=shared_client,
+                proxy_http_clients={"p_proxy": proxy_client},
+            )
+        )
+
+        self.assertFalse(report.has_failures)
+        self.assertIs(service.clients_by_provider["p_proxy"], proxy_client)
+        self.assertIs(service.clients_by_provider["p_direct"], shared_client)
+
 
 class RunStartupModelVerificationTests(unittest.TestCase):
     def _build_providers(self, names):
@@ -304,6 +335,30 @@ class RunStartupModelVerificationTests(unittest.TestCase):
         )
 
         self.assertFalse(result.has_failures)
+
+    def test_forwards_proxy_http_clients_to_verification(self):
+        providers = self._build_providers(["p_proxy"])
+        service = _FakeService({"p_proxy": ["m1"]})
+        fallback_rules = {
+            "gw": {"fallback_models": [{"provider": "p_proxy", "model": "m1"}]}
+        }
+        shared_client = AsyncMock()
+        proxy_client = AsyncMock()
+
+        result = run_async(
+            run_startup_model_verification(
+                mode="warn",
+                providers_config=providers,
+                fallback_rules=fallback_rules,
+                operation_rules=None,
+                provider_models_service=service,
+                http_client=shared_client,
+                proxy_http_clients={"p_proxy": proxy_client},
+            )
+        )
+
+        self.assertFalse(result.has_failures)
+        self.assertIs(service.clients_by_provider["p_proxy"], proxy_client)
 
     def test_invalid_mode_raises(self):
         with self.assertRaises(ValueError):

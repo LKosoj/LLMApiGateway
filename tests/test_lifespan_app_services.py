@@ -890,6 +890,10 @@ class LifespanAppServicesTests(unittest.TestCase):
                     verification_kwargs["provider_models_service"],
                     lease.snapshot.provider_models_service,
                 )
+                self.assertIs(
+                    verification_kwargs["proxy_http_clients"],
+                    lease.snapshot.proxy_http_clients,
+                )
                 lease.release()
                 self.assertEqual(
                     env.startup_events,
