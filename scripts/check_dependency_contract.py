@@ -19,7 +19,6 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
-from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -141,24 +140,8 @@ PY314_LANGSMITH_WARNING_FILTER = (
     r"in Python 3\.16; use inspect\.iscoroutinefunction\(\) instead$"
     r":DeprecationWarning:^langsmith\._internal\._beta_decorator$"
 )
-UPSTREAM_WARNING_POLICY_ID = "gpt-researcher-langchain-community"
-UPSTREAM_WARNING_POLICY_PACKAGE = "gpt-researcher"
-UPSTREAM_WARNING_MESSAGE = (
-    "`langchain-community` is being sunset and is no longer actively maintained. "
-    "See https://github.com/langchain-ai/langchain-community/issues/674 for details "
-    "and migration guidance toward standalone integration packages."
-)
-UPSTREAM_WARNING_MESSAGE_PATTERN = (
-    r"^`langchain-community` is being sunset and is no longer actively maintained\. "
-    r"See https\x3a//github\.com/langchain-ai/langchain-community/issues/674 for details "
-    r"and migration guidance toward standalone integration packages\.$"
-)
-UPSTREAM_WARNING_CATEGORY = "DeprecationWarning"
-UPSTREAM_WARNING_MODULE_PATTERN = r"^gpt_researcher\.scraper\.pymupdf\.pymupdf$"
-UPSTREAM_WARNING_POLICY_FILTER = (
-    f"ignore:{UPSTREAM_WARNING_MESSAGE_PATTERN}"
-    f":{UPSTREAM_WARNING_CATEGORY}:{UPSTREAM_WARNING_MODULE_PATTERN}"
-)
+
+
 @dataclass(frozen=True)
 class ParsedConstraints:
     filename: str
@@ -569,73 +552,16 @@ def _validate_pytest_markers(pyproject: dict, errors: list[str]) -> None:
         errors.append("Missing required pytest markers: " + ", ".join(sorted(missing)))
 
 
-def _validate_upstream_warning_policy(
-    pyproject: dict,
-    dev_lock: ParsedLock,
-    *,
-    as_of: date,
-    errors: list[str],
-) -> None:
+def _validate_pytest_warning_filters(pyproject: dict, errors: list[str]) -> None:
     tool = pyproject.get("tool", {}) if isinstance(pyproject, dict) else {}
     pytest_config = tool.get("pytest", {}) if isinstance(tool, dict) else {}
     ini_options = pytest_config.get("ini_options", {}) if isinstance(pytest_config, dict) else {}
     filterwarnings = ini_options.get("filterwarnings", []) if isinstance(ini_options, dict) else []
-    expected_filters = [
-        f"error::{UPSTREAM_WARNING_CATEGORY}",
-        PY314_LANGSMITH_WARNING_FILTER,
-        UPSTREAM_WARNING_POLICY_FILTER,
-    ]
-    if filterwarnings != expected_filters:
+    if filterwarnings != ["error::DeprecationWarning", PY314_LANGSMITH_WARNING_FILTER]:
         errors.append(
             "[tool.pytest.ini_options].filterwarnings must reject all deprecation warnings "
-            "and allow only the reviewed upstream filters"
+            "and allow only the reviewed upstream filter"
         )
-
-    llmgateway = tool.get("llmgateway", {}) if isinstance(tool, dict) else {}
-    policies = (
-        llmgateway.get("upstream-warning-policy", [])
-        if isinstance(llmgateway, dict)
-        else []
-    )
-    if not isinstance(policies, list) or len(policies) != 1 or not isinstance(policies[0], dict):
-        errors.append("[tool.llmgateway.upstream-warning-policy] must define exactly one policy")
-        return
-
-    policy = policies[0]
-    if policy.get("id") != UPSTREAM_WARNING_POLICY_ID:
-        errors.append(f"Upstream warning policy id must be {UPSTREAM_WARNING_POLICY_ID!r}")
-    if policy.get("package") != UPSTREAM_WARNING_POLICY_PACKAGE:
-        errors.append(
-            f"Upstream warning policy package must be {UPSTREAM_WARNING_POLICY_PACKAGE!r}"
-        )
-    if policy.get("filter") != UPSTREAM_WARNING_POLICY_FILTER:
-        errors.append("Upstream warning policy filter differs from the exact pytest filter")
-    if not isinstance(policy.get("reason"), str) or not policy["reason"].strip():
-        errors.append("Upstream warning policy must document a non-empty reason")
-
-    expires = policy.get("expires")
-    if not isinstance(expires, date):
-        errors.append("Upstream warning policy expires must be a TOML date")
-    elif as_of > expires:
-        errors.append(
-            f"Upstream warning policy expired on {expires.isoformat()}; remove or re-review it"
-        )
-
-    package_version = policy.get("package_version")
-    locked_version = dev_lock.pins.get(UPSTREAM_WARNING_POLICY_PACKAGE)
-    if not isinstance(package_version, str) or locked_version is None:
-        errors.append("Upstream warning policy must reference the locked gpt-researcher version")
-    else:
-        try:
-            policy_version = Version(package_version)
-        except InvalidVersion:
-            errors.append("Upstream warning policy package_version is invalid")
-        else:
-            if policy_version != locked_version:
-                errors.append(
-                    "Upstream warning policy package_version does not match "
-                    f"requirements-dev.txt: {policy_version} != {locked_version}"
-                )
 
 
 def _validate_documented_entrypoint(root: Path, errors: list[str]) -> None:
@@ -686,11 +612,7 @@ def _validate_compile_commands(errors: list[str]) -> None:
             )
 
 
-def collect_dependency_contract_errors(
-    root: Path,
-    *,
-    as_of: date | None = None,
-) -> list[str]:
+def collect_dependency_contract_errors(root: Path) -> list[str]:
     """Return static dependency-contract violations for the Python 3.14 target.
 
     This function intentionally does not emulate pip's resolver or prove that
@@ -698,7 +620,6 @@ def collect_dependency_contract_errors(
     followed by a clean lock install and ``pip check``, owns that boundary.
     """
     root = root.resolve()
-    effective_date = as_of or date.today()
     errors: list[str] = []
     _validate_compile_commands(errors)
     pyproject = _load_pyproject(root, errors)
@@ -772,12 +693,7 @@ def collect_dependency_contract_errors(
     )
     _validate_unsafe_pins(locks, errors)
     _validate_pytest_markers(pyproject, errors)
-    _validate_upstream_warning_policy(
-        pyproject,
-        dev_lock,
-        as_of=effective_date,
-        errors=errors,
-    )
+    _validate_pytest_warning_filters(pyproject, errors)
     _validate_documented_entrypoint(root, errors)
     return errors
 

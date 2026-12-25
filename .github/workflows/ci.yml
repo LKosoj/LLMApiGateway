@@ -70,7 +70,7 @@ jobs:
       - name: Audit pinned dependencies
         run: |
           python -m pip_audit -r requirements-dev.txt
-          # The local wheel keeps the official GPT Researcher code unchanged.
+          # The local wheel is built from this official GPT Researcher release.
           printf '%s\n' 'gpt-researcher==0.17.0' | python -m pip_audit --no-deps --disable-pip -r /dev/stdin
 
       - name: Verify dependency and CI contracts

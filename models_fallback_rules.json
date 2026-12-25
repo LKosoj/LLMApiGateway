@@ -264,10 +264,10 @@
     "fallback_models": [
       {
         "provider": "kimicode",
-        "model": "k3.1-pro",
+        "model": "k3.2-flash",
         "use_provider_order_as_fallback": false,
         "custom_body_params": {
-          "temperature": 1
+          "temperature": 0.6
         },
         "custom_headers": {},
         "context_window": 1048576,
@@ -442,21 +442,36 @@
     "gateway_model_name": "llmgateway/high",
     "fallback_models": [
       {
-        "provider": "agentrouter",
-        "model": "gpt-6.2-sol",
+        "provider": "xingchiapi",
+        "model": "gpt-6.3-astra",
         "use_provider_order_as_fallback": false,
-        "custom_body_params": {},
-        "custom_headers": {},
-        "payload_transforms": {
-          "defaults": {},
-          "overrides": {},
-          "filters": [
-            "temperature",
-            "seed",
-            "top_p"
-          ],
-          "value_maps": {}
+        "custom_body_params": {
+          "reasoning_effort": "medium"
         },
+        "custom_headers": {
+          "User-Agent": "opencode/latest/2.6.7/cli",
+          "x-opencode-client": "cli",
+          "x-opencode-project": "ebba60c4c783e35328b07df56ec83de3f15a68e4",
+          "x-opencode-session": "ses_d544e00b5ffeDtrwzrnDKRzazj",
+          "x-opencode-session-id": "ses_d544e00b5ffeDtrwzrnDKRzazj",
+          "x-session-affinity": "ses_d544e00b5ffeDtrwzrnDKRzazj",
+          "x-session-id": "ses_d544e00b5ffeDtrwzrnDKRzazj"
+        },
+        "supports_vision": true,
+        "supports_tools": true,
+        "context_window": 1050000,
+        "capabilities_autofilled": [
+          "context_window"
+        ]
+      },
+      {
+        "provider": "openai_codex",
+        "model": "gpt-6.3-astra",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {
+          "reasoning_effort": "medium"
+        },
+        "custom_headers": {},
         "supports_vision": true,
         "supports_tools": true,
         "context_window": 1050000,
@@ -467,18 +482,20 @@
         ]
       },
       {
-        "provider": "openai_codex",
-        "model": "gpt-6.3-astra",
+        "provider": "kimicode",
+        "model": "k3.2-flash",
         "use_provider_order_as_fallback": false,
-        "custom_body_params": {},
+        "retry_delay": 1,
+        "retry_count": 2,
+        "custom_body_params": {
+          "temperature": 0.6
+        },
         "custom_headers": {},
         "supports_vision": true,
         "supports_tools": true,
-        "context_window": 1050000,
+        "context_window": 1048576,
         "capabilities_autofilled": [
-          "context_window",
-          "supports_tools",
-          "supports_vision"
+          "context_window"
         ]
       },
       {
@@ -513,23 +530,6 @@
           "context_window",
           "supports_tools",
           "supports_vision"
-        ]
-      },
-      {
-        "provider": "kimicode",
-        "model": "k3.1-pro",
-        "use_provider_order_as_fallback": false,
-        "retry_delay": 1,
-        "retry_count": 2,
-        "custom_body_params": {
-          "temperature": 1
-        },
-        "custom_headers": {},
-        "supports_vision": true,
-        "supports_tools": true,
-        "context_window": 1048576,
-        "capabilities_autofilled": [
-          "context_window"
         ]
       },
       {
@@ -643,13 +643,6 @@
           "supports_tools",
           "supports_vision"
         ]
-      },
-      {
-        "provider": "opencode-zen",
-        "model": "subq-savant-1.4-free",
-        "use_provider_order_as_fallback": false,
-        "custom_body_params": {},
-        "custom_headers": {}
       }
     ],
     "context_overflow_fallback": {
@@ -689,7 +682,9 @@
         "provider": "openai_codex",
         "model": "gpt-6.3-astra",
         "use_provider_order_as_fallback": false,
-        "custom_body_params": {},
+        "custom_body_params": {
+          "reasoning_effort": "medium"
+        },
         "custom_headers": {},
         "payload_transforms": {
           "defaults": {},
@@ -820,6 +815,73 @@
     "gateway_model_name": "llmgateway/free",
     "fallback_models": [
       {
+        "provider": "opencode-zen",
+        "model": "deepseek-v4.1-flash-free",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {},
+        "custom_headers": {}
+      },
+      {
+        "provider": "agentrouter",
+        "model": "deepseek-v4.1-flash",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {},
+        "custom_headers": {},
+        "supports_vision": true,
+        "supports_tools": true,
+        "context_window": 1048576,
+        "capabilities_autofilled": [
+          "context_window",
+          "supports_tools",
+          "supports_vision"
+        ]
+      },
+      {
+        "provider": "minimax",
+        "model": "MiniMax-M4",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {},
+        "custom_headers": {},
+        "supports_vision": true,
+        "supports_tools": true,
+        "context_window": 1048576,
+        "capabilities_autofilled": [
+          "context_window",
+          "supports_tools",
+          "supports_vision"
+        ]
+      },
+      {
+        "provider": "a6",
+        "model": "deepseek-v4.1-flash-1214",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {},
+        "custom_headers": {},
+        "supports_vision": true,
+        "supports_tools": true,
+        "context_window": 1048576,
+        "capabilities_autofilled": [
+          "context_window",
+          "supports_tools",
+          "supports_vision"
+        ]
+      },
+      {
+        "provider": "neuraldeep",
+        "model": "qwen3.8-27b",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {},
+        "custom_headers": {},
+        "supports_vision": true,
+        "supports_tools": true,
+        "context_window": 1024000,
+        "capabilities_autofilled": [
+          "context_window",
+          "supports_tools",
+          "supports_vision"
+        ]
+      },
+      {
         "provider": "openrouter",
         "model": "openrouter/free",
         "use_provider_order_as_fallback": false,
@@ -848,43 +910,6 @@
         "supports_vision": true,
         "supports_tools": true,
         "context_window": 200000,
-        "capabilities_autofilled": [
-          "context_window",
-          "supports_tools",
-          "supports_vision"
-        ]
-      },
-      {
-        "provider": "neuraldeep",
-        "model": "qwen3.8-27b",
-        "use_provider_order_as_fallback": false,
-        "custom_body_params": {},
-        "custom_headers": {},
-        "supports_vision": true,
-        "supports_tools": true,
-        "context_window": 1024000,
-        "capabilities_autofilled": [
-          "context_window",
-          "supports_tools",
-          "supports_vision"
-        ]
-      },
-      {
-        "provider": "opencode-zen",
-        "model": "deepseek-v4.1-flash-free",
-        "use_provider_order_as_fallback": false,
-        "custom_body_params": {},
-        "custom_headers": {}
-      },
-      {
-        "provider": "a6",
-        "model": "deepseek-v4.1-flash-1017",
-        "use_provider_order_as_fallback": false,
-        "custom_body_params": {},
-        "custom_headers": {},
-        "supports_vision": true,
-        "supports_tools": true,
-        "context_window": 1048576,
         "capabilities_autofilled": [
           "context_window",
           "supports_tools",
@@ -1155,6 +1180,43 @@
     "strip_think_tags": true,
     "compress_tool_results": true,
     "tool_call_rescue": true,
+    "validate_response_schema": false,
+    "strategy": "ordered"
+  },
+  {
+    "gateway_model_name": "llmgateway/xastra",
+    "fallback_models": [
+      {
+        "provider": "xingchiapi",
+        "model": "gpt-6.3-astra",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {
+          "reasoning_effort": "medium"
+        },
+        "custom_headers": {
+          "User-Agent": "opencode/latest/2.6.7/cli",
+          "x-opencode-client": "cli",
+          "x-opencode-project": "ebba60c4c783e35328b07df56ec83de3f15a68e4",
+          "x-opencode-session": "ses_d544e00b5ffeDtrwzrnDKRzazj",
+          "x-opencode-session-id": "ses_d544e00b5ffeDtrwzrnDKRzazj",
+          "x-session-affinity": "ses_d544e00b5ffeDtrwzrnDKRzazj",
+          "x-session-id": "ses_d544e00b5ffeDtrwzrnDKRzazj"
+        },
+        "supports_vision": true,
+        "supports_tools": true,
+        "context_window": 1050000,
+        "capabilities_autofilled": [
+          "context_window",
+          "supports_tools",
+          "supports_vision"
+        ]
+      }
+    ],
+    "rotate_models": false,
+    "dynamic_penalty": false,
+    "strip_think_tags": false,
+    "compress_tool_results": false,
+    "tool_call_rescue": false,
     "validate_response_schema": false,
     "strategy": "ordered"
   }

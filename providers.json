@@ -555,23 +555,12 @@
       "baseUrl": "https://agentrouter.org/v1",
       "apikey": "${APIKEY_AGENTROUTER}",
       "models": {
-        "gpt-6.1-sol": {
-          "input_rate": 2,
-          "output_rate": 10,
-          "api_type": "responses"
-        },
-        "gpt-5.6-sol": {
-          "input_rate": 2.5,
-          "output_rate": 15
-        },
-        "gpt-6.2-sol": {
+        "deepseek-v4.1-flash": {
           "api_type": "responses"
         }
       },
       "available_models": [
-        "gpt-6-astra",
-        "gpt-6.1-sol",
-        "gpt-6.2-sol"
+        "deepseek-v4.1-flash"
       ],
       "custom_headers": {
         "User-Agent": "Cline/1.0"
@@ -640,6 +629,27 @@
       "available_models": [
         "sa3-medium"
       ],
+      "routing": {
+        "strategy": "round-robin",
+        "session_affinity": false,
+        "session_affinity_header": "X-Session-Id",
+        "session_affinity_ttl_seconds": 3600
+      },
+      "upstream_key_pools": {}
+    }
+  },
+  {
+    "xingchiapi": {
+      "baseUrl": "https://api.xingchiapi.com",
+      "apikey": "${APIKEY_XINGCHIAPI}",
+      "models": {
+        "gpt-6.3-astra": {
+          "api_type": "responses"
+        },
+        "gpt-6-luna": {
+          "api_type": "responses"
+        }
+      },
       "routing": {
         "strategy": "round-robin",
         "session_affinity": false,

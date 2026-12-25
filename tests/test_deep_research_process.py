@@ -1799,3 +1799,49 @@ def test_cancel_slot_acquisition_before_slot_available_does_not_release() -> Non
         runner._semaphore.release()
         assert runner._semaphore._value == 1
     run_async(scenario())
+
+
+def test_gpt_researcher_filters_context_without_langchain_community() -> None:
+    # None in sys.modules makes any import of the package fail.
+    code = """
+import asyncio, sys
+sys.modules["langchain_community"] = None
+import gpt_researcher
+from gpt_researcher.context.compression import ContextCompressor, WrittenContentCompressor
+from langchain_core.embeddings import Embeddings
+
+VECTORS = {"near": [1.0, 0.1], "mid": [1.0, 1.0], "far": [0.0, 1.0], "zero": [0.0, 0.0]}
+
+class FakeEmbeddings(Embeddings):
+    def embed_documents(self, texts):
+        return [VECTORS[text.split()[0]] for text in texts]
+    def embed_query(self, text):
+        return [1.0, 0.0]
+
+names = ["far", "mid", "zero", "near"]
+text = {name: " ".join([name] * 100) for name in names}
+pages = [{"url": name, "title": name, "raw_content": text[name]} for name in names]
+context = asyncio.run(ContextCompressor(pages, FakeEmbeddings(), similarity_threshold=0.35).async_get_context("q", 3))
+assert [line for line in context.splitlines() if line.startswith("Source")] == ["Source: near", "Source: mid"], context
+sections = [{"section_title": name, "written_content": text[name]} for name in names]
+written = asyncio.run(WrittenContentCompressor(sections, FakeEmbeddings(), 0.35).async_get_context("q"))
+assert [item.splitlines()[0] for item in written] == ["Title: near", "Title: mid"], written
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], check=False, capture_output=True, text=True
+    )
+    assert result.returncode == 0, f"reinstall gpt-researcher from vendor/\n{result.stderr}"
+
+
+def test_pdf_scraper_reads_text_and_title(tmp_path) -> None:
+    import pymupdf
+    from gpt_researcher.scraper import PyMuPDFScraper
+
+    path = tmp_path / "report.pdf"
+    with pymupdf.open() as document:
+        for text in ("First page", "Second page"):
+            document.new_page().insert_text((72, 72), text)
+        document.set_metadata({"title": " Sample Report "})
+        document.save(path)
+
+    assert PyMuPDFScraper(str(path)).scrape() == ("First page\nSecond page", [], "Sample Report")

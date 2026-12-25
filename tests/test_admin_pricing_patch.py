@@ -1,27 +1,14 @@
 from __future__ import annotations
 
 import json
-import warnings
 
 import pytest
 
-with warnings.catch_warnings():
-    warnings.filterwarnings(
-        "ignore",
-        message=(
-            r"`langchain-community` is being sunset and is no longer actively "
-            r"maintained\. See https://github\.com/langchain-ai/"
-            r"langchain-community/issues/674 for details and migration guidance "
-            r"toward standalone integration packages\."
-        ),
-        category=DeprecationWarning,
-        module=r"gpt_researcher\.scraper\.pymupdf\.pymupdf",
-    )
-    from llm_gateway_core.api.v1.admin_pricing import (
-        ModelPricing,
-        PricingPatchError,
-        patch_provider_pricing,
-    )
+from llm_gateway_core.api.v1.admin_pricing import (
+    ModelPricing,
+    PricingPatchError,
+    patch_provider_pricing,
+)
 
 
 def _item(

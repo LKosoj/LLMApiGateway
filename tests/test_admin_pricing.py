@@ -6,7 +6,6 @@ import json
 import os
 import tempfile
 import unittest
-import warnings
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -16,19 +15,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from llm_gateway_core.api.auth_ui import auth_router
-with warnings.catch_warnings():
-    warnings.filterwarnings(
-        "ignore",
-        message=(
-            r"`langchain-community` is being sunset and is no longer actively "
-            r"maintained\. See https://github\.com/langchain-ai/"
-            r"langchain-community/issues/674 for details and migration guidance "
-            r"toward standalone integration packages\."
-        ),
-        category=DeprecationWarning,
-        module=r"gpt_researcher\.scraper\.pymupdf\.pymupdf",
-    )
-    from llm_gateway_core.api.v1.admin_pricing import admin_pricing_router
+from llm_gateway_core.api.v1.admin_pricing import admin_pricing_router
 
 from llm_gateway_core.config.config_store import ConfigSourceBundle
 from llm_gateway_core.config.loader import ConfigLoader

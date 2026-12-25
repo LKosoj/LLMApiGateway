@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import re
 import shlex
 import shutil
 import stat
 import subprocess
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -26,11 +24,6 @@ from scripts.check_dependency_contract import (
     REQUIRED_UNSAFE_PINS,
     SECURITY_CONSTRAINTS_FILE,
     UNSAFE_OMISSION_FOOTER,
-    UPSTREAM_WARNING_MESSAGE,
-    UPSTREAM_WARNING_MESSAGE_PATTERN,
-    UPSTREAM_WARNING_CATEGORY,
-    UPSTREAM_WARNING_MODULE_PATTERN,
-    UPSTREAM_WARNING_POLICY_FILTER,
     check_dependency_contract,
     collect_dependency_contract_errors,
     compile_requirement_locks,
@@ -133,16 +126,7 @@ markers = ["browser: browser tests"]
 filterwarnings = [
     "error::DeprecationWarning",
     {PY314_LANGSMITH_WARNING_FILTER!r},
-    '{UPSTREAM_WARNING_POLICY_FILTER}',
 ]
-
-[[tool.llmgateway.upstream-warning-policy]]
-id = "gpt-researcher-langchain-community"
-package = "gpt-researcher"
-package_version = "0.14.8"
-expires = 9999-12-31
-filter = '{UPSTREAM_WARNING_POLICY_FILTER}'
-reason = "upstream still imports the deprecated integration"
 """.strip()
         + "\n",
         encoding="utf-8",
@@ -288,30 +272,13 @@ def test_required_ci_tools_are_part_of_the_dev_contract() -> None:
     }
 
 
-def test_upstream_warning_policy_expires_automatically(tmp_path: Path) -> None:
-    _write_contract_fixture(tmp_path)
-    pyproject = tmp_path / "pyproject.toml"
-    pyproject.write_text(
-        pyproject.read_text(encoding="utf-8").replace("9999-12-31", "2026-10-11"),
-        encoding="utf-8",
-    )
-
-    errors = collect_dependency_contract_errors(
-        tmp_path,
-        as_of=date(2026, 10, 12),
-    )
-
-    assert any("Upstream warning policy expired on 2026-10-11" in error for error in errors)
-
-
 def test_contract_rejects_warning_filter_drift(tmp_path: Path) -> None:
     _write_contract_fixture(tmp_path)
     pyproject = tmp_path / "pyproject.toml"
     pyproject.write_text(
         pyproject.read_text(encoding="utf-8").replace(
-            UPSTREAM_WARNING_POLICY_FILTER,
-            "ignore::DeprecationWarning",
-            1,
+            repr(PY314_LANGSMITH_WARNING_FILTER),
+            '"ignore::DeprecationWarning"',
         ),
         encoding="utf-8",
     )
@@ -319,43 +286,6 @@ def test_contract_rejects_warning_filter_drift(tmp_path: Path) -> None:
     errors = collect_dependency_contract_errors(tmp_path)
 
     assert any("filterwarnings must reject all deprecation warnings" in error for error in errors)
-
-
-def test_contract_rejects_warning_policy_package_version_drift(tmp_path: Path) -> None:
-    _write_contract_fixture(tmp_path)
-    pyproject = tmp_path / "pyproject.toml"
-    pyproject.write_text(
-        pyproject.read_text(encoding="utf-8").replace(
-            'package_version = "0.14.8"',
-            'package_version = "0.14.7"',
-        ),
-        encoding="utf-8",
-    )
-
-    errors = collect_dependency_contract_errors(tmp_path)
-
-    assert any(
-        "package_version does not match requirements-dev.txt: 0.14.7 != 0.14.8" in error
-        for error in errors
-    )
-
-
-def test_upstream_warning_filter_matches_only_the_full_message() -> None:
-    fields = UPSTREAM_WARNING_POLICY_FILTER.split(":")
-
-    assert len(fields) == 4
-    assert fields[1] == UPSTREAM_WARNING_MESSAGE_PATTERN
-    assert fields[2] == UPSTREAM_WARNING_CATEGORY == "DeprecationWarning"
-    assert fields[3] == UPSTREAM_WARNING_MODULE_PATTERN
-    assert fields[3] == r"^gpt_researcher\.scraper\.pymupdf\.pymupdf$"
-    assert r"\x3a" in fields[1]
-    assert ":" not in fields[1]
-    assert re.fullmatch(fields[1], UPSTREAM_WARNING_MESSAGE)
-    assert not re.fullmatch(fields[1], UPSTREAM_WARNING_MESSAGE + " unexpected suffix")
-    assert not re.fullmatch(
-        fields[1],
-        UPSTREAM_WARNING_MESSAGE.replace("sunset", "deprecated"),
-    )
 
 
 def test_required_security_pins_are_part_of_the_contract() -> None:

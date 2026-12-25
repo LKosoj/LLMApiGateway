@@ -1270,7 +1270,7 @@ fsspec==2026.9.0 \
     #   gpt-researcher
     #   huggingface-hub
 gpt-researcher==0.17.0+llmgateway.1 \
-    --hash=sha256:2bfeb231a1de46377e854b0d912d3c08b4e698f81c77819d26f5c2197c1b9a86
+    --hash=sha256:b4c9eeb54dbaafcc52ae80abd036f6315fdb6cf769d52d4acc77f6edcab70b22
     # via
     #   -c requirements-research.txt
     #   llmapigateway (pyproject.toml)

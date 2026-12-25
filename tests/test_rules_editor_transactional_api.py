@@ -6,7 +6,6 @@ import inspect
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, call
-import warnings
 
 import httpx
 import pytest
@@ -14,20 +13,8 @@ from fastapi import FastAPI
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
-with warnings.catch_warnings():
-    warnings.filterwarnings(
-        "ignore",
-        message=(
-            r"^`langchain-community` is being sunset and is no longer actively "
-            r"maintained\. See https://github\.com/langchain-ai/"
-            r"langchain-community/issues/674 for details and migration guidance "
-            r"toward standalone integration packages\.$"
-        ),
-        category=DeprecationWarning,
-        module=r"^gpt_researcher\.scraper\.pymupdf\.pymupdf$",
-    )
-    from llm_gateway_core.api.v1 import rules_editor
-    from llm_gateway_core.api.v1.rules_editor import editor_router
+from llm_gateway_core.api.v1 import rules_editor
+from llm_gateway_core.api.v1.rules_editor import editor_router
 from llm_gateway_core.config.config_store import (
     ConfigDocument,
     ConfigFile,

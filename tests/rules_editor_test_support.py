@@ -3,25 +3,12 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
-import warnings
 
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-with warnings.catch_warnings():
-    warnings.filterwarnings(
-        "ignore",
-        message=(
-            r"^`langchain-community` is being sunset and is no longer actively "
-            r"maintained\. See https://github\.com/langchain-ai/"
-            r"langchain-community/issues/674 for details and migration guidance "
-            r"toward standalone integration packages\.$"
-        ),
-        category=DeprecationWarning,
-        module=r"^gpt_researcher\.scraper\.pymupdf\.pymupdf$",
-    )
-    from llm_gateway_core.api.v1.rules_editor import editor_router
+from llm_gateway_core.api.v1.rules_editor import editor_router
 from llm_gateway_core.config.loader import ConfigLoader
 from llm_gateway_core.middleware.auth import ROLE_MASTER
 from llm_gateway_core.middleware.runtime_snapshot import RuntimeSnapshotMiddleware
