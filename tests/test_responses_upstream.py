@@ -885,6 +885,9 @@ def test_stream_only_responses_model_streams_upstream_and_returns_chat_json():
         sent_is_streaming = make_request.await_args.args[4]
         assert sent_payload["stream"] is True
         assert sent_is_streaming is True
+        services = request.app.state.services
+        assert make_request.await_args.kwargs["stream_observation_capacity"] is services.stream_observation_capacity
+        assert make_request.await_args.kwargs["stream_event_max_bytes"] == 4096
         assert result["id"] == "resp_stream_only"
         assert result["choices"][0]["message"]["content"] == '{"ok": true}'
         assert result["usage"]["prompt_tokens"] == 10

@@ -1416,7 +1416,7 @@ class FallbackAttempt:
                     "stream_event_max_bytes": ctx.stream_event_max_bytes,
                     "stream_request_id": ctx.request_id,
                 }
-                if ctx.is_streaming
+                if ctx.is_streaming or upstream_stream_only
                 else {}
             ),
             key_switch_budget=len(key_candidates),
