@@ -101,6 +101,7 @@ from .model_behavior import (
 )
 from .responses_upstream import (
     chat_request_to_responses,
+    collect_responses_stream_to_chat,
     responses_response_to_chat,
     responses_stream_to_chat,
 )
@@ -197,6 +198,7 @@ class AttemptTarget:
     key_limits: Any
     is_anthropic_provider: bool
     is_responses_provider: bool
+    upstream_stream_only: bool
     client_expects_anthropic: bool
     client_expects_responses: bool
     tool_call_rescue_enabled: bool
@@ -846,16 +848,30 @@ class FallbackAttempt:
             return "return_error", attempt_entry
         t0 = time.monotonic()
         response_headers: dict[str, str] = {}
+        upstream_streaming = ctx.is_streaming or target.upstream_stream_only
         try:
             response_data, error_detail = await self._hooks.make_llm_request(
                 ctx.http_client,
                 target.target_url,
                 state.headers,
                 attempt_payload,
-                ctx.is_streaming,
+                upstream_streaming,
                 response_headers_sink=response_headers,
                 **target.stream_request_kwargs,
             )
+            if (
+                not ctx.is_streaming
+                and target.upstream_stream_only
+                and isinstance(response_data, StreamingResponse)
+                and error_detail is None
+            ):
+                response_data = await collect_responses_stream_to_chat(
+                    response_data,
+                    max_event_bytes=ctx.stream_event_max_bytes or STREAM_EVENT_MAX_BYTES,
+                )
+                if response_data.get("error"):
+                    error_detail = str(response_data["error"])
+                    response_data = None
         except BaseException:
             concurrency_lease.release()
             raise
@@ -889,7 +905,7 @@ class FallbackAttempt:
                 except BaseException:
                     await self._close_stream_after_postprocess_failure(response_data)
                     raise
-            else:
+            elif not target.upstream_stream_only:
                 response_data = responses_response_to_chat(response_data)
                 if response_data.get("error"):
                     error_detail = str(response_data["error"])
@@ -1348,6 +1364,11 @@ class FallbackAttempt:
         models_metadata = getattr(provider_config, "models", None)
         model_metadata = models_metadata.get(provider_model, {}) if isinstance(models_metadata, Mapping) else {}
         is_responses_provider = isinstance(model_metadata, Mapping) and model_metadata.get("api_type") == "responses"
+        upstream_stream_only = (
+            is_responses_provider
+            and isinstance(model_metadata, Mapping)
+            and model_metadata.get("stream_only") is True
+        )
         if is_anthropic_provider:
             target_url = f"{provider_base_url.rstrip('/')}/v1/messages"
         else:
@@ -1372,6 +1393,7 @@ class FallbackAttempt:
             ),
             is_anthropic_provider=is_anthropic_provider,
             is_responses_provider=is_responses_provider,
+            upstream_stream_only=upstream_stream_only,
             client_expects_anthropic=isinstance(
                 getattr(request.state, "llmgateway_original_anthropic_payload", None),
                 dict,
@@ -1585,6 +1607,8 @@ class FallbackAttempt:
                     provider_model, provider_name, exc.detail,
                 )
                 return None, error_detail, state.attempt_number
+            if target.upstream_stream_only and not ctx.is_streaming:
+                state.provider_payload_template["stream"] = True
         return None
 
     async def run(self) -> AttemptResult:

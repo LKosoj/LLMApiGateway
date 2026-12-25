@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from llm_gateway_core.chat import entrypoints as chat_entrypoints
 from llm_gateway_core.chat.responses_upstream import (
     chat_request_to_responses,
+    collect_responses_stream_to_chat,
     responses_response_to_chat,
     responses_stream_to_chat,
     responses_usage_to_chat,
@@ -742,4 +743,208 @@ def test_incomplete_response_advances_to_next_model():
             )
         assert result["choices"][0]["message"]["content"] == "ok"
         assert make_request.await_count == 2
+    run_async(scenario())
+
+
+def test_provider_schema_validates_stream_only():
+    provider = ProviderDetails(
+        baseUrl="https://x.example",
+        apikey="key",
+        models={"m": {"api_type": "responses", "stream_only": True}},
+    )
+    assert provider.models["m"]["stream_only"] is True
+    ProviderDetails(baseUrl="https://x.example", apikey="key", models={"m": {"stream_only": False}})
+    with pytest.raises(ValueError, match="stream_only"):
+        ProviderDetails(
+            baseUrl="https://x.example", apikey="key", models={"m": {"api_type": "responses", "stream_only": "yes"}}
+        )
+    with pytest.raises(ValueError, match="stream_only"):
+        ProviderDetails(baseUrl="https://x.example", apikey="key", models={"m": {"stream_only": True}})
+    with pytest.raises(ValueError, match="stream_only"):
+        ProviderDetails(
+            baseUrl="https://x.example",
+            apikey="key",
+            models={"m": {"api_type": "chat_completions", "stream_only": True}},
+        )
+
+
+def test_collect_responses_stream_to_chat_completes_and_closes():
+    async def scenario():
+        closed = False
+
+        async def chunks():
+            try:
+                yield _event("response.created", {"type": "response.created", "response": {"id": "resp_1"}})
+                yield _event("response.output_text.delta", {"type": "response.output_text.delta", "delta": "hi"})
+                yield _event(
+                    "response.completed",
+                    {
+                        "type": "response.completed",
+                        "response": {
+                            "id": "resp_1",
+                            "model": "gpt-6.3-astra",
+                            "status": "completed",
+                            "output": [{"type": "message", "content": [{"type": "output_text", "text": "hi"}]}],
+                            "usage": {"input_tokens": 3, "output_tokens": 2},
+                        },
+                    },
+                )
+            finally:
+                nonlocal closed
+                closed = True
+
+        result = await collect_responses_stream_to_chat(StreamingResponse(chunks(), media_type="text/event-stream"))
+        assert closed is True
+        assert result["id"] == "resp_1"
+        assert result["choices"][0]["message"]["content"] == "hi"
+        assert result["usage"]["prompt_tokens"] == 3
+        assert result["usage"]["completion_tokens"] == 2
+
+    run_async(scenario())
+
+
+def test_collect_responses_stream_to_chat_handles_failure_and_premature_end():
+    async def scenario():
+        async def failed_chunks():
+            yield _event(
+                "response.failed",
+                {"type": "response.failed", "response": {"error": {"message": "upstream boom"}}},
+            )
+
+        failed = await collect_responses_stream_to_chat(StreamingResponse(failed_chunks()))
+        assert failed["error"]["message"] == "upstream boom"
+
+        async def truncated_chunks():
+            yield _event("response.created", {"type": "response.created", "response": {"id": "resp_2"}})
+
+        truncated = await collect_responses_stream_to_chat(StreamingResponse(truncated_chunks()))
+        assert "ended before completion" in truncated["error"]["message"]
+
+    run_async(scenario())
+
+
+def test_stream_only_responses_model_streams_upstream_and_returns_chat_json():
+    async def scenario():
+        request = _request()
+        providers = {
+            "p": ProviderDetails(
+                baseUrl="https://provider.example/v1",
+                apikey="key",
+                models={"responses-model": {"api_type": "responses", "stream_only": True}},
+            )
+        }
+        request.state.runtime_snapshot = SimpleNamespace(
+            config_loader=SimpleNamespace(
+                providers_config=providers,
+                model_rules={},
+                fallback_rules={
+                    "gateway": {
+                        "fallback_models": [{"provider": "p", "model": "responses-model"}],
+                        "rotate_models": False,
+                    }
+                },
+            ),
+            proxy_http_clients={},
+            cost_rate_registry={},
+        )
+        request.app.state.services = SimpleNamespace(
+            http_client=object(),
+            active_requests_registry=ActiveRequestsRegistry(),
+            fallback_events_db=Mock(),
+            upstream_routing_state=UpstreamRoutingState(),
+            upstream_latency_stats=UpstreamLatencyStats(),
+            stream_observation_capacity=StreamObservationCapacity(max_items=8, max_bytes=65536),
+            stream_event_max_bytes=4096,
+        )
+
+        async def sse_chunks():
+            yield _event(
+                "response.completed",
+                {
+                    "type": "response.completed",
+                    "response": {
+                        "id": "resp_stream_only",
+                        "model": "responses-model",
+                        "status": "completed",
+                        "output": [{"type": "message", "content": [{"type": "output_text", "text": '{"ok": true}'}]}],
+                        "usage": {"input_tokens": 10, "output_tokens": 5},
+                    },
+                },
+            )
+
+        make_request = AsyncMock(return_value=(StreamingResponse(sse_chunks(), media_type="text/event-stream"), None))
+        with patch("llm_gateway_core.chat.entrypoints.make_llm_request", new=make_request):
+            result = await chat_entrypoints._dispatch_chat_request(
+                request,
+                {"model": "gateway", "stream": False, "messages": [{"role": "user", "content": "hi"}]},
+                enforce_model_access=False,
+            )
+
+        make_request.assert_awaited_once()
+        sent_payload = make_request.await_args.args[3]
+        sent_is_streaming = make_request.await_args.args[4]
+        assert sent_payload["stream"] is True
+        assert sent_is_streaming is True
+        assert result["id"] == "resp_stream_only"
+        assert result["choices"][0]["message"]["content"] == '{"ok": true}'
+        assert result["usage"]["prompt_tokens"] == 10
+        assert result["usage"]["completion_tokens"] == 5
+
+    run_async(scenario())
+
+
+def test_stream_only_responses_error_advances_to_next_model():
+    async def scenario():
+        request = _request()
+        providers = {
+            "p": ProviderDetails(
+                baseUrl="https://provider.example/v1",
+                apikey="key",
+                models={"responses-model": {"api_type": "responses", "stream_only": True}},
+            )
+        }
+        request.state.runtime_snapshot = SimpleNamespace(
+            config_loader=SimpleNamespace(
+                providers_config=providers,
+                model_rules={},
+                fallback_rules={
+                    "gateway": {
+                        "fallback_models": [
+                            {"provider": "p", "model": "responses-model"},
+                            {"provider": "p", "model": "chat-model"},
+                        ],
+                        "rotate_models": False,
+                    }
+                },
+            ),
+            proxy_http_clients={},
+            cost_rate_registry={},
+        )
+        request.app.state.services = SimpleNamespace(
+            http_client=object(),
+            active_requests_registry=ActiveRequestsRegistry(),
+            fallback_events_db=Mock(),
+            upstream_routing_state=UpstreamRoutingState(),
+            upstream_latency_stats=UpstreamLatencyStats(),
+            stream_observation_capacity=StreamObservationCapacity(max_items=8, max_bytes=65536),
+            stream_event_max_bytes=4096,
+        )
+
+        async def error_chunks():
+            yield _event("error", {"type": "error", "error": {"message": "bad stream"}})
+
+        good = {"choices": [{"message": {"role": "assistant", "content": "fallback ok"}, "finish_reason": "stop"}]}
+        make_request = AsyncMock(
+            side_effect=[(StreamingResponse(error_chunks(), media_type="text/event-stream"), None), (good, None)]
+        )
+        with patch("llm_gateway_core.chat.entrypoints.make_llm_request", new=make_request):
+            result = await chat_entrypoints._dispatch_chat_request(
+                request,
+                {"model": "gateway", "stream": False, "messages": [{"role": "user", "content": "hi"}]},
+                enforce_model_access=False,
+            )
+
+        assert result["choices"][0]["message"]["content"] == "fallback ok"
+        assert make_request.await_count == 2
+
     run_async(scenario())

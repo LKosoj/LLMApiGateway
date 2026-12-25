@@ -259,6 +259,11 @@ class ProviderDetails(BaseModel):
                         raise ValueError(f"Model '{model}' api_type must be chat_completions or responses.")
                     if self.type != "openai":
                         raise ValueError(f"Model '{model}' api_type requires an openai provider.")
+                if isinstance(metadata, Mapping) and "stream_only" in metadata:
+                    if not isinstance(metadata["stream_only"], bool):
+                        raise ValueError(f"Model '{model}' stream_only must be a boolean.")
+                    if metadata["stream_only"] and metadata.get("api_type") != "responses":
+                        raise ValueError(f"Model '{model}' stream_only requires api_type='responses'.")
         return self
 
     @model_validator(mode="after")

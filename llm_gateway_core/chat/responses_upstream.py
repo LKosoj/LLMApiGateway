@@ -5,11 +5,12 @@ import json
 import time
 from uuid import uuid4
 
+import httpx
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
 from ..services.request_handler import replace_streaming_response_body
-from ..services.stream_observation import STREAM_EVENT_MAX_BYTES, SSEFramer, parse_sse_json
+from ..services.stream_observation import STREAM_EVENT_MAX_BYTES, SSEEventTooLarge, SSEFramer, parse_sse_json
 from .sanitizers import (
     StreamCitationFilter,
     StreamToolArgumentsCitationFilter,
@@ -418,3 +419,59 @@ def responses_stream_to_chat(
                 await close()
 
     return replace_streaming_response_body(response, generate())
+
+
+async def collect_responses_stream_to_chat(
+    response: StreamingResponse,
+    *,
+    max_event_bytes: int = STREAM_EVENT_MAX_BYTES,
+) -> dict:
+    """Consume a Responses API SSE stream and return a single chat-completion dict."""
+    source = response.body_iterator
+    framer = SSEFramer(max_event_bytes=max_event_bytes)
+
+    def handle_event(event) -> dict | None:
+        if event.done:
+            return None
+        data = parse_sse_json(event)
+        if not isinstance(data, dict):
+            return None
+        kind = data.get("type", event.event)
+        if kind in {"response.completed", "response.incomplete"}:
+            response_obj = data.get("response")
+            if not isinstance(response_obj, dict):
+                return {"error": {"message": "Responses upstream completed without response payload."}}
+            return responses_response_to_chat(response_obj)
+        if kind in {"error", "response.failed"}:
+            response_obj = data.get("response")
+            error = (
+                data.get("error")
+                or (response_obj.get("error") if isinstance(response_obj, dict) else None)
+                or {"message": data.get("message", "Responses upstream failed.")}
+            )
+            return {"error": error}
+        return None
+
+    try:
+        async for chunk in source:
+            raw = chunk.encode() if isinstance(chunk, str) else bytes(chunk)
+            for event in framer.feed(raw).events:
+                result = handle_event(event)
+                if result is not None:
+                    return result
+        for event in framer.finish().events:
+            result = handle_event(event)
+            if result is not None:
+                return result
+        return {"error": {"message": "Responses upstream stream ended before completion."}}
+    except (SSEEventTooLarge, httpx.HTTPError, OSError, TimeoutError) as exc:
+        return {"error": {"message": f"Responses upstream stream failed: {exc}"}}
+    finally:
+        framer.abort()
+        close_response = getattr(response, "aclose", None)
+        if close_response is not None:
+            await close_response()
+        else:
+            close_iterator = getattr(source, "aclose", None)
+            if close_iterator is not None:
+                await close_iterator()
