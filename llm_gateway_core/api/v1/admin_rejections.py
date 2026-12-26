@@ -84,13 +84,13 @@ async def list_permanent_ip_blocks(request: Request) -> dict[str, Any]:
 
 
 @admin_rejections_router.delete("/admin/ip-blocks/{ip}")
-async def release_permanent_ip_block(request: Request, ip: str) -> dict[str, str]:
+async def release_ip_block(request: Request, ip: str) -> dict[str, str]:
     _require_master(request)
     try:
         ip_address(ip)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail="Invalid IP address") from exc
     guard = _capture_app_services(request).ip_block_guard
-    if guard is None or not await asyncio.to_thread(guard.unblock_permanent_ip, ip):
-        raise HTTPException(status_code=404, detail="Permanent IP block not found")
+    if guard is None or not await asyncio.to_thread(guard.unblock_ip, ip):
+        raise HTTPException(status_code=404, detail="IP block not found")
     return {"client_ip": ip, "status": "unblocked"}

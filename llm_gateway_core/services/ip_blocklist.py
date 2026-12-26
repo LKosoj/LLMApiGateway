@@ -212,3 +212,21 @@ class IpBlockGuard:
                 self._by_ip.pop(ip, None)
         logger.info("Permanent IP block released by administrator: %s", ip)
         return True
+
+    def unblock_ip(self, ip: str) -> bool:
+        """Release a permanent and/or active temporary block for *ip*."""
+        if not ip:
+            return False
+        released_permanent = self.unblock_permanent_ip(ip)
+        released_temporary = False
+        now = self._time()
+        with self._lock:
+            state = self._by_ip.get(ip)
+            if state is not None and state.blocked_until > now:
+                self._by_ip.pop(ip, None)
+                released_temporary = True
+            elif state is not None and state.blocked_until > 0.0:
+                self._by_ip.pop(ip, None)
+        if released_temporary:
+            logger.info("Temporary IP block released by administrator: %s", ip)
+        return released_permanent or released_temporary

@@ -140,6 +140,31 @@ class IpBlockGuardTests(unittest.TestCase):
         guard.register_failure("10.0.0.5")
         self.assertEqual(set(guard._by_ip.keys()), {"10.0.0.5"})
 
+    def test_unblock_ip_releases_active_temporary_block_only(self):
+        clock = _FakeClock()
+        guard = IpBlockGuard(max_failures=2, block_seconds=600.0, time_func=clock)
+        ip = "10.0.0.6"
+
+        # Unknown IP and IP with failures below threshold are not considered blocked.
+        self.assertFalse(guard.unblock_ip(""))
+        self.assertFalse(guard.unblock_ip(ip))
+        guard.register_failure(ip)
+        self.assertFalse(guard.unblock_ip(ip))
+
+        # Trigger active temporary block and release it.
+        self.assertEqual(guard.register_failure(ip), 600)
+        self.assertEqual(guard.check_blocked(ip), 600)
+        self.assertTrue(guard.unblock_ip(ip))
+        self.assertIsNone(guard.check_blocked(ip))
+        self.assertFalse(guard.unblock_ip(ip))
+
+        # Expired temporary block is not reported as unblocked.
+        guard.register_failure(ip)
+        self.assertEqual(guard.register_failure(ip), 600)
+        clock.tick(601.0)
+        self.assertFalse(guard.unblock_ip(ip))
+        self.assertIsNone(guard.check_blocked(ip))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -140,6 +140,25 @@ def test_admin_lists_and_releases_block_with_immediate_access_restored(db):
             assert client.get("/v1/models", headers=headers).status_code == 200
 
 
+def test_admin_delete_also_releases_temporary_ip_block(db):
+    ip = "198.51.100.10"
+    guard = IpBlockGuard(max_failures=2, block_seconds=600.0, rejections_db=db)
+    guard.register_failure(ip)
+    assert guard.register_failure(ip) == 600
+    app = build_app(db, guard)
+    headers = {"Authorization": "Bearer master-test"}
+    with patch("llm_gateway_core.middleware.auth.settings.gateway_api_key", "master-test"):
+        with TestClient(app, client=(ip, 50000)) as blocked_client:
+            assert blocked_client.get("/v1/models", headers=headers).status_code == 429
+        with TestClient(app) as admin_client:
+            response = admin_client.delete(f"/v1/admin/ip-blocks/{ip}", headers=headers)
+            assert response.status_code == 200
+            assert response.json() == {"client_ip": ip, "status": "unblocked"}
+            assert admin_client.delete(f"/v1/admin/ip-blocks/{ip}", headers=headers).status_code == 404
+        with TestClient(app, client=(ip, 50000)) as unblocked_client:
+            assert unblocked_client.get("/v1/models", headers=headers).status_code == 200
+
+
 def test_block_management_requires_master_role(db):
     app = build_app(db, block_ip(db, "198.51.100.9"))
     with patch("llm_gateway_core.middleware.auth._authenticate_request", new_callable=AsyncMock) as auth:
