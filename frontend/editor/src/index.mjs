@@ -116,6 +116,12 @@ function startEditor(ctx) {
         ctx.refreshAudioDiarizationsEmptyState();
         ctx.refreshAudioSpeakerDropdowns();
     });
+    ctx.elements.addVoiceConversionButton.addEventListener('click', () => {
+        const card = ctx.buildVoiceConversionCard({});
+        card.classList.remove('collapsed');
+        ctx.elements.voiceConversionsList.appendChild(card);
+        ctx.refreshVoiceConversionsEmptyState();
+    });
     ctx.elements.addAudioSpeakerTranscriptionButton.addEventListener('click', () => {
         const speakerCard = ctx.buildAudioSpeakerTranscriptionCard({});
         speakerCard.classList.remove('collapsed');

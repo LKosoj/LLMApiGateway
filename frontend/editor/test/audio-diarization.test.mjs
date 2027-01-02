@@ -76,6 +76,33 @@ test('payload round trip keeps audio_diarizations and audio_speaker_transcriptio
     assert.deepEqual(ctx.state.audioSpeakerTranscriptionRules, audio_speaker_transcriptions);
 });
 
+test('Audio saves the MioCodec card and preserves unrelated video routes', () => {
+    const ctx = buildCtx();
+    const route = fakeNode({
+        '.provider-select': {value: 'studio'},
+        '.model-input': {value: 'miocodec-v2'},
+        '.target-path-input': {value: ''},
+        '.custom-body-params-input': {value: ''},
+        '.custom-headers-input': {value: ''},
+    });
+    const card = fakeNode({
+        '.gateway-model-input': {value: 'llmgateway/miocodec-v2'},
+        '.fallback-list > .fallback-row': [route],
+    });
+    ctx.elements = {
+        audioSpeechList: fakeNode({}), audioTranscriptionsList: fakeNode({}),
+        audioDiarizationsList: fakeNode({}), audioSpeakerTranscriptionsList: fakeNode({}),
+        voiceConversionsList: fakeNode({'.rule-card': [card]}),
+    };
+    const videos_generations = [{gateway_model_name: 'llmgateway/ai-minimax-h3'}];
+    const saved = ctx.getAudioPayloadForSave({videos_generations});
+    assert.deepEqual(saved.videos_generations, videos_generations);
+    assert.equal(saved.audio_voice_conversions[0].gateway_model_name, 'llmgateway/miocodec-v2');
+    assert.equal(saved.audio_voice_conversions[0].routes[0].target_path, '/audio/voice-conversions');
+    ctx.elements.voiceConversionsList = fakeNode({});
+    assert.deepEqual(ctx.getAudioPayloadForSave(saved).audio_voice_conversions, []);
+});
+
 test('speaker transcription card saves only gateway, transcription and diarization models', () => {
     const ctx = buildCtx();
     const card = fakeNode({

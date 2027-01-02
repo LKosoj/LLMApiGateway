@@ -279,6 +279,17 @@
                         No diarization routes yet. Add the first diarization model to begin.
                     </div>
                 </div>
+                <div class="rules-builder" id="voice-conversion-routes">
+                    <div class="rules-toolbar">
+                        <div class="rules-toolbar-copy">
+                            <strong data-i18n="editor:sections.voiceConversion.title">Voice conversion</strong>
+                            <span data-i18n="editor:sections.voiceConversion.description">Configure routes for /v1/audio/voice-conversions.</span>
+                        </div>
+                        <button id="addVoiceConversionButton" type="button" class="secondary-button" data-i18n="editor:actions.addVoiceConversion">Add voice conversion model</button>
+                    </div>
+                    <div id="voiceConversionsList" class="rules-list"></div>
+                    <div id="voiceConversionsEmptyState" class="rules-empty-state" hidden data-i18n="editor:sections.voiceConversion.empty">No voice conversion routes yet.</div>
+                </div>
                 <div class="rules-builder">
                     <div class="rules-toolbar">
                         <div class="rules-toolbar-copy">

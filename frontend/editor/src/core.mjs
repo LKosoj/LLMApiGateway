@@ -9,7 +9,7 @@ const opaqueFields = new Set([
 const safeFields = new Set(`
     aliases prefixes excluded_models upstream_model_pools rules providers embeddings decisions rerank
     images_generations images_edits videos_generations audio_transcriptions audio_speech
-    audio_diarizations audio_speaker_transcriptions pdf_conversions web_search web_read web_research
+    audio_diarizations audio_voice_conversions audio_speaker_transcriptions pdf_conversions web_search web_read web_research
     web_deep_research fusion router routes fallback_models context_overflow_fallback gateway_model_name
     name baseUrl apikey type proxy usage_cost_currency usage_cost_units_per_usd
     switch_on_leading_ideograph prompt_cache circuit_breaker routing upstream_key_pools upstream_limits
@@ -119,7 +119,7 @@ export function summarizeSafeValues(before, after, translate) {
 export function summarizeAffectedModels(before, after) {
     const result = {added: [], changed: [], removed: []};
     const sections = ['rules', 'embeddings', 'decisions', 'rerank', 'images_generations', 'images_edits',
-        'videos_generations', 'audio_transcriptions', 'audio_speech', 'audio_diarizations',
+        'videos_generations', 'audio_transcriptions', 'audio_speech', 'audio_diarizations', 'audio_voice_conversions',
         'audio_speaker_transcriptions', 'pdf_conversions', 'web_search', 'web_read', 'web_research', 'web_deep_research'];
     for (const section of sections) {
         const index = payload => new Map((Array.isArray(payload?.[section]) ? payload[section] : [])
@@ -336,6 +336,9 @@ const modelRulesRawInput = document.getElementById('modelRulesRawInput');
         addAudioDiarizationButton,
         audioDiarizationsList,
         audioDiarizationsEmptyState,
+        addVoiceConversionButton: document.getElementById('addVoiceConversionButton'),
+        voiceConversionsList: document.getElementById('voiceConversionsList'),
+        voiceConversionsEmptyState: document.getElementById('voiceConversionsEmptyState'),
         addAudioSpeakerTranscriptionButton,
         audioSpeakerTranscriptionsList,
         audioSpeakerTranscriptionsEmptyState,
@@ -1246,7 +1249,7 @@ export function registerCore(ctx) {
                         return !summaryValueFields.has(field) && field !== 'cost_calculator'
                             && !(kind === 'changed' && Array.isArray(before[path]) && Array.isArray(after[path])
                                 && before[path].every(item => item?.gateway_model_name) && after[path].every(item => item?.gateway_model_name))
-                            && !/^(?:rules|embeddings|decisions|rerank|images_generations|images_edits|videos_generations|audio_transcriptions|audio_speech|audio_diarizations|audio_speaker_transcriptions|pdf_conversions|web_search|web_read|web_research|web_deep_research)\[\d+\]$/.test(path);
+                            && !/^(?:rules|embeddings|decisions|rerank|images_generations|images_edits|videos_generations|audio_transcriptions|audio_speech|audio_diarizations|audio_voice_conversions|audio_speaker_transcriptions|pdf_conversions|web_search|web_read|web_research|web_deep_research)\[\d+\]$/.test(path);
                     });
                 }
                 const details = summarizeSafeValues(before, after, key => gatewayI18n.t(key));

@@ -53,6 +53,7 @@
     "addSpeechModel": "Добавить модель синтеза",
     "addAudioModel": "Добавить аудиомодель",
     "addDiarizationModel": "Добавить модель диаризации",
+    "addVoiceConversion": "Добавить модель замены голоса",
     "addSpeakerTranscriptionModel": "Добавить модель транскрипции по спикерам",
     "addSearchService": "Добавить сервис поиска",
     "addReadService": "Добавить сервис чтения",
@@ -168,6 +169,11 @@
       "title": "Диаризация (кто когда говорил)",
       "description": "Настройте маршруты /v1/audio/diarize (кто когда говорил).",
       "empty": "Маршрутов диаризации пока нет. Добавьте первую модель."
+    },
+    "voiceConversion": {
+      "title": "Замена голоса",
+      "description": "Настройте маршруты для /v1/audio/voice-conversions.",
+      "empty": "Маршрутов замены голоса пока нет."
     },
     "audioSpeakerTranscriptions": {
       "title": "Транскрипция по спикерам",

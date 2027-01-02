@@ -51,6 +51,7 @@ export function createEditorState() {
         audioSpeechRules: [],
         audioTranscriptionRules: [],
         audioDiarizationRules: [],
+        voiceConversionRules: [],
         audioSpeakerTranscriptionRules: [],
         pdfConversionRules: [],
         webSearchRules: [],

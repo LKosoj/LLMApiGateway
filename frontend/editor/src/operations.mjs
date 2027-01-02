@@ -1408,11 +1408,16 @@ export function registerOperations(ctx) {
         const audio_diarizations = Array.from(ctx.elements.audioDiarizationsList.querySelectorAll('.rule-card')).map(
             normalizeAudioDiarizationCardForSave
         );
+        const audio_voice_conversions = Array.from(ctx.elements.voiceConversionsList.querySelectorAll('.rule-card')).map(
+            card => normalizeAudioModelCard(card, 'voice conversion', row => normalizeAudioRouteForSave(row, {
+                routeLabel: 'voice conversion', defaultTargetPath: '/audio/voice-conversions',
+            }))
+        );
         const audio_speaker_transcriptions = Array.from(
             ctx.elements.audioSpeakerTranscriptionsList.querySelectorAll('.rule-card')
         ).map(normalizeAudioSpeakerTranscriptionCardForSave);
         return buildOperationRoutesPayload(
-            { audio_speech, audio_transcriptions, audio_diarizations, audio_speaker_transcriptions },
+            { audio_speech, audio_transcriptions, audio_diarizations, audio_voice_conversions, audio_speaker_transcriptions },
             basePayload
         );
     }
@@ -1540,20 +1545,24 @@ export function registerOperations(ctx) {
     }
 
     function normalizeAudioDiarizationCardForSave(ruleCard) {
+        return normalizeAudioModelCard(ruleCard, 'diarization', normalizeAudioDiarizationRouteForSave);
+    }
+
+    function normalizeAudioModelCard(ruleCard, label, normalizeRoute) {
         const gatewayModelInput = ruleCard.querySelector('.gateway-model-input');
         const routeRows = Array.from(ruleCard.querySelectorAll('.fallback-list > .fallback-row'));
 
         const gatewayModelName = gatewayModelInput.value.trim();
         if (!gatewayModelName) {
-            throw new Error('Each audio diarization model rule must have a gateway model name.');
+            throw new Error(`Each audio ${label} model rule must have a gateway model name.`);
         }
         if (routeRows.length === 0) {
-            throw new Error(`Audio diarization model '${gatewayModelName}' must contain at least one route.`);
+            throw new Error(`Audio ${label} model '${gatewayModelName}' must contain at least one route.`);
         }
 
         return ctx.applyOperationCostCalculator({
             gateway_model_name: gatewayModelName,
-            routes: routeRows.map(normalizeAudioDiarizationRouteForSave),
+            routes: routeRows.map(normalizeRoute),
         }, ruleCard);
     }
 
@@ -1601,6 +1610,10 @@ export function registerOperations(ctx) {
                     await renderAudioSpeech(payload.audio_speech || []);
                     await renderAudioTranscriptions(payload.audio_transcriptions || []);
                     await renderAudioDiarizations(payload.audio_diarizations || []);
+                    ctx.elements.voiceConversionsList.replaceChildren(
+                        ...(payload.audio_voice_conversions || []).map(buildVoiceConversionCard)
+                    );
+                    refreshVoiceConversionsEmptyState();
                     await renderAudioSpeakerTranscriptions(payload.audio_speaker_transcriptions || []);
                 }
             );
@@ -1706,6 +1719,26 @@ export function registerOperations(ctx) {
             addRouteButtonText: 'Add Route',
             refreshEmptyState: ctx.refreshAudioDiarizationsEmptyState,
             buildRouteRow: buildAudioDiarizationRouteRow,
+        });
+    }
+
+    function refreshVoiceConversionsEmptyState() {
+        ctx.elements.voiceConversionsEmptyState.hidden = ctx.elements.voiceConversionsList.children.length !== 0;
+    }
+
+    function buildVoiceConversionCard(initialData) {
+        return buildAudioCard(initialData, {
+            gatewayPlaceholder: 'llmgateway/miocodec-v2',
+            addRouteButtonText: 'Add Route',
+            refreshEmptyState: refreshVoiceConversionsEmptyState,
+            buildRouteRow: route => buildAudioRouteRow(route, {
+                defaultTargetPath: '/audio/voice-conversions',
+                includeRequestFormat: false,
+                includeVoicesTargetPath: false,
+                dataListPrefix: 'voice-conversion-models-list',
+                removeButtonText: 'Remove Route',
+                customBodyPlaceholder: '{}',
+            }),
         });
     }
 
@@ -2530,6 +2563,8 @@ export function registerOperations(ctx) {
         buildAudioSpeechCard,
         buildAudioTranscriptionCard,
         buildAudioDiarizationCard,
+        buildVoiceConversionCard,
+        refreshVoiceConversionsEmptyState,
         buildAudioSpeakerTranscriptionCard,
         buildAudioCard,
         buildAudioSpeechRouteRow,

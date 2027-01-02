@@ -53,6 +53,7 @@
     "addSpeechModel": "Add Speech Model",
     "addAudioModel": "Add Audio Model",
     "addDiarizationModel": "Add Diarization Model",
+    "addVoiceConversion": "Add voice conversion model",
     "addSpeakerTranscriptionModel": "Add Speaker Transcription Model",
     "addSearchService": "Add Search Service",
     "addReadService": "Add Read Service",
@@ -168,6 +169,11 @@
       "title": "Audio Diarization Routes",
       "description": "Configure routes for /v1/audio/diarize (who spoke when).",
       "empty": "No diarization routes yet. Add the first diarization model to begin."
+    },
+    "voiceConversion": {
+      "title": "Voice conversion",
+      "description": "Configure routes for /v1/audio/voice-conversions.",
+      "empty": "No voice conversion routes yet."
     },
     "audioSpeakerTranscriptions": {
       "title": "Speaker Transcriptions",
