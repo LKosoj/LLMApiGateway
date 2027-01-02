@@ -1088,6 +1088,12 @@ class AudioTranscriptionModelConfig(BaseModel):
         return updated_data
 
 
+class AudioVoiceConversionModelConfig(BaseModel):
+    gateway_model_name: str
+    cost_calculator: OperationCostCalculatorConfig | None = None
+    routes: List[OperationRoute]
+
+
 class AudioDiarizationModelConfig(BaseModel):
     gateway_model_name: str
     cost_calculator: OperationCostCalculatorConfig | None = None
@@ -1202,6 +1208,7 @@ class _ModelsOperationConfigSections(BaseModel):
     audio_speech: List[AudioSpeechModelConfig] = Field(default_factory=list)
     audio_transcriptions: List[AudioTranscriptionModelConfig] = Field(default_factory=list)
     audio_diarizations: List[AudioDiarizationModelConfig] = Field(default_factory=list)
+    audio_voice_conversions: List[AudioVoiceConversionModelConfig] = Field(default_factory=list)
     audio_speaker_transcriptions: List[AudioSpeakerTranscriptionModelConfig] = Field(default_factory=list)
     web_search: List[WebSearchModelConfig] = Field(default_factory=list)
     web_read: List[WebReadModelConfig] = Field(default_factory=list)
@@ -1246,6 +1253,10 @@ class ModelsOperationConfig(RootModel[_ModelsOperationConfigSections]):
     @property
     def audio_diarizations(self) -> List[AudioDiarizationModelConfig]:
         return self.root.audio_diarizations
+
+    @property
+    def audio_voice_conversions(self) -> List[AudioVoiceConversionModelConfig]:
+        return self.root.audio_voice_conversions
 
     @property
     def audio_speaker_transcriptions(self) -> List[AudioSpeakerTranscriptionModelConfig]:

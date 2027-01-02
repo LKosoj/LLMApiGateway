@@ -74,7 +74,7 @@ def test_docs_catalogs_and_html_cover_page_prose() -> None:
     assert required <= _leaf_keys(english)
 
     html = (ROOT / "static/gateway-docs.html").read_text(encoding="utf-8")
-    assert html.count("data-docs-api-base") == 16
+    assert html.count("data-docs-api-base") == 17
     assert html.count('data-i18n="docs:') >= 120
     assert 'data-i18n="docs:page.heading"' in html
     assert 'data-i18n-aria-label="docs:tabs.ariaLabel"' in html
@@ -122,6 +122,11 @@ def test_docs_preserve_technical_examples_and_separate_raw_errors() -> None:
     # Keep the original examples unchanged; new sections have their own tests.
     html = re.sub(r'<section id="decisions".*?</section>', "", html, flags=re.DOTALL)
     html = re.sub(r'<article class="service-card" id="neuraldeep-music-docs".*?</article>', "", html, flags=re.DOTALL)
+    voice = re.search(r'<article class="service-card" id="miocodec-v2".*?</article>', html, re.DOTALL)
+    assert voice
+    for token in ("/v1/audio/voice-conversions", "model=llmgateway/miocodec-v2", "source=@speech.mp3", "reference=@voice.wav", "audio/mpeg", "converted.mp3"):
+        assert token in voice.group()
+    html = html.replace(voice.group(), "")
     blocks = re.findall(
         r'<pre tabindex="0"><code>(.*?)</code></pre>',
         html,
@@ -132,8 +137,12 @@ def test_docs_preserve_technical_examples_and_separate_raw_errors() -> None:
     assert len(jina_blocks) == 2
     assert 'Accept: application/json' in jina_blocks[0]
     blocks = [block for block in blocks if "/jina/" not in block]
-    assert len(blocks) == 8
     assert html.count('<pre tabindex="0"><code>') == len(blocks) + len(jina_blocks)
+    upscaler, = [block for block in blocks if 'llmgateway/ai-upscaler' in block]
+    for token in ('data-docs-api-base></span>/videos', '"video_url"', '"resolution": "4k"'):
+        assert token in upscaler
+    blocks.remove(upscaler)
+    assert len(blocks) == 8
     assert (
         sha256("\n\0\n".join(blocks).encode()).hexdigest()
         == "d5502763ab60f44bd5824950b9f72b1dbb0d3911d3c2dd814af74552e121a561"

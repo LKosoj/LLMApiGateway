@@ -41,6 +41,7 @@ CAPABILITY_ORDER = (
     "audio_speech",
     "audio_transcription",
     "audio_diarization",
+    "audio_voice_conversion",
     "pdf_conversion",
     "web_search",
     "web_read",
@@ -57,6 +58,7 @@ MODEL_TYPE_BY_CAPABILITY = {
     "audio_speech": "audio",
     "audio_transcription": "audio",
     "audio_diarization": "audio",
+    "audio_voice_conversion": "audio",
     "pdf_conversion": "document",
     "web_search": "web",
     "web_read": "web",
@@ -73,6 +75,7 @@ INPUT_MODALITIES_BY_CAPABILITY = {
     "audio_speech": ("text",),
     "audio_transcription": ("audio",),
     "audio_diarization": ("audio",),
+    "audio_voice_conversion": ("audio",),
     "pdf_conversion": ("document",),
     "web_search": ("text",),
     "web_read": ("text",),
@@ -89,6 +92,7 @@ OUTPUT_MODALITIES_BY_CAPABILITY = {
     "audio_speech": ("audio",),
     "audio_transcription": ("text",),
     "audio_diarization": ("text",),
+    "audio_voice_conversion": ("audio",),
     "pdf_conversion": ("document",),
     "web_search": ("text",),
     "web_read": ("text",),
@@ -282,6 +286,9 @@ def _add_gateway_operation_models(gateway_models: dict, operation_rules: dict) -
 
     for model_name in operation_rules.get("audio_diarizations", {}).keys():
         _add_capability(gateway_models, model_name, "audio_diarization")
+
+    for model_name in operation_rules.get("audio_voice_conversions", {}).keys():
+        _add_capability(gateway_models, model_name, "audio_voice_conversion")
 
     for model_name in operation_rules.get("pdf_conversions", {}).keys():
         _add_capability(gateway_models, model_name, "pdf_conversion")

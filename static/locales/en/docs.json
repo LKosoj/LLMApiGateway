@@ -55,6 +55,10 @@
         "hint": "Service models for /v1/web/search.",
         "title": "Web search"
       },
+      "audioVoiceConversion": {
+        "hint": "Convert speech to a reference voice via /v1/audio/voice-conversions.",
+        "title": "Voice conversion"
+      },
       "audioDiarization": {
         "hint": "Speaker diarization models for /v1/audio/diarize.",
         "title": "Diarization"
@@ -147,6 +151,11 @@
       "text031": "JSON with a list of",
       "text032": "segments, or RTTM text.",
       "inputTurns": ". Each turn needs a non-empty text; voice and instructions are optional. The gateway forwards the list unchanged (for example, for fish-audio/drama-3).",
+      "miocodec": {
+        "intro": "MioCodec v2 changes the voice in a speech recording using a reference clip. Only use your own voice or a sample you have permission to use.",
+        "inputs": "source: original speech (1–60 s); reference: clean target voice (2–15 s). Both files are required. Each may be MP3 or 16/24/32-bit PCM WAV, 8–48 kHz, mono or stereo. You can mix formats. Maximum request size: 24 MiB.",
+        "output": "Response: MP3 (audio/mpeg), 44.1 kHz, mono, 192 kbps. The optional output_format parameter only accepts mp3."
+      },
       "music": {
         "heading": "NeuralDeep music generation",
         "intro": "POST /v1/audio/speech with model=llmgateway/music uses Google Lyria 3 Pro. The gateway creates a task, polls every 3 seconds and returns the completed audio file. The wait is limited to 360 seconds (HTTP 504); failed generation returns HTTP 502. Once a task ID is received, it is never submitted again. If a backup route is configured, these errors trigger switching to it.",

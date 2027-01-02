@@ -422,6 +422,20 @@ print(response.choices[0].message.content)</code></pre>
                 <h2><span data-i18n="docs:sections.audio.heading">Audio</span></h2>
             </div>
             <div class="service-grid">
+                <article class="service-card" id="miocodec-v2">
+                    <h3>POST /v1/audio/voice-conversions</h3>
+                    <p data-i18n="docs:sections.audio.miocodec.intro">MioCodec v2 заменяет тембр речи по образцу другого голоса. Используйте свой голос или образец с разрешения говорящего.</p>
+                    <p><code>multipart/form-data</code> · <code>model=llmgateway/miocodec-v2</code></p>
+                    <ul>
+                        <li data-i18n="docs:sections.audio.miocodec.inputs">source — исходная речь (1–60 с); reference — чистый образец целевого голоса (2–15 с). Оба файла обязательны. Каждый может быть MP3 или WAV PCM 16/24/32 бит, 8–48 кГц, моно или стерео. Форматы можно смешивать. Весь запрос — до 24 МиБ.</li>
+                        <li data-i18n="docs:sections.audio.miocodec.output">Ответ — MP3 (audio/mpeg), 44,1 кГц, моно, 192 кбит/с. Параметр output_format необязателен, допустимо только mp3.</li>
+                    </ul>
+                    <pre tabindex="0"><code>curl --fail-with-body "$GATEWAY_URL/v1/audio/voice-conversions" \
+  -H "Authorization: Bearer $GATEWAY_API_KEY" \
+  -F 'model=llmgateway/miocodec-v2' \
+  -F 'source=@speech.mp3' -F 'reference=@voice.wav' \
+  --output converted.mp3</code></pre>
+                </article>
                 <article class="service-card">
                     <h3>POST /v1/audio/speech</h3>
                     <table class="params-table param-details">

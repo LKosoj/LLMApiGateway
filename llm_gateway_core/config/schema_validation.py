@@ -160,6 +160,7 @@ def empty_operation_rules() -> Dict[str, Dict[str, Any]]:
         "audio_speech": {},
         "audio_transcriptions": {},
         "audio_diarizations": {},
+        "audio_voice_conversions": {},
         "audio_speaker_transcriptions": {},
         "videos_generations": {},
         "web_search": {},

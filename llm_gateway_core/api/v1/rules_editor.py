@@ -81,6 +81,7 @@ DOCS_CAPABILITY_ORDER = (
     "audio_speech",
     "audio_transcription",
     "audio_diarization",
+    "audio_voice_conversion",
     "pdf_conversion",
     "web_search",
     "web_read",
@@ -98,6 +99,7 @@ DOCS_CAPABILITY_SECTIONS = {
     "audio_transcriptions": "audio_transcription",
     "audio_speaker_transcriptions": "audio_transcription",
     "audio_diarizations": "audio_diarization",
+    "audio_voice_conversions": "audio_voice_conversion",
     "pdf_conversions": "pdf_conversion",
     "web_search": "web_search",
     "web_read": "web_read",
@@ -499,6 +501,7 @@ def _serialize_structured_operation_rules(
     include_audio_speech: bool = False,
     include_audio_transcriptions: bool = False,
     include_audio_diarizations: bool = False,
+    include_audio_voice_conversions: bool = False,
     include_audio_speaker_transcriptions: bool = False,
     include_pdf_conversions: bool = False,
     include_videos_generations: bool = False,
@@ -518,6 +521,8 @@ def _serialize_structured_operation_rules(
         serialized_payload["audio_transcriptions"] = payload_dump["audio_transcriptions"]
     if include_audio_diarizations or payload.audio_diarizations:
         serialized_payload["audio_diarizations"] = payload_dump["audio_diarizations"]
+    if include_audio_voice_conversions or payload.audio_voice_conversions:
+        serialized_payload["audio_voice_conversions"] = payload_dump["audio_voice_conversions"]
     if include_audio_speaker_transcriptions or payload.audio_speaker_transcriptions:
         serialized_payload["audio_speaker_transcriptions"] = payload_dump["audio_speaker_transcriptions"]
     if include_videos_generations or payload.videos_generations:
@@ -580,7 +585,7 @@ def _build_structured_operation_rules_response(config_loader) -> dict:
     if audio_transcriptions:
         response_payload["audio_transcriptions"] = audio_transcriptions
 
-    for section_name in ("audio_speech", "audio_diarizations", "pdf_conversions", "videos_generations"):
+    for section_name in ("audio_speech", "audio_diarizations", "audio_voice_conversions", "pdf_conversions", "videos_generations"):
         section_rules = [
             serialize_model(gateway_model_name, config, include_routes=True)
             for gateway_model_name, config in config_loader.operation_rules.get(section_name, {}).items()
@@ -1435,6 +1440,7 @@ async def save_operation_rules_structured(request: Request):
                 "audio_diarizations" in envelope
                 or bool(structured_payload.audio_diarizations)
             ),
+            include_audio_voice_conversions="audio_voice_conversions" in envelope,
             include_audio_speaker_transcriptions=(
                 "audio_speaker_transcriptions" in envelope
                 or bool(structured_payload.audio_speaker_transcriptions)

@@ -22,6 +22,7 @@ _PATH_OPERATION_SUFFIXES = (
     ("/audio/speech", "audio_speech"),
     ("/audio/transcriptions", "audio_transcription"),
     ("/audio/diarize", "audio_diarization"),
+    ("/audio/voice-conversions", "audio_voice_conversion"),
     ("/pdf/convert", "pdf_conversion"),
     ("/pdf/jobs", "pdf_conversion"),
     ("/web/search", "web_search"),

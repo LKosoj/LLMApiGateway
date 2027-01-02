@@ -830,6 +830,7 @@ SUPPORTED_OPERATION_TYPES = frozenset(
         "audio_speech",
         "audio_transcriptions",
         "audio_diarizations",
+        "audio_voice_conversions",
         "pdf_conversions",
         "web_search",
         "web_read",

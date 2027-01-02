@@ -29,6 +29,7 @@ PROVIDERS_TEXT = json.dumps(
     [
         {"openai": {"baseUrl": "https://openai.example/v1", "apikey": "DIRECT-KEY"}},
         {"neuraldeep": {"baseUrl": "https://neuraldeep.example/v1", "apikey": "ND-KEY"}},
+        {"studio": {"baseUrl": "https://studio.example/studio/v1", "apikey": "TEST-STUDIO"}},
     ]
 )
 FALLBACK_RULES_TEXT = json.dumps(
@@ -41,6 +42,7 @@ FALLBACK_RULES_TEXT = json.dumps(
     ]
 )
 OPERATION_RULES = {
+    **json.loads((Path(__file__).parents[1] / "examples/config/miocodec-v2.operation.json").read_text()),
     "audio_speech": [
         {
             "gateway_model_name": "gateway/qwen3-tts",
@@ -174,6 +176,50 @@ class AudioDiarizationApiTests(unittest.TestCase):
             stack.enter_context(patch.object(main.settings, "fallback_provider", "openai"))
             with TestClient(main.app) as client:
                 yield client, fake_http_client
+
+    def test_miocodec_multipart_and_mp3(self):
+        formats = {"wav": (WAV_BYTES, "audio/wav"), "mp3": (b"ID3-input", "audio/mpeg")}
+        responses = [_FakeResponse(b"ID3-output", content_type="audio/mpeg") for _ in range(4)]
+        with self._client(responses) as (client, upstream):
+            for src in formats:
+                for ref in formats:
+                    with self.subTest(source=src, reference=ref):
+                        options = {"output_format": "mp3"} if src == ref else {}
+                        response = client.post(
+                            "/v1/audio/voice-conversions",
+                            data={"model": "llmgateway/miocodec-v2", **options},
+                            files={"reference": (f"ref.{ref}", *formats[ref]), "source": (f"src.{src}", *formats[src])},
+                            headers=AUTH,
+                        )
+                        self.assertEqual(response.status_code, 200, response.text)
+                        self.assertEqual(response.content, b"ID3-output")
+                        self.assertEqual(response.headers["content-type"], "audio/mpeg")
+                        call = upstream.post.await_args
+                        self.assertEqual(call.args[0], "https://studio.example/studio/v1/audio/voice-conversions")
+                        self.assertEqual(call.kwargs["data"], {"model": "miocodec-v2", **options})
+                        self.assertEqual([(k, v[0]) for k, v in call.kwargs["files"]],
+                                         [("source", f"src.{src}"), ("reference", f"ref.{ref}")])
+
+    def test_miocodec_rejects_missing_reference_and_invalid_options(self):
+        with self._client([]) as (client, upstream):
+            files = {"source": ("source.wav", WAV_BYTES, "audio/wav")}
+            data = {"model": "llmgateway/miocodec-v2"}
+            path = "/v1/audio/voice-conversions"
+            self.assertEqual(client.post(path, data=data, files=files, headers=AUTH).status_code, 400)
+            files["reference"] = ("ref.wav", WAV_BYTES, "audio/wav")
+            self.assertEqual(client.post(path, data={**data, "steps": "3"}, files=files, headers=AUTH).status_code, 400)
+            self.assertEqual(client.post(path, data={**data, "output_format": "wav"}, files=files, headers=AUTH).status_code, 422)
+            upstream.post.assert_not_awaited()
+
+    def test_miocodec_rejects_non_mp3_response(self):
+        with self._client([_FakeResponse(WAV_BYTES, content_type="audio/wav")]) as (client, _):
+            response = client.post(
+                "/v1/audio/voice-conversions",
+                data={"model": "llmgateway/miocodec-v2"},
+                files={key: (key + ".wav", WAV_BYTES, "audio/wav") for key in ("reference", "source")},
+                headers=AUTH,
+            )
+            self.assertEqual(response.status_code, 502)
 
     def test_diarize_proxies_multipart_to_default_target_path(self):
         with self._client([_FakeResponse(DIARIZATION_PAYLOAD)]) as (client, fake_http_client):

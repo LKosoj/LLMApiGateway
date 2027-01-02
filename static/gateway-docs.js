@@ -54,6 +54,10 @@
             catalogKey: "audioTranscription",
         },
         {
+            key: "audio_voice_conversion",
+            catalogKey: "audioVoiceConversion",
+        },
+        {
             key: "audio_diarization",
             catalogKey: "audioDiarization",
         },

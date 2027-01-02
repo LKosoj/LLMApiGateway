@@ -621,6 +621,7 @@ class _ConfigValidationMixin:
             ("audio_speech", operation_rules.audio_speech),
             ("audio_transcriptions", operation_rules.audio_transcriptions),
             ("audio_diarizations", operation_rules.audio_diarizations),
+            ("audio_voice_conversions", operation_rules.audio_voice_conversions),
             ("audio_speaker_transcriptions", operation_rules.audio_speaker_transcriptions),
             ("web_search", operation_rules.web_search),
             ("web_read", operation_rules.web_read),

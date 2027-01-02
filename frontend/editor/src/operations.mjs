@@ -16,7 +16,7 @@ export function registerOperations(ctx) {
                 ? payload.audio_transcriptions
                 : [];
         }
-        ['audio_speech', 'audio_diarizations', 'audio_speaker_transcriptions', 'pdf_conversions'].forEach((sectionName) => {
+        ['audio_speech', 'audio_diarizations', 'audio_voice_conversions', 'audio_speaker_transcriptions', 'pdf_conversions'].forEach((sectionName) => {
             if (Object.prototype.hasOwnProperty.call(payload, sectionName)) {
                 normalized[sectionName] = Array.isArray(payload[sectionName]) ? payload[sectionName] : [];
             }
@@ -40,6 +40,7 @@ export function registerOperations(ctx) {
         ctx.state.audioSpeechRules = normalized.audio_speech || [];
         ctx.state.audioTranscriptionRules = normalized.audio_transcriptions || [];
         ctx.state.audioDiarizationRules = normalized.audio_diarizations || [];
+        ctx.state.voiceConversionRules = normalized.audio_voice_conversions || [];
         ctx.state.audioSpeakerTranscriptionRules = normalized.audio_speaker_transcriptions || [];
         ctx.state.pdfConversionRules = normalized.pdf_conversions || [];
         ctx.state.webSearchRules = normalized.web_search || [];
@@ -67,6 +68,9 @@ export function registerOperations(ctx) {
         if (!basePayload && ctx.state.audioDiarizationRules.length > 0) {
             source.audio_diarizations = ctx.state.audioDiarizationRules;
         }
+        if (!basePayload && ctx.state.voiceConversionRules?.length) {
+            source.audio_voice_conversions = ctx.state.voiceConversionRules;
+        }
         if (!basePayload && ctx.state.audioSpeakerTranscriptionRules.length > 0) {
             source.audio_speaker_transcriptions = ctx.state.audioSpeakerTranscriptionRules;
         }
@@ -88,7 +92,7 @@ export function registerOperations(ctx) {
         ) {
             payload.audio_transcriptions = overrides.audio_transcriptions ?? (source.audio_transcriptions || []);
         }
-        ['audio_speech', 'audio_diarizations', 'audio_speaker_transcriptions', 'pdf_conversions'].forEach((sectionName) => {
+        ['audio_speech', 'audio_diarizations', 'audio_voice_conversions', 'audio_speaker_transcriptions', 'pdf_conversions'].forEach((sectionName) => {
             if (
                 Object.prototype.hasOwnProperty.call(overrides, sectionName)
                 || Object.prototype.hasOwnProperty.call(source, sectionName)

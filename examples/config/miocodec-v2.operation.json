@@ -1,0 +1,14 @@
+{
+  "audio_voice_conversions": [
+    {
+      "gateway_model_name": "llmgateway/miocodec-v2",
+      "routes": [
+        {
+          "provider": "studio",
+          "model": "miocodec-v2",
+          "target_path": "/audio/voice-conversions"
+        }
+      ]
+    }
+  ]
+}

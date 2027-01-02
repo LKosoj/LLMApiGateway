@@ -648,14 +648,17 @@ async def _call_multipart_audio_routes(
     operation: str,
     label: str,
     event_operation: str | None = None,
+    reference: ValidatedUpload | None = None,
 ) -> _AudioRouteResult:
     files_payload: list[tuple[str, MultipartFilePayload]] = [
-        ("file", upload.as_multipart_file())
+        ("source" if reference is not None else "file", upload.as_multipart_file())
     ]
+    if reference is not None:
+        files_payload.append(("reference", reference.as_multipart_file()))
     logged_operation = event_operation or operation
 
     for route_index, route in enumerate(routes):
-        processing_weight = upload.size
+        processing_weight = upload.size + (reference.size if reference is not None else 0)
         if route.request_format == REQUEST_FORMAT_NVIDIA_RIVA_GRPC:
             processing_weight += 2 * settings.audio_decoded_max_bytes
         attempt_started_at = time.monotonic()
@@ -749,6 +752,8 @@ async def _call_multipart_audio_routes(
                             timeout=AUDIO_TRANSCRIPTION_DOWNSTREAM_TIMEOUT,
                         )
                     )
+                    if reference is not None and (downstream_content_type or '').split(';', 1)[0].strip().lower() != 'audio/mpeg':
+                        raise HTTPException(502, 'Expected MP3 from voice conversion provider.')
                     if _is_json_content_type(downstream_content_type):
                         try:
                             parsed_response = json.loads(response_body.decode("utf-8"))
@@ -803,6 +808,7 @@ async def _proxy_multipart_audio(
     upload: ValidatedUpload,
     operation: str = AUDIO_TRANSCRIPTION_OPERATION,
     label: str = "audio transcription",
+    reference: ValidatedUpload | None = None,
 ) -> object:
     request_started_at = time.monotonic()
     result = await _call_multipart_audio_routes(
@@ -817,6 +823,7 @@ async def _proxy_multipart_audio(
         upload=upload,
         operation=operation,
         label=label,
+        reference=reference,
     )
     if result.is_json:
         response = JSONResponse(content=result.body, status_code=result.status_code)
@@ -1059,6 +1066,47 @@ async def create_audio_diarization(request: Request):
             upload=upload,
             operation=AUDIO_DIARIZATION_OPERATION,
             label="audio diarization",
+        )
+        return await _run_audio_accounting(request, operation)
+
+
+@router.post("/audio/voice-conversions")
+async def create_audio_voice_conversion(request: Request):
+    if not request.headers.get("content-type", "").lower().startswith("multipart/form-data"):
+        raise HTTPException(400, "Expected multipart/form-data.")
+    limit = 24 * 1024**2
+    length = request.headers.get("content-length")
+    if length and (not length.isdecimal() or len(length) > 10 or int(length) > limit):
+        raise HTTPException(413, "Maximum request size is 24 MiB.")
+    async with request.form(max_files=2, max_fields=3, max_part_size=MULTIPART_MAX_SCALAR_PART_BYTES) as form:
+        fields: dict[str, object] = {}
+        files: dict[str, ValidatedUpload] = {}
+        for key, value in form.multi_items():
+            if key in fields or key in files:
+                raise HTTPException(400, "Duplicate form field.")
+            if isinstance(value, StarletteUploadFile) and key in {"source", "reference"}:
+                files[key] = await _validate_upload(value)
+            elif isinstance(value, str) and key in {"model", "output_format"}:
+                fields[key] = value
+            else:
+                raise HTTPException(400, "Unsupported voice conversion field.")
+        model = fields.get("model")
+        if not isinstance(model, str) or not model or len(files) != 2:
+            raise HTTPException(400, "Required: model, source and reference.")
+        if sum(item.size for item in files.values()) > limit:
+            raise HTTPException(413, "Maximum request size is 24 MiB.")
+        if fields.get("output_format", "mp3") != "mp3":
+            raise HTTPException(422, "Voice conversion supports MP3 output only.")
+        enforce_virtual_key_access(request, model)
+        dispatcher, client, loader, proxies = _get_operation_runtime(request)
+        routes = dispatcher.lookup_routes("audio_voice_conversions", model)
+        if not routes:
+            raise HTTPException(404, "No voice conversion route configured for this model.")
+        operation = partial(
+            _proxy_multipart_audio, request, dispatcher=dispatcher, http_client=client,
+            config_loader_instance=loader, proxy_http_clients=proxies, routes=routes,
+            requested_model=model, request_payload=fields, upload=files["source"],
+            reference=files["reference"], operation="audio_voice_conversion", label="audio voice conversion",
         )
         return await _run_audio_accounting(request, operation)
 
