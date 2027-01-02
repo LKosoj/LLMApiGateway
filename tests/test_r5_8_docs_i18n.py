@@ -63,6 +63,17 @@ def test_docs_catalogs_and_html_cover_page_prose() -> None:
         "catalog.empty",
         "catalog.groups.chat.title",
         "catalog.groups.chat.hint",
+        "catalog.groups.vision.title",
+        "catalog.groups.vision.hint",
+        "catalog.groups.videoInput.title",
+        "catalog.groups.videoInput.hint",
+        "toc.onevision",
+        "sections.onevision.heading",
+        "sections.onevision.intro",
+        "sections.onevision.chat",
+        "sections.onevision.upload",
+        "sections.onevision.limits",
+        "sections.onevision.sampling",
         "catalog.groups.webDeepResearch.title",
         "catalog.groups.webDeepResearch.hint",
         "freeTier.loading",
@@ -74,7 +85,7 @@ def test_docs_catalogs_and_html_cover_page_prose() -> None:
     assert required <= _leaf_keys(english)
 
     html = (ROOT / "static/gateway-docs.html").read_text(encoding="utf-8")
-    assert html.count("data-docs-api-base") == 17
+    assert html.count("data-docs-api-base") == 19
     assert html.count('data-i18n="docs:') >= 120
     assert 'data-i18n="docs:page.heading"' in html
     assert 'data-i18n-aria-label="docs:tabs.ariaLabel"' in html
@@ -127,6 +138,13 @@ def test_docs_preserve_technical_examples_and_separate_raw_errors() -> None:
     for token in ("/v1/audio/voice-conversions", "model=llmgateway/miocodec-v2", "source=@speech.mp3", "reference=@voice.wav", "audio/mpeg", "converted.mp3"):
         assert token in voice.group()
     html = html.replace(voice.group(), "")
+    onevision = re.search(r'<section id="onevision".*?</section>', html, re.DOTALL)
+    assert onevision
+    for token in ('/chat/completions', '"stream": False', 'data:image/jpeg;base64,', 'data:video/mp4;base64,',
+                  '/v1/video/analyze', 'model=llmgateway/onevision', 'file=@clip.mp4', 'max_tokens=256'):
+        assert token in onevision.group()
+    assert 'key: "vision"' in source and 'key: "video_input"' in source
+    html = html.replace(onevision.group(), "")
     blocks = re.findall(
         r'<pre tabindex="0"><code>(.*?)</code></pre>',
         html,

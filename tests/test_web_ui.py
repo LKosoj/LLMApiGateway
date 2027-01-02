@@ -687,6 +687,32 @@ def test_create_and_save_fusion_reserve_models(page: Page, server):
     expect(card.locator(".fusion-reserve-list .fusion-member-row")).to_have_count(0)
 
 
+def test_playground_onevision_uploads_image_then_video(page: Page, server):
+    add_session(page, server)
+    model = 'llmgateway/onevision'
+    page.route(f'{server}/v1/ui/playground/models', lambda route: route.fulfill(json={'chat': [model]}))
+    for path in ('chat/completions', 'video/analyze'):
+        page.route(f'{server}/v1/{path}', lambda route: route.fulfill(json={
+            'choices': [{'message': {'content': route.request.url.split('/')[-1]}}],
+        }))
+    page.goto(f'{server}/v1/ui/playground')
+    page.click('[data-playground-section-tab="onevision"]')
+    expect(page.locator('#onevisionModel')).to_have_value(model)
+    page.fill('#onevisionPrompt', 'Describe')
+    for name, mime, path in [('still.png', 'image/png', 'chat/completions'), ('clip.mp4', 'video/mp4', 'video/analyze')]:
+        page.set_input_files('#onevisionFile', {'name': name, 'mimeType': mime, 'buffer': b'test'})
+        with page.expect_request(f'{server}/v1/{path}') as request:
+            page.click('#onevisionForm .run-button')
+        expect(page.locator('[data-result-for="onevision"]')).to_contain_text(path.split('/')[-1])
+        if mime == 'image/png':
+            payload = request.value.post_data_json
+            assert payload['stream'] is False and payload['model'] == model
+            assert payload['messages'][0]['content'][0]['image_url']['url'] == 'data:image/png;base64,dGVzdA=='
+        else:
+            body = request.value.post_data_buffer
+            assert b'filename="clip.mp4"' in body and b'Describe' in body and b'256' in body
+
+
 def test_playground_page_renders_sections_and_populates_model_selects(page: Page, server):
     add_session(page, server)
 
@@ -738,8 +764,8 @@ def test_playground_page_renders_sections_and_populates_model_selects(page: Page
     page.goto(f"{server}/v1/ui/playground")
     expect(page.locator("h1")).to_contain_text("Playground")
 
-    # 8 верхнеуровневых разделов, Web активен по умолчанию.
-    expect(page.locator("[data-playground-section-tab]")).to_have_count(8)
+    # 9 верхнеуровневых разделов, Web активен по умолчанию.
+    expect(page.locator("[data-playground-section-tab]")).to_have_count(9)
     expect(page.locator("[data-playground-section-tab='web']")).to_have_class("tab-button active")
     expect(page.locator("[data-playground-section-tab='chat']")).to_be_visible()
     expect(page.locator("[data-playground-section-panel='web']")).to_be_visible()

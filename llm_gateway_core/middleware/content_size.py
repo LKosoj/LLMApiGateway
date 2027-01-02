@@ -229,6 +229,8 @@ def _request_body_limit(scope: Scope, default_limit: int) -> int | None:
         return None
     if path == LOGIN_REQUEST_PATH:
         return min(default_limit, LOGIN_MAX_REQUEST_BODY_BYTES)
+    if path.rstrip('/') == '/v1/video/analyze':
+        return min(default_limit, 17 * 1024**2)
     return default_limit
 
 

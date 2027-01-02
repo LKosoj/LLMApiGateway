@@ -42,7 +42,7 @@ from ...services.task_supervisor import TaskSupervisor
 from ...utils.html_cache import get_template
 from ...middleware.auth import ROLE_MASTER
 from ...middleware.runtime_snapshot import retain_request_runtime
-from .models import _apply_model_rules_to_gateway_models
+from .models import _apply_model_rules_to_gateway_models, _vision_capabilities
 from .config_update_http import (
     ConfigRequestInvalid,
     RawConfigBody,
@@ -73,6 +73,8 @@ HTML_DIR = STATIC_DIR
 FREE_TIER_PROVIDERS_DOC_PATH = PROJECT_ROOT / "examples" / "free-tier-providers.md"
 DOCS_CAPABILITY_ORDER = (
     "chat",
+    "vision",
+    "video_input",
     "embeddings",
     "rerank",
     "decisions",
@@ -451,6 +453,8 @@ def _build_gateway_docs_catalog(config_loader, allowed_models: set[str] | None =
 
     for model_name in config_loader.fallback_rules.keys():
         _add_docs_capability(catalog, model_name, "chat")
+        for capability in _vision_capabilities(config_loader.fallback_rules[model_name]):
+            _add_docs_capability(catalog, model_name, capability)
     for model_name in (getattr(config_loader, "fusion_rules", None) or {}).keys():
         _add_docs_capability(catalog, model_name, "chat")
     for model_name in (getattr(config_loader, "router_rules", None) or {}).keys():

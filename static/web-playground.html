@@ -37,6 +37,7 @@
         <div class="tabs playground-section-tabs" role="tablist">
             <button type="button" class="tab-button active" data-playground-section-tab="web" role="tab" data-i18n="playground:tabs.web">Web</button>
             <button type="button" class="tab-button" data-playground-section-tab="chat" role="tab" data-i18n="playground:tabs.chat">Chat</button>
+            <button type="button" class="tab-button" data-playground-section-tab="onevision" role="tab" data-i18n="playground:tabs.onevision">OneVision</button>
             <button type="button" class="tab-button" data-playground-section-tab="audio-transcription" role="tab" data-i18n="playground:tabs.audioTranscription">Speech to Text</button>
             <button type="button" class="tab-button" data-playground-section-tab="audio-diarization" role="tab" data-i18n="playground:tabs.audioDiarization">Diarization</button>
             <button type="button" class="tab-button" data-playground-section-tab="audio-speech" role="tab" data-i18n="playground:tabs.audioSpeech">Text to Speech</button>
@@ -50,6 +51,7 @@
             <select id="playgroundSectionSelect">
                 <option value="web" data-i18n="playground:tabs.web">Web</option>
                 <option value="chat" data-i18n="playground:tabs.chat">Chat</option>
+                <option value="onevision" data-i18n="playground:tabs.onevision">OneVision</option>
                 <option value="audio-transcription" data-i18n="playground:tabs.audioTranscription">Speech to Text</option>
                 <option value="audio-diarization" data-i18n="playground:tabs.audioDiarization">Diarization</option>
                 <option value="audio-speech" data-i18n="playground:tabs.audioSpeech">Text to Speech</option>
@@ -123,6 +125,37 @@
                         </div><div class="playground-request-info" data-info-for="chat" hidden></div>
                     </div>
                 </form>
+            </section>
+        </section>
+
+        <section class="playground-section" data-playground-section-panel="onevision" role="tabpanel" hidden>
+            <section class="playground-panel">
+                <form class="playground-form" id="onevisionForm" autocomplete="off">
+                    <div class="field-group">
+                        <label for="onevisionFile" data-i18n="playground:onevision.file">Image or video</label>
+                        <input id="onevisionFile" name="file" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,.mp4" aria-describedby="onevisionHelp" required>
+                        <p id="onevisionHelp" class="field-help" data-i18n="playground:onevision.help">PNG, JPEG, WebP or MP4 up to 16 MiB. Videos: up to 60 seconds. Only sampled frames are analyzed, not sound.</p>
+                    </div>
+                    <div class="field-group">
+                        <label for="onevisionPrompt" data-i18n="playground:onevision.question">Question about the file</label>
+                        <textarea id="onevisionPrompt" name="prompt" rows="3" required maxlength="16000" data-i18n-placeholder="playground:onevision.placeholder"></textarea>
+                    </div>
+                    <div class="field-row">
+                        <div class="field-group">
+                            <label for="onevisionModel" data-i18n="playground:labels.gatewayModel">Gateway model</label>
+                            <select id="onevisionModel" name="model" disabled required></select>
+                        </div>
+                        <div class="field-group">
+                            <label for="onevisionTokens" data-i18n="playground:labels.maxTokens">Max tokens</label>
+                            <input id="onevisionTokens" name="max_tokens" type="number" min="1" max="1024" value="256" required>
+                        </div>
+                    </div>
+                    <div class="playground-actions">
+                        <button type="submit" class="secondary-button run-button" data-i18n="playground:onevision.run" disabled>Analyze</button>
+                        <span class="playground-status" data-status-for="onevision" role="status"></span>
+                    </div>
+                </form>
+                <div class="playground-result" data-result-for="onevision" aria-live="polite" hidden></div>
             </section>
         </section>
 

@@ -1,9 +1,11 @@
+import base64
 import json
 import logging
 from typing import TYPE_CHECKING, cast
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from starlette.datastructures import UploadFile
 
 from ...chat import entrypoints as chat_entrypoints
 from ...chat.accounting import get_chat_terminal_handoff
@@ -32,6 +34,9 @@ if TYPE_CHECKING:
 router = APIRouter()
 anthropic_router = APIRouter()
 responses_router = APIRouter()
+video_analysis_router = APIRouter()
+ONEVISION_MODEL = 'llmgateway/onevision'
+MP4_LIMIT = 16 * 1024**2
 
 
 def _read_json_request_body(request_body_bytes: bytes, endpoint_name: str, request: Request = None) -> dict:
@@ -72,10 +77,55 @@ def _read_json_request_body(request_body_bytes: bytes, endpoint_name: str, reque
 async def chat_completions(request: Request):
     request_body_bytes = await request.body()
     request_body_json = _read_json_request_body(request_body_bytes, "/v1/chat/completions", request)
+    if request_body_json.get('model') == ONEVISION_MODEL and request_body_json.get('stream'):
+        raise HTTPException(400, 'OneVision requires stream=false.')
     return await chat_entrypoints._dispatch_chat_request(
         request,
         request_body_json,
         accounting_handoff=get_chat_terminal_handoff(request),
+    )
+
+
+@video_analysis_router.post('/video/analyze')
+async def analyze_video(request: Request):
+    """Submit one MP4 through the OneVision chat route, without a second HTTP hop."""
+    enforce_virtual_key_access(request, ONEVISION_MODEL)
+    if request.headers.get('x-llmgateway-provider'):
+        raise HTTPException(400, 'Direct provider selection is not supported for video analysis.')
+    if request.headers.get('content-type', '').partition(';')[0].strip().lower() != 'multipart/form-data':
+        raise HTTPException(415, 'Expected multipart/form-data with an MP4 file.')
+    async with request.form(max_files=1, max_fields=4, max_part_size=65536) as form:
+        if len(form) != len(form.multi_items()) or set(form) - {'file','model','prompt','max_tokens','stream'}:
+            raise HTTPException(400, 'Duplicate or unsupported field.')
+        if form.get('model', ONEVISION_MODEL) != ONEVISION_MODEL or form.get('stream','false') != 'false':
+            raise HTTPException(400, 'Expected model=llmgateway/onevision and stream=false.')
+        prompt = form.get('prompt', 'Опиши по порядку, что происходит в видео.')
+        limit = form.get('max_tokens', '256')
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 16000:
+            raise HTTPException(400, 'Expected a prompt of 1–16000 characters.')
+        if not isinstance(limit, str) or len(limit) > 4 or not limit.isdecimal() or not 1 <= int(limit) <= 1024:
+            raise HTTPException(400, 'Expected max_tokens in 1..1024.')
+        upload = form.get('file')
+        if not isinstance(upload, UploadFile):
+            raise HTTPException(400, 'Missing MP4 file.')
+        mime = (upload.content_type or '').partition(';')[0].strip().lower()
+        if mime not in ('video/mp4', 'application/octet-stream'):
+            raise HTTPException(415, 'Expected MP4 video.')
+        if upload.size is not None and upload.size > MP4_LIMIT:
+            raise HTTPException(413, 'MP4 limit: 16 MiB.')
+        data = await upload.read(MP4_LIMIT + 1)
+    if len(data) > MP4_LIMIT:
+        raise HTTPException(413, 'MP4 limit: 16 MiB.')
+    if len(data) < 16 or data[4:8] != b'ftyp':
+        raise HTTPException(422, 'Invalid MP4 header.')
+    # Bind only the text to chat accounting; never log multipart bytes or inline video.
+    request.state.video_analysis_metadata = {'model': ONEVISION_MODEL, 'stream': False,
+        'messages': [{'role': 'user', 'content': prompt}], 'max_tokens': int(limit)}
+    url = 'data:video/mp4;base64,' + base64.b64encode(data).decode('ascii')
+    content = [{'type': 'video_url', 'video_url': {'url': url}}, {'type': 'text', 'text': prompt}]
+    payload = {**request.state.video_analysis_metadata, 'messages': [{'role': 'user', 'content': content}]}
+    return await chat_entrypoints._dispatch_chat_request(
+        request, payload, enforce_model_access=False, accounting_handoff=get_chat_terminal_handoff(request),
     )
 
 

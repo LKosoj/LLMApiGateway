@@ -30,6 +30,16 @@
             catalogKey: "chat",
         },
         {
+            key: "vision",
+            catalogKey: "vision",
+            hideWhenEmpty: true,
+        },
+        {
+            key: "video_input",
+            catalogKey: "videoInput",
+            hideWhenEmpty: true,
+        },
+        {
             key: "embeddings",
             catalogKey: "embeddings",
         },
@@ -630,6 +640,8 @@
         const modelsById = new Map((payload.models || []).map((model) => [model.id, model]));
 
         GROUPS.forEach((group) => {
+            const names = groups[group.key] || [];
+            if (group.hideWhenEmpty && !names.length) return;
             const panel = document.createElement("article");
             panel.className = "model-group";
             panel.dataset.catalogGroup = group.key;
@@ -642,7 +654,6 @@
             hint.dataset.catalogCopy = "hint";
             panel.appendChild(hint);
 
-            const names = groups[group.key] || [];
             if (names.length === 0) {
                 const empty = document.createElement("span");
                 empty.className = "model-empty";

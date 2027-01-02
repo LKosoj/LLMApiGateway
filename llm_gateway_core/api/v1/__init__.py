@@ -2,7 +2,7 @@
 # and can be used to aggregate routers from this version.
 
 from fastapi import APIRouter
-from .chat import router as chat_router, anthropic_router, responses_router
+from .chat import router as chat_router, anthropic_router, responses_router, video_analysis_router
 from .models import router as models_router # Import the new models router
 from .embeddings import router as embeddings_router
 from .decisions import router as decisions_router
@@ -31,6 +31,7 @@ router.include_router(chat_router, prefix="/chat", tags=["Chat Completions V1"])
 # Support both /v1/chat/completions and /v1/v1/chat/completions
 router.include_router(chat_router, prefix="/v1/chat", tags=["Chat Completions V1 (Double Prefix Compat)"])
 router.include_router(responses_router, tags=["OpenAI Responses V1"])
+router.include_router(video_analysis_router, tags=["Video analysis"])
 router.include_router(anthropic_router, tags=["Anthropic Messages V1"])
 # Support both /v1/messages and /v1/v1/messages for compatibility with some SDKs
 router.include_router(anthropic_router, prefix="/v1", tags=["Anthropic Messages V1 (Double Prefix Compat)"])

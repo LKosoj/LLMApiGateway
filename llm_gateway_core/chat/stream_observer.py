@@ -213,7 +213,7 @@ def _log_rtk_compression_stats(request: Request | None) -> None:
 
 def _extract_operation_from_url(url_path: str) -> str | None:
     path = url_path.rstrip("/")
-    if path.endswith("/chat/completions") or path.endswith("/responses"):
+    if path.endswith(("/chat/completions", "/responses", "/video/analyze")):
         return "chat"
     if path.endswith("/messages"):
         return "messages"

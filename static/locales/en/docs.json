@@ -23,6 +23,14 @@
         "hint": "Decision routes for /v1/decisions.",
         "title": "Decisions"
       },
+      "vision": {
+        "hint": "Ask questions about images via /v1/chat/completions.",
+        "title": "Image analysis"
+      },
+      "videoInput": {
+        "hint": "Upload an MP4 via /v1/video/analyze or include video in chat.",
+        "title": "Video analysis"
+      },
       "videos": {
         "hint": "Video generation and upscaling models for /v1/videos.",
         "title": "Video"
@@ -524,6 +532,14 @@
       "text090": ", working",
       "text091": "and"
     },
+    "onevision": {
+      "heading": "OneVision: image and video analysis",
+      "intro": "Send up to 8 JPEG, PNG or WebP images or one MP4 with your question. Read the full answer in choices[0].message.content. max_tokens accepts 1–1024 and defaults to 256.",
+      "chat": "Use inline Base64 data in JSON, not remote links. For MP4, replace the image_url item with video_url as shown below. Streaming is not supported.",
+      "upload": "Upload the file as multipart/form-data. The server extracts frames. Audio is not analyzed.",
+      "limits": "MP4: up to 16 MiB, 60 seconds, 3600 frames, 120 fps and 3840×2160 or 2160×3840. Total request limit: 17 MiB for multipart, 24 MiB for JSON.",
+      "sampling": "The model sees about two frames per second, up to 32 per clip. It may miss brief events. If Studio returns 503 during a render, retry later."
+    },
     "upscaler": {
       "kicker": "Video utility",
       "heading": "Video upscaler",
@@ -549,6 +565,7 @@
     "embeddings": "Embeddings",
     "decisions": "Decisions",
     "images": "Images",
+    "onevision": "OneVision",
     "keys": "Access",
     "models": "Models",
     "pdf": "PDF",

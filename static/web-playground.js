@@ -25,6 +25,7 @@
     ];
     const STATUS_KINDS = [
         "chat",
+        "onevision",
         "search",
         "read",
         "tavily-search",
@@ -47,6 +48,7 @@
     let voiceRequestToken = 0;
     let providerModelsRequestToken = 0;
     const CHAT_CONTEXT_LIMIT = 20;
+    const ONEVISION_MODEL = "llmgateway/onevision";
     const i18n = window.gatewayI18n;
     const KEYS = Object.freeze({
         modelsEmpty: "models.empty",
@@ -1520,6 +1522,71 @@
         return typeof payload === "object" && payload ? (payload.detail || JSON.stringify(payload)) : String(payload);
     }
 
+    async function buildOneVisionRequest(form) {
+        const data = new FormData(form);
+        const file = data.get("file");
+        const model = data.get("model");
+        const prompt = data.get("prompt").trim();
+        if (model !== ONEVISION_MODEL) throw createLocalizedValidationError(KEYS.selectModelFirst);
+        if (!prompt) throw createLocalizedValidationError(KEYS.enterMessage);
+        if (!file?.size || file.size > 16 * 1024 ** 2) throw createLocalizedValidationError("onevision.invalidFile");
+        if (file.type === "video/mp4" || (!file.type && /\.mp4$/i.test(file.name))) {
+            const video = document.createElement("video");
+            const url = URL.createObjectURL(file);
+            try {
+                // Browser codec support varies. The gateway also validates the duration.
+                await new Promise(resolve => {
+                    const timer = setTimeout(resolve, 3000);
+                    video.onloadedmetadata = video.onerror = () => { clearTimeout(timer); resolve(); };
+                    video.preload = "metadata";
+                    video.src = url;
+                });
+                if (Number.isFinite(video.duration) && video.duration > 60) throw createLocalizedValidationError("onevision.tooLong");
+            } finally {
+                URL.revokeObjectURL(url);
+            }
+            data.set("prompt", prompt);
+            return {path: "/v1/video/analyze", options: {method: "POST", body: data}};
+        }
+        if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) throw createLocalizedValidationError("onevision.invalidFile");
+        const url = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(file);
+        });
+        const content = [{type: "image_url", image_url: {url}}, {type: "text", text: prompt}];
+        const body = {model, messages: [{role: "user", content}], max_tokens: Number(data.get("max_tokens")), stream: false};
+        return {path: "/v1/chat/completions", options: {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}};
+    }
+
+    async function submitOneVision(event) {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const button = form.querySelector(".run-button");
+        button.disabled = true;
+        document.querySelector('[data-result-for="onevision"]').hidden = true;
+        setStatus("onevision", KEYS.running, false);
+        const startedAt = performance.now();
+        try {
+            const {path, options} = await buildOneVisionRequest(form);
+            const response = await apiFetch(path, options);
+            if (!response.ok) {
+                setStatus("onevision", KEYS.error, true, {status: response.status}, await readErrorResponseDetail(response));
+                return;
+            }
+            const payload = await readJsonResponse(response);
+            const text = extractAssistantMessage(payload);
+            if (!text) throw createLocalizedValidationError("onevision.noAnswer");
+            setResult("onevision", `<div class="markdown-render">${renderMarkdown(text)}</div>${renderUsage(payload.usage)}${renderRawDetails(payload)}`);
+            setStatus("onevision", KEYS.done, false, {seconds: Math.round(performance.now() - startedAt) / 1000});
+        } catch (error) {
+            setStatus("onevision", error.statusKey || KEYS.requestFailed, true, {}, error.statusKey ? null : error.message);
+        } finally {
+            button.disabled = false;
+        }
+    }
+
     async function submitSimpleChatRequest(form) {
         const isProviderSource = chatModelSource() === "provider";
         const provider = isProviderSource ? selectedFormValue(form, "provider") : "";
@@ -1543,11 +1610,9 @@
             ...simpleChatMessages,
             {role: "user", content},
         ]);
-        // Fusion (main + judge + panel) responses are rejected by the gateway
-        // when `stream: true` is set (400 Bad Request), so only plain chat
-        // models use the streaming path; Fusion keeps the buffered request it
-        // already relied on for panel/analysis rendering.
+        // Fusion and Studio OneVision both require buffered responses.
         const isFusionModel = !isProviderSource && fusionModelNames.has(model);
+        const isOneVision = isProviderSource ? provider === "studio" && model === "onevision-2.5-4b" : model === ONEVISION_MODEL;
         const button = form.querySelector(".run-button");
         const streamControls = document.getElementById("chatStreamControls");
         const controller = new AbortController();
@@ -1569,7 +1634,7 @@
             // Only standard {role, content} fields go upstream; any locally
             // attached Fusion render data is stripped here.
             messages: requestMessages.map((m) => ({role: m.role, content: m.content})),
-            stream: !isFusionModel,
+            stream: !isFusionModel && !isOneVision,
         };
         if (isFusionModel) {
             const detailsCheckbox = document.getElementById("chatFusionDetails");
@@ -1608,7 +1673,7 @@
             });
             chatRequestId = response.headers.get("X-Request-ID");
 
-            if (isFusionModel) {
+            if (!requestBody.stream) {
                 if (!response.ok) {
                     throw Object.assign(new Error(await readErrorResponseDetail(response)), {statusCode: response.status});
                 }
@@ -2179,6 +2244,8 @@
         Theme.attachToggle("darkModeToggle");
         setupPlaygroundTabs();
         wireSimpleChatForm();
+        const onevisionForm = document.getElementById("onevisionForm");
+        onevisionForm.addEventListener("submit", submitOneVision);
         wireForm("search", "searchForm", "/v1/web/search", renderSearchResult);
         wireForm("read", "readForm", "/v1/web/read", renderReadResult);
         wireForm("tavily-search", "tavilySearchForm", "/v1/tavily/search", renderTavilySearchResult);
@@ -2198,6 +2265,9 @@
         unsubscribeLocale = i18n.subscribe(rerenderLocale);
         try {
             const models = await loadModels();
+            const visionModels = (models.chat || []).filter(name => name === ONEVISION_MODEL);
+            populateSelect(document.getElementById("onevisionModel"), visionModels);
+            onevisionForm.querySelector(".run-button").disabled = !visionModels.length;
             fusionModelNames = new Set(models.fusion || []);
             manualVoiceModels = new Set(models.audio_speech_manual_voice || []);
             MODEL_SELECTS.forEach(({id, section}) => {

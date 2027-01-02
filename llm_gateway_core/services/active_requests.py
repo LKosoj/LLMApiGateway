@@ -11,6 +11,7 @@ if TYPE_CHECKING:
 
 _PATH_OPERATION_SUFFIXES = (
     ("/chat/completions", "chat"),
+    ("/video/analyze", "chat"),
     ("/responses", "chat"),
     ("/messages", "messages"),
     ("/embeddings", "embeddings"),

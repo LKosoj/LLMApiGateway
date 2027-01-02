@@ -11,6 +11,7 @@
     "scrollHint": "Scroll for more tabs",
     "web": "Web",
     "chat": "Chat",
+    "onevision": "OneVision",
     "audioTranscription": "Speech to Text",
     "audioSpeech": "Text to Speech",
     "imageGeneration": "Image Generation",
@@ -25,6 +26,16 @@
     "research": "Research",
     "deepResearch": "Deep Research",
     "audioDiarization": "Diarization"
+  },
+  "onevision": {
+    "file": "Image or video",
+    "help": "PNG, JPEG, WebP or MP4 up to 16 MiB. Videos: up to 60 seconds. Only sampled frames are analyzed, not sound.",
+    "question": "Question about the file",
+    "placeholder": "For example: what is happening in the scene?",
+    "run": "Analyze",
+    "invalidFile": "Choose a PNG, JPEG, WebP or MP4 file up to 16 MiB.",
+    "tooLong": "Choose a video no longer than 60 seconds.",
+    "noAnswer": "The model returned no text."
   },
   "labels": {
     "mdImages": "Images in MD",

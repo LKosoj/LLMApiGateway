@@ -33,6 +33,8 @@ router = APIRouter()
 ANTHROPIC_API_KEY_HEADER_NAME = "x-api-key"
 CAPABILITY_ORDER = (
     "chat",
+    "vision",
+    "video_input",
     "embeddings",
     "rerank",
     "decisions",
@@ -50,6 +52,8 @@ CAPABILITY_ORDER = (
 )
 MODEL_TYPE_BY_CAPABILITY = {
     "chat": "text",
+    "vision": "text",
+    "video_input": "text",
     "embeddings": "embeddings",
     "rerank": "rerank",
     "decisions": "decisions",
@@ -67,6 +71,8 @@ MODEL_TYPE_BY_CAPABILITY = {
 }
 INPUT_MODALITIES_BY_CAPABILITY = {
     "chat": ("text",),
+    "vision": ("text", "image"),
+    "video_input": ("text", "video"),
     "embeddings": ("text",),
     "rerank": ("text",),
     "decisions": ("text",),
@@ -84,6 +90,8 @@ INPUT_MODALITIES_BY_CAPABILITY = {
 }
 OUTPUT_MODALITIES_BY_CAPABILITY = {
     "chat": ("text",),
+    "vision": ("text",),
+    "video_input": ("text",),
     "embeddings": ("embeddings",),
     "rerank": ("text",),
     "decisions": ("decisions",),
@@ -225,6 +233,22 @@ def _add_input_modalities(gateway_models: dict, model_name: str, modalities: tup
     input_modalities = set(architecture.get("input_modalities", []))
     input_modalities.update(modalities)
     architecture["input_modalities"] = _sort_by_known_order(input_modalities, MODALITY_ORDER)
+
+
+def _vision_capabilities(rule: dict) -> list[str]:
+    capabilities = []
+    for candidate in rule.get("fallback_models", []):
+        if candidate.get("supports_vision") is not True:
+            continue
+        capabilities.append("vision")
+        if candidate.get("model") == "onevision-2.5-4b" or candidate.get("supports_video_input") is True:
+            capabilities.append("video_input")
+    return sorted(set(capabilities))
+
+
+def _add_vision_capabilities(gateway_models: dict, model_name: str, rule: dict) -> None:
+    for capability in _vision_capabilities(rule):
+        _add_capability(gateway_models, model_name, capability)
 
 
 def _add_image_operation(gateway_models: dict, model_name: str, operation: str) -> None:
@@ -421,6 +445,7 @@ async def get_models(request: Request):
     # 1. Add models defined in the gateway's fallback rules
     for model_name in fallback_rules.keys():
         _add_capability(gateway_models, model_name, "chat")
+        _add_vision_capabilities(gateway_models, model_name, fallback_rules[model_name])
     # Fusion ensemble models are callable as regular chat models.
     fusion_rules = getattr(config_loader_instance, "fusion_rules", None)
     if isinstance(fusion_rules, dict):
@@ -588,6 +613,7 @@ async def get_model(model_id: str, request: Request):
     # 1. Check gateway models first
     for model_name in fallback_rules.keys():
         _add_capability(gateway_models, model_name, "chat")
+        _add_vision_capabilities(gateway_models, model_name, fallback_rules[model_name])
     fusion_rules = getattr(config_loader_instance, "fusion_rules", None)
     if isinstance(fusion_rules, dict):
         for model_name in fusion_rules.keys():

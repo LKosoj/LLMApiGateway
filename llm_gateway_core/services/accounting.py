@@ -1300,6 +1300,7 @@ class AccountingHealthSnapshot:
 _BILLING_POLICIES = MappingProxyType(
     {
         ("POST", "/v1/chat/completions"): BillingPolicy("chat", BillingUnit.TOKEN),
+        ("POST", "/v1/video/analyze"): BillingPolicy("chat", BillingUnit.TOKEN),
         ("POST", "/v1/v1/chat/completions"): BillingPolicy("chat", BillingUnit.TOKEN),
         ("POST", "/v1/responses"): BillingPolicy("chat", BillingUnit.TOKEN),
         ("POST", "/v1/messages"): BillingPolicy("chat", BillingUnit.TOKEN),

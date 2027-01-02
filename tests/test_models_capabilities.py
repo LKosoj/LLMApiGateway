@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from fastapi.testclient import TestClient
 
 import main
-from llm_gateway_core.api.v1.models import _add_capability, _add_gateway_operation_models
+from llm_gateway_core.api.v1.models import _add_capability, _add_gateway_operation_models, _add_vision_capabilities
 from llm_gateway_core.config.loader import ConfigLoader
 from tests.chat_accounting_test_support import install_main_chat_accounting_double
 
@@ -318,6 +318,15 @@ class ModelsCapabilitiesTests(unittest.TestCase):
                                 )
                             self.assertEqual(model["architecture"]["input_modalities"], expected_inputs)
                             self.assertEqual(model["architecture"]["output_modalities"], ["text", "embeddings"])
+
+    def test_onevision_chat_rule_exposes_vision_and_video_input(self):
+        models = {"llmgateway/onevision": {"capabilities": ["chat"], "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]}}}
+        _add_vision_capabilities(models, "llmgateway/onevision", {"fallback_models": [
+            {"provider": "studio", "model": "onevision-2.5-4b", "supports_vision": True},
+        ]})
+        self.assertEqual(sorted(models["llmgateway/onevision"]["capabilities"]), ["chat", "video_input", "vision"])
+        self.assertEqual(models["llmgateway/onevision"]["architecture"]["input_modalities"], ["text", "image", "video"])
+        self.assertEqual(models["llmgateway/onevision"]["architecture"]["output_modalities"], ["text"])
 
     def test_models_endpoint_merges_capabilities_from_chat_embeddings_and_rerank_rules(self):
         with self._client() as (client, fake_http_client):

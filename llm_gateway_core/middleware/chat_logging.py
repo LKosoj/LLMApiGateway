@@ -85,7 +85,7 @@ def _decode_body(body_bytes: bytes, headers: dict) -> str:
 
 def _chat_stream_dialect(url_path: str) -> ChatStreamDialect:
     path = url_path.rstrip("/")
-    if path.endswith("/chat/completions"):
+    if path.endswith(("/chat/completions", "/video/analyze")):
         return ChatStreamDialect.OPENAI
     if path.endswith("/messages"):
         return ChatStreamDialect.ANTHROPIC
@@ -262,14 +262,17 @@ class _ChatResponseLifecycle:
         if self._binding_attempted:
             return
 
-        try:
-            request_body = captured_request_body(self._request.scope)
-        except ResponseObservationStateError:
-            if not allow_incomplete:
-                raise
-            request_body = b""
         self._req_headers = dict(self._request.headers)
-        decoded_body = _decode_body(request_body, self._req_headers)
+        if self._route_template == '/v1/video/analyze':
+            decoded_body = json.dumps(getattr(self._request.state, 'video_analysis_metadata', {}))
+        else:
+            try:
+                request_body = captured_request_body(self._request.scope)
+            except ResponseObservationStateError:
+                if not allow_incomplete:
+                    raise
+                request_body = b""
+            decoded_body = _decode_body(request_body, self._req_headers)
         gateway_model: object = None
         streaming: object = False
         try:
@@ -459,7 +462,8 @@ async def prepare_chat_response_observation(request: Request) -> None:
     ):
         raise AccountingValidationError
 
-    enable_request_capture(request.scope, settings.max_request_body_bytes)
+    if effective_route.route_template != '/v1/video/analyze':
+        enable_request_capture(request.scope, settings.max_request_body_bytes)
     owner = take_chat_terminal_owner(request)
     handoff = None
     try:

@@ -48,6 +48,11 @@ def test_playground_catalogs_and_html_cover_all_forms_and_actions() -> None:
         "page.heading",
         "tabs.web",
         "tabs.chat",
+        "tabs.onevision",
+        "onevision.file",
+        "onevision.question",
+        "onevision.help",
+        "onevision.run",
         "tabs.audioTranscription",
         "tabs.audioSpeech",
         "tabs.imageGeneration",
@@ -86,8 +91,11 @@ def test_playground_catalogs_and_html_cover_all_forms_and_actions() -> None:
 
     html = (ROOT / "static/web-playground.html").read_text(encoding="utf-8")
     css = (ROOT / "static/web-playground.css").read_text(encoding="utf-8")
-    assert html.count('class="playground-form"') == 15
-    assert html.count("run-button") == 15
+    assert html.count('class="playground-form"') == 16
+    assert html.count("run-button") == 16
+    assert 'id="onevisionForm"' in html
+    assert 'data-playground-section-tab="onevision"' in html
+    assert 'data-playground-section-panel="onevision"' in html
     assert 'id="resetSimpleChatButton"' in html
     assert html.count('data-i18n="playground:') >= 70
     assert 'data-i18n="playground:actions.startPdfConversion"' in html
