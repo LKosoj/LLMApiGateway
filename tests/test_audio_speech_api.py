@@ -543,8 +543,8 @@ class AudioSpeechApiTests(unittest.TestCase):
         voices_response = _FakeDownstreamResponse(
             json_data={
                 "voices": [
-                    {"id": "xenia", "name": "Xenia", "model": "tts-1", "provider": "silero"},
-                    {"id": "en_0", "name": "en_0", "model": "tts-alt", "provider": "silero"},
+                    {"id": "xenia", "name": "Xenia", "model": "tts-1", "provider": "cosyvoice", "gender": "female", "language": "ru"},
+                    {"id": "en_0", "name": "en_0", "model": "tts-alt", "provider": "cosyvoice"},
                 ],
                 "preset_voices": ["xenia", "en_0"],
                 "default_voice": "xenia",
@@ -572,7 +572,7 @@ class AudioSpeechApiTests(unittest.TestCase):
                         "id": "xenia",
                         "name": "Xenia",
                         "model": "tts-1",
-                        "provider": "silero",
+                        "provider": "cosyvoice",
                         "gender": "female",
                         "language": "ru",
                         "default": True,
@@ -651,8 +651,6 @@ class AudioSpeechApiTests(unittest.TestCase):
                             "id": "aidar",
                             "name": "aidar",
                             "source": "preset",
-                            "gender": "male",
-                            "language": "ru",
                         }
                     ],
                 },

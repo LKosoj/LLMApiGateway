@@ -896,7 +896,7 @@ def _estimate_input_tokens(openai_payload: dict, model_name: str) -> int:
         separators=(",", ":"),
         sort_keys=True,
     )
-    return len(encoding.encode(serialized_payload))
+    return len(encoding.encode(serialized_payload, disallowed_special=()))
 
 
 def _map_finish_reason_to_anthropic(finish_reason: str | None) -> str | None:

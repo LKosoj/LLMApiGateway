@@ -171,6 +171,19 @@ class EstimatePromptTokensTests(unittest.TestCase):
         count = estimate_prompt_tokens(body, None)
         self.assertGreater(count, 0)
 
+    def test_handles_literal_special_tokens_in_prompt(self):
+        body = json.dumps({
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "Literal markers: <|endoftext|> and <|fim_prefix|>",
+                }
+            ],
+            "model": "gpt-4",
+        })
+        count = estimate_prompt_tokens(body, "gpt-4")
+        self.assertGreater(count, 0)
+
 
 class EstimateTokenCountTests(unittest.TestCase):
     def test_returns_positive_count_for_nonempty_text(self):
@@ -182,6 +195,10 @@ class EstimateTokenCountTests(unittest.TestCase):
 
     def test_works_with_unknown_model(self):
         count = estimate_token_count("some text", "unknown-model-abc")
+        self.assertGreater(count, 0)
+
+    def test_handles_literal_special_tokens_in_text(self):
+        count = estimate_token_count("text with <|endoftext|> marker", "gpt-4")
         self.assertGreater(count, 0)
 
 

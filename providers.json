@@ -644,8 +644,8 @@
       "apikey": "${APIKEY_XINGCHIAPI}",
       "models": {
         "gpt-6.3-astra": {
-          "api_type": "responses",
-          "stream_only": true
+          "stream_only": true,
+          "api_type": "responses"
         },
         "gpt-6-luna": {
           "api_type": "responses"
@@ -658,6 +658,12 @@
         "session_affinity_ttl_seconds": 3600
       },
       "upstream_key_pools": {}
+    }
+  },
+  {
+    "studio": {
+      "baseUrl": "https://kosvid.duckdns.org/studio/v1",
+      "apikey": "${APIKEY_STUDIO}"
     }
   }
 ]

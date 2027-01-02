@@ -112,6 +112,7 @@ print(response.choices[0].message.content)</code></pre>
             <a href="#embeddings"><span data-i18n="docs:toc.embeddings">Embeddings</span></a>
             <a href="#decisions"><span data-i18n="docs:toc.decisions">Decisions</span></a>
             <a href="#images"><span data-i18n="docs:toc.images">Images</span></a>
+            <a href="#upscaler"><span data-i18n="docs:toc.upscaler">Апскейлер</span></a>
             <a href="#audio"><span data-i18n="docs:toc.audio">Audio</span></a>
             <a href="#pdf"><span data-i18n="docs:toc.pdf">PDF</span></a>
             <a href="#web"><span data-i18n="docs:toc.web">Web</span></a>
@@ -374,8 +375,45 @@ print(response.choices[0].message.content)</code></pre>
                     <p data-i18n="docs:sections.images.videoPromptExpansion">For WAN, disable automatic provider-side prompt expansion with the optional JSON boolean below.</p>
                     <code>{"provider_options":{"alibaba":{"prompt_extend":false}}}</code>
                     <p><code>llmgateway/mischief-1</code> <span data-i18n="docs:sections.images.videoMischief">принимает промпт, длительность 3 или 5 секунд и одно изображение в frame_images с типом first_frame.</span></p>
+                    <p><code>llmgateway/ai-minimax-h3</code> <span data-i18n="docs:sections.images.videoMiniMaxH3">поддерживает клипы длительностью от 4 до 26 секунд при разрешении 480p, 576p, 720p, 768p, 1080p и 2K. Передавайте нужное разрешение в запросе. Studio автоматически увеличивает разрешение с 480p, когда это требуется. Цепочка REF2VA резервирует один слот: максимум 2 reference-видео и 11 reference-файлов всего.</span></p>
                 </article>
             </div>
+        </section>
+
+        <section id="upscaler" class="docs-section">
+            <div class="section-heading">
+                <p class="docs-kicker"><span data-i18n="docs:sections.upscaler.kicker">Видео-утилита</span></p>
+                <h2><span data-i18n="docs:sections.upscaler.heading">Апскейлер видео</span></h2>
+            </div>
+            <p data-i18n="docs:sections.upscaler.intro">Модель llmgateway/ai-upscaler повышает разрешение готового MP4 до FullHD, 2K или 4K. Это пост-обработка: видео не генерируется заново, звук исходника сохраняется.</p>
+            <div class="service-grid">
+                <article class="service-card">
+                    <h3>POST /v1/videos</h3>
+                    <table class="params-table param-details">
+                        <tbody>
+                            <tr><th><code>model</code><span class="param-label required"><span data-i18n="docs:labels.required">обязательно</span></span></th><td><code>llmgateway/ai-upscaler</code> — <span data-i18n="docs:sections.upscaler.modelHint">модель апскейлера в Gateway.</span></td></tr>
+                            <tr><th><code>video_url</code><span class="param-label required"><span data-i18n="docs:labels.required">обязательно</span></span></th><td><span data-i18n="docs:sections.upscaler.videoUrl">Публичный HTTPS-URL файла или data URI</span> <code>data:video/mp4;base64,...</code>. <span data-i18n="docs:sections.upscaler.videoUrlNote">Приватные URL и ссылки, требующие авторизации, не поддерживаются.</span></td></tr>
+                            <tr><th><code>resolution</code><span class="param-label required"><span data-i18n="docs:labels.required">обязательно</span></span></th><td><code>1080p</code> (FullHD), <code>2k</code> (2560×1440), <code>4k</code> (3840×2160) — <span data-i18n="docs:sections.upscaler.resolutionHint">размеры указаны для 16:9; портрет — зеркально, остальные пропорции сохраняются.</span></td></tr>
+                            <tr><th><code>prompt</code></th><td><span data-i18n="docs:sections.upscaler.prompt">Не требуется и не используется.</span></td></tr>
+                        </tbody>
+                    </table>
+                </article>
+                <article class="service-card">
+                    <h3><span data-i18n="docs:sections.upscaler.pollTitle">Ответ и получение файла</span></h3>
+                    <p data-i18n="docs:sections.upscaler.pollText">POST возвращает 202 и объект задачи с id, polling_url и content_url. Опрашивайте polling_url до status=completed, затем скачайте MP4 по content_url. Поддерживается Range.</p>
+                </article>
+            </div>
+            <div class="docs-code-block">
+                <pre tabindex="0"><code>curl -s <span data-docs-api-base></span>/videos \
+  -H "Authorization: Bearer $GATEWAY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "llmgateway/ai-upscaler",
+    "video_url": "https://example.com/input.mp4",
+    "resolution": "4k"
+  }'</code></pre>
+            </div>
+            <p class="docs-note" data-i18n="docs:sections.upscaler.note">Звук исходника копируется без изменений. Стоимость локального апскейла — 0. Входной файл — до 100 МиБ. Для 4K лучше брать исходник не ниже 768p: из 480p модель делает 4× и дополнительно растягивает кадр.</p>
         </section>
 
         <section id="audio" class="docs-section">
@@ -395,7 +433,7 @@ print(response.choices[0].message.content)</code></pre>
                             <tr><th><code>response_format</code><span class="param-label"><span data-i18n="docs:labels.optional">опционально</span></span></th><td><span data-i18n="docs:sections.audio.text005">Формат аудио, например</span> <code>mp3</code> <span data-i18n="docs:sections.audio.text006">или</span> <code>wav</code>.</td></tr>
                             <tr><th><code>speed</code><span class="param-label"><span data-i18n="docs:labels.optional">опционально</span></span></th><td><span data-i18n="docs:sections.audio.text007">Скорость речи, если поддерживается моделью.</span></td></tr>
                             <tr><th><code>instructions</code><span class="param-label"><span data-i18n="docs:labels.optional">опционально</span></span></th><td><span data-i18n="docs:sections.audio.text024">Свободный текст об эмоции и стиле речи, если модель его поддерживает (например, Qwen3-TTS).</span></td></tr>
-                            <tr><th><code>llm_enhance</code><span class="param-label"><span data-i18n="docs:labels.optional">опционально</span></span></th><td><span data-i18n="docs:sections.audio.llmEnhance">Необязательное логическое значение для Silero и CosyVoice; в этих сервисах по умолчанию true. Значение false отключает подготовку текста и автоматическую разметку через LLM. Silero и CosyVoice продолжают делить длинный текст на части и собирать единый аудиофайл независимо от этого параметра. Gateway пересылает значение без изменений. В CosyVoice инструкции об эмоциях и стиле из instructions (или прежнего instruct) передаются и в LLM для расстановки разметки. При llm_enhance=false они применяются только при озвучке. Другие TTS-сервисы могут не поддерживать этот параметр.</span></td></tr>
+                            <tr><th><code>llm_enhance</code><span class="param-label"><span data-i18n="docs:labels.optional">опционально</span></span></th><td><span data-i18n="docs:sections.audio.llmEnhance">Необязательное логическое значение для CosyVoice. По умолчанию true. Значение false отключает подготовку текста и автоматическую разметку через LLM. CosyVoice продолжает делить длинный текст на части и собирать единый аудиофайл независимо от этого параметра. Gateway пересылает значение без изменений. В CosyVoice инструкции об эмоциях и стиле из instructions (или прежнего instruct) передаются и в LLM для расстановки разметки. При llm_enhance=false они применяются только при озвучке. Другие TTS-сервисы могут не поддерживать этот параметр.</span></td></tr>
                             <tr><th><span data-i18n="docs:labels.response">Ответ</span></th><td><span data-i18n="docs:sections.audio.text008">Raw audio bytes с downstream</span> <code>content-type</code><span data-i18n="docs:sections.audio.text009">. Streaming не поддерживается.</span></td></tr>
                         </tbody>
                     </table>
@@ -450,7 +488,7 @@ print(response.choices[0].message.content)</code></pre>
                     <table class="params-table param-details">
                         <tbody>
                             <tr><th><code>model</code><span class="param-label"><span data-i18n="docs:labels.optional">опционально</span></span></th><td><span data-i18n="docs:sections.audio.text010">Gateway-модель из группы audio speech. Если не передать, gateway вернёт каталог по всем доступным TTS-моделям.</span></td></tr>
-                            <tr><th><span data-i18n="docs:labels.response">Ответ</span></th><td><span data-i18n="docs:sections.audio.text011">JSON со списком голосов. Известные Silero-голоса дополняются</span> <code>gender</code> <span data-i18n="docs:sections.audio.text012">и</span> <code>language</code><span data-i18n="docs:sections.audio.text013">; для остальных голосов возвращаются только доступные поля.</span></td></tr>
+                            <tr><th><span data-i18n="docs:labels.response">Ответ</span></th><td><span data-i18n="docs:sections.audio.text011">JSON со списком голосов. Если доступны, возвращаются поля</span> <code>gender</code> <span data-i18n="docs:sections.audio.text012">и</span> <code>language</code><span data-i18n="docs:sections.audio.text013">.</span></td></tr>
                         </tbody>
                     </table>
                 </article>

@@ -44,6 +44,12 @@ class VideoJobsDB:
                     UNIQUE(owner, provider, upstream_id)
                 )
             """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS video_requests (
+                    owner TEXT NOT NULL, request_id TEXT NOT NULL, job_id TEXT NOT NULL,
+                    PRIMARY KEY(owner, request_id, job_id)
+                )
+            """)
             add_status_columns(connection, "video_jobs")
             connection.commit()
 
@@ -52,7 +58,8 @@ class VideoJobsDB:
         apply_runtime_pragmas(connection)
         return connection
 
-    async def create(self, owner: str, gateway_model: str, route: dict, upstream_id: str) -> dict:
+    async def create(self, owner: str, gateway_model: str, route: dict, upstream_id: str,
+                     request_id: str | None = None) -> dict:
         job = {
             "id": f"video_{uuid4().hex}",
             "owner": owner,
@@ -72,11 +79,15 @@ class VideoJobsDB:
                     "VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (job["id"], owner, gateway_model, route["provider"], json.dumps(route), upstream_id, job["created_at"]),
                 )
-                connection.commit()
                 row = connection.execute(
                     "SELECT * FROM video_jobs WHERE owner = ? AND provider = ? AND upstream_id = ?",
                     (owner, route["provider"], upstream_id),
                 ).fetchone()
+                if request_id:
+                    connection.execute(
+                        "INSERT OR IGNORE INTO video_requests VALUES (?, ?, ?)", (owner, request_id, row["id"]),
+                    )
+                connection.commit()
                 return _row_to_job(row)
 
         return await asyncio.to_thread(insert)
@@ -85,8 +96,17 @@ class VideoJobsDB:
         def read():
             with closing(self._connect()) as connection:
                 connection.row_factory = sqlite3.Row
+                resolved_id = job_id
+                if job_id.startswith("request_"):
+                    matches = connection.execute(
+                        "SELECT job_id FROM video_requests WHERE owner = ? AND request_id = ? LIMIT 2",
+                        (owner, job_id),
+                    ).fetchall()
+                    if len(matches) != 1:
+                        return None
+                    resolved_id = matches[0]["job_id"]
                 row = connection.execute(
-                    "SELECT * FROM video_jobs WHERE id = ? AND owner = ?", (job_id, owner),
+                    "SELECT * FROM video_jobs WHERE id = ? AND owner = ?", (resolved_id, owner),
                 ).fetchone()
                 if row is None:
                     return None

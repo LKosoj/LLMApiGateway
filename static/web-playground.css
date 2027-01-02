@@ -107,6 +107,7 @@ body.dark-mode .playground-form .field-help {
 }
 
 .playground-form input[type="text"],
+.playground-form input[type="search"],
 .playground-form input[type="url"],
 .playground-form input[type="number"],
 .playground-form input[type="password"],
@@ -123,6 +124,7 @@ body.dark-mode .playground-form .field-help {
 }
 
 body.dark-mode .playground-form input[type="text"],
+body.dark-mode .playground-form input[type="search"],
 body.dark-mode .playground-form input[type="url"],
 body.dark-mode .playground-form input[type="number"],
 body.dark-mode .playground-form input[type="password"],

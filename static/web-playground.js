@@ -53,6 +53,7 @@
         modelsFusionSuffix: "models.fusionSuffix",
         modelsSelectFirst: "models.selectFirst",
         modelsLoadingVoices: "models.loadingVoices",
+        modelsVoiceNoMatches: "models.voiceNoMatches",
         modelsVoiceUnavailable: "models.voiceUnavailable",
         modelsSelectProvider: "models.selectProvider",
         modelsLoadingProviderModels: "models.loadingProviderModels",
@@ -523,18 +524,36 @@
         defaultOpt.dataset.playgroundOptionKey = KEYS.providerDefault;
         defaultOpt.textContent = translate(KEYS.providerDefault);
         defaultOpt.selected = true;
-        select.appendChild(defaultOpt);
-        (voices || [])
+        const search = document.getElementById("audioSpeechVoiceSearch");
+        const options = (voices || [])
             .map(normalizeVoiceItem)
             .filter(Boolean)
-            .forEach((voice) => {
+            .map((voice) => {
                 const opt = document.createElement("option");
                 const meta = [voice.language, voice.gender, voice.source].filter(Boolean);
                 opt.value = voice.id;
                 opt.textContent = meta.length ? `${voice.name} (${meta.join(", ")})` : voice.name;
-                select.appendChild(opt);
+                return {opt, text: (voice.id + " " + opt.textContent).toLowerCase()};
             });
-        select.disabled = false;
+        search.hidden = !options.length;
+        search.oninput = () => {
+            const terms = search.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+            const selected = select.value;
+            const matches = options.filter(({text}) => terms.every(term => text.includes(term)));
+            if (terms.length && !matches.length) {
+                setVoiceSelectState(KEYS.modelsVoiceNoMatches, true);
+                return;
+            }
+            select.replaceChildren();
+            const list = document.createDocumentFragment();
+            if (!terms.length) list.append(defaultOpt);
+            for (const {opt} of matches) list.append(opt);
+            select.append(list);
+            select.disabled = false;
+            select.value = selected;
+            if (select.selectedIndex < 0) select.selectedIndex = 0;
+        };
+        search.oninput();
     }
 
     async function refreshAudioVoiceSelect(activationContext = null) {
@@ -550,6 +569,10 @@
         const voiceId = document.getElementById("audioSpeechVoiceId");
         document.querySelector('label[for="audioSpeechVoice"], label[for="audioSpeechVoiceId"]').htmlFor = manual
             ? "audioSpeechVoiceId" : "audioSpeechVoice";
+        const search = document.getElementById("audioSpeechVoiceSearch");
+        search.hidden = true;
+        search.value = "";
+        search.oninput = null;
         voiceSelect.hidden = manual;
         voiceId.hidden = !manual;
         voiceId.disabled = !manual;
@@ -1882,6 +1905,11 @@
                 return;
             }
             body.input = dialogue.turns;
+        }
+        const search = document.getElementById("audioSpeechVoiceSearch");
+        if (search.value.trim() && !body.voice) {
+            setStatus(kind, KEYS.modelsVoiceNoMatches, true);
+            return;
         }
         if (manualVoiceModels.has(body.model)) {
             body.voice = document.getElementById("audioSpeechVoiceId").value.trim();

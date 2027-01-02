@@ -62,10 +62,10 @@ def test_docs_and_playground_locale_switch_preserves_snapshots_without_requests(
     expect(page.locator("#jina-search-docs")).to_contain_text("Equivalent to s.jina.ai: GET")
     model_chip = page.locator("#modelCatalog .model-chip", has_text="gateway/chat")
     expect(model_chip).to_have_count(1)
-    expect(page.locator("[data-docs-api-base]")).to_have_count(16)
+    expect(page.locator("[data-docs-api-base]")).to_have_count(17)
     assert page.locator("[data-docs-api-base]").all_inner_texts() == [
         f"{server}/v1"
-    ] * 16
+    ] * 17
     assert counters["docs_models"] == 1
 
     page.evaluate("() => document.fonts.ready")
@@ -334,7 +334,7 @@ def test_docs_and_playground_locale_switch_preserves_snapshots_without_requests(
     expect(page.locator("#searchForm .run-button")).to_have_text("Запустить поиск")
     expect(enhance).not_to_be_checked()
     expect(page.locator('[data-i18n="playground:labels.llmEnhance"]')).to_have_text(
-        "Улучшение речи через LLM (Silero / CosyVoice)"
+        "Улучшение речи через LLM (CosyVoice)"
     )
     expect(search_result.locator("details.raw-details summary")).to_have_text(
         "Исходный JSON-ответ"

@@ -994,8 +994,10 @@ class VideosGenerationModelConfig(BaseModel):
         if not self.routes:
             raise ValueError("Video models must have at least one route")
         for route in self.routes:
-            if route.request_format not in (None, "routerai_videos", "bettertoken_videos"):
-                raise ValueError("Video routes require routerai_videos or bettertoken_videos")
+            if route.request_format not in (
+                None, "routerai_videos", "bettertoken_videos", "upscaler_videos",
+            ):
+                raise ValueError("Video routes require routerai_videos, bettertoken_videos or upscaler_videos")
             if any((
                 route.retry_count, route.retry_delay, route.custom_body_params,
                 route.payload_transforms, route.request_mapping, route.response_mapping,

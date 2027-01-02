@@ -83,8 +83,9 @@
     "topP": "Top-p",
     "maxTokens": "Max tokens",
     "instructions": "Instructions (emotion and style)",
-    "llmEnhance": "Enhance speech with LLM (Silero / CosyVoice)",
+    "llmEnhance": "Enhance speech with LLM (CosyVoice)",
     "minDuration": "Min segment duration, s",
+    "voiceSearch": "Search by voice ID or description",
     "voiceId": "Voice ID",
     "speechDialogue": "Dialogue (multiple voices)"
   },
@@ -144,6 +145,7 @@
     "fusionSuffix": "Fusion",
     "selectFirst": "Select a model first",
     "loadingVoices": "Loading voices...",
+    "voiceNoMatches": "No matching voices",
     "voiceUnavailable": "Voice list unavailable",
     "selectProvider": "Select a provider first",
     "loadingProviderModels": "Loading provider models...",

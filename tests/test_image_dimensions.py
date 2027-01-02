@@ -10,7 +10,10 @@ from PIL import Image
 
 from llm_gateway_core.api.v1 import image_dimensions as image_dimensions_module
 from llm_gateway_core.api.v1.image_adapters import ImageDownstreamResponseError, normalize_downstream_image_response
-from llm_gateway_core.api.v1.image_dimensions import image_dimensions_match
+from llm_gateway_core.api.v1.image_dimensions import (
+    image_dimensions_match,
+    resize_images_to_dimensions,
+)
 from llm_gateway_core.config.loader import OperationRoute
 from llm_gateway_core.api.v1.web_safe_fetch import _ValidatedFetchUrl
 from tests import test_images_endpoint as endpoint_support
@@ -158,13 +161,19 @@ def test_safe_fetch_http_errors_map_to_502(status_code):
     assert exc.value.detail == "Cannot read returned image to check its size."
 
 
-@pytest.mark.parametrize(("width", "height", "fits"), [
-    (1093, 1920, True), (1088, 1728, True), (1196, 2112, True), (1200, 1920, False), (1088, 1700, False),
+@pytest.mark.parametrize(("width", "height", "expected", "fits"), [
+    (1093, 1920, (1088, 1920), True),
+    (1088, 1728, (1088, 1920), True),
+    (1196, 2112, (1088, 1920), True),
+    (1665, 944, (1920, 1088), True),
+    (1254, 1254, (1920, 1088), False),
+    (1260, 1920, (1088, 1920), False),
+    (1088, 1600, (1088, 1920), False),
 ])
-def test_size_within_ten_percent_is_accepted_as_is(width, height, fits):
+def test_size_within_fifteen_percent_is_accepted_without_mutation(width, height, expected, fits):
     payload = {"data": [{"b64_json": encoded_image(width, height)}]}
     original = payload["data"][0]["b64_json"]
-    assert asyncio.run(image_dimensions_match(payload, (1088, 1920), AsyncMock())) is fits
+    assert asyncio.run(image_dimensions_match(payload, expected, AsyncMock())) is fits
     assert payload["data"][0]["b64_json"] == original
 
 
@@ -325,3 +334,77 @@ def test_error_body_detail_carries_provider_message():
     route = OperationRoute(provider="p", model="m", target_path="/images/generations")
     with pytest.raises(ImageDownstreamResponseError, match="provider error: Provider rejected the prompt"):
         normalize_downstream_image_response({"error": {"message": "Provider rejected the prompt", "code": 400}}, route, {})
+
+
+def test_image_dimensions_match_records_actual_sizes_in_order():
+    payload = {
+        "data": [
+            {"b64_json": encoded_image(32, 64)},
+            {"b64_json": encoded_image(128, 96)},
+        ]
+    }
+    actual_sizes: list[tuple[int, int]] = []
+    assert asyncio.run(image_dimensions_match(payload, (32, 64), AsyncMock(), actual_sizes=actual_sizes)) is False
+    assert actual_sizes == [(32, 64), (128, 96)]
+
+
+def test_image_size_mismatch_reports_actual_dimensions_in_detail_and_log(endpoint, caplog):
+    wrong = {"data": [{"b64_json": encoded_image(128, 96)}]}
+    responses = [endpoint_support._FakeDownstreamResponse(wrong) for _ in range(6)]
+    with caplog.at_level("WARNING"), endpoint._client(responses) as (client, _, _):
+        response = client.post(
+            "/v1/images/generations",
+            json={"model": "gateway/image-gen", "prompt": "Draw a tree", "size": "32x64"},
+            headers={"Authorization": "Bearer test-gateway-key"},
+        )
+    assert response.status_code == 502
+    assert response.json()["detail"] == "Returned image size (128x96) does not match 32x64 after 3 attempts."
+    assert any("with size 128x96, different from 32x64" in record.message for record in caplog.records)
+
+
+@pytest.mark.parametrize("image_format", ["PNG", "JPEG", "WEBP"])
+def test_resize_images_to_dimensions_scales_to_exact_target_and_keeps_format(image_format):
+    payload = {"size": "88x100", "data": [{"b64_json": encoded_image(88, 100, image_format)}]}
+    original_b64 = payload["data"][0]["b64_json"]
+    resized_from: list[tuple[int, int]] = []
+    updated = asyncio.run(
+        resize_images_to_dimensions(payload, (100, 100), resized_from=resized_from)
+    )
+    assert resized_from == [(88, 100)]
+    assert updated["size"] == "100x100"
+    assert payload["data"][0]["b64_json"] == original_b64
+    with Image.open(io.BytesIO(base64.b64decode(updated["data"][0]["b64_json"]))) as img:
+        assert img.size == (100, 100)
+        assert img.format == image_format
+
+
+def test_resize_images_to_dimensions_skips_exact_gif_and_url_items():
+    exact_payload = {"data": [{"b64_json": encoded_image(32, 64)}]}
+    assert asyncio.run(resize_images_to_dimensions(exact_payload, (32, 64))) is exact_payload
+
+    gif_payload = {"data": [{"b64_json": encoded_image(16, 16, "GIF")}]}
+    assert asyncio.run(resize_images_to_dimensions(gif_payload, (32, 64), gif_requested=True)) is gif_payload
+
+    url_payload = {"data": [{"url": "https://example.com/image.png"}]}
+    assert asyncio.run(resize_images_to_dimensions(url_payload, (32, 64))) is url_payload
+
+
+def test_endpoint_accepts_within_tolerance_and_resizes_to_requested_size(endpoint, caplog):
+    slightly_smaller = {"size": "1665x944", "data": [{"b64_json": encoded_image(1665, 944)}]}
+    with (
+        caplog.at_level("INFO"),
+        endpoint._client(endpoint_support._FakeDownstreamResponse(slightly_smaller)) as (client, _, upstream),
+    ):
+        response = client.post(
+            "/v1/images/edits",
+            data={"model": "gateway/image-edit", "prompt": "Fix frame", "size": "1920x1088"},
+            files={"image": ("input.png", endpoint_support.PNG_BYTES, "image/png")},
+            headers={"Authorization": "Bearer test-gateway-key"},
+        )
+    assert response.status_code == 200
+    upstream.post.assert_awaited_once()
+    body = response.json()
+    assert body["size"] == "1920x1088"
+    with Image.open(io.BytesIO(base64.b64decode(body["data"][0]["b64_json"]))) as img:
+        assert img.size == (1920, 1088)
+    assert any("resized images 1665x944 -> 1920x1088" in record.message for record in caplog.records)

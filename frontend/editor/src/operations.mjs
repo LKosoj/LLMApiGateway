@@ -1122,7 +1122,7 @@ export function registerOperations(ctx) {
         const requestFormatSelect = ctx.createSelect('request-format-select');
         ctx.setSelectOptions(
             requestFormatSelect,
-            options.video ? ['routerai_videos', 'bettertoken_videos'] : ctx.constants.IMAGE_REQUEST_FORMAT_OPTIONS,
+            options.video ? ['routerai_videos', 'bettertoken_videos', 'upscaler_videos'] : ctx.constants.IMAGE_REQUEST_FORMAT_OPTIONS,
             'Default request format',
             initialData.request_format || ''
         );

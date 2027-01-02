@@ -28,7 +28,12 @@ from .image_adapters import (
     estimate_image_request_processing_weight,
     normalize_downstream_image_response,
 )
-from .image_dimensions import image_dimensions_match, inline_image_urls, requested_image_dimensions
+from .image_dimensions import (
+    image_dimensions_match,
+    inline_image_urls,
+    requested_image_dimensions,
+    resize_images_to_dimensions,
+)
 from .operation_fallback_log import (
     clear_route_key_fingerprint,
     record_operation_route_attempt,
@@ -513,6 +518,8 @@ async def _proxy_image_with_fallback(
 
             effective_client = proxy_http_clients.get(route.provider, http_client)
             try:
+                last_actual_sizes: list[tuple[int, int]] = []
+                matched_actual_sizes: list[tuple[int, int]] = []
                 for size_attempt in range(3):
                     if size_attempt:
                         attempt_started_at = time.monotonic()
@@ -563,33 +570,66 @@ async def _proxy_image_with_fallback(
                             status_code=503,
                             detail=f"Invalid downstream image response: {exc}",
                         ) from exc
+                    actual_sizes: list[tuple[int, int]] = []
                     if expected_dimensions is None or await image_dimensions_match(
                         response_payload,
                         expected_dimensions,
                         effective_client,
                         gif_requested=gif_requested,
                         use_proxy_client=route.provider in proxy_http_clients,
+                        actual_sizes=actual_sizes,
                     ):
+                        matched_actual_sizes = actual_sizes
                         break
+                    last_actual_sizes = actual_sizes
+                    actual_desc = ", ".join(f"{w}x{h}" for w, h in actual_sizes)
+                    actual_suffix = f" ({actual_desc})" if actual_desc else ""
                     record_rejected_image(downstream_json)
                     size_error = ImageSizeMismatchError(
                         status_code=502,
-                        detail=f"Returned image size does not match {request_payload['size']}.",
+                        detail=f"Returned image size{actual_suffix} does not match {request_payload['size']}.",
                     )
                     record_attempt(False, size_error)
                     route_error_recorded = size_attempt == 2
                     logger.warning(
-                        "%s returned images with size different from %sx%s; attempt=%s/3 provider=%s model=%s",
-                        operation_label, *expected_dimensions, size_attempt + 1, route.provider, route.model,
+                        "%s returned images with size %s, different from %sx%s; attempt=%s/3 provider=%s model=%s",
+                        operation_label,
+                        actual_desc or "unknown",
+                        *expected_dimensions,
+                        size_attempt + 1,
+                        route.provider,
+                        route.model,
                     )
                 else:
+                    last_actual_desc = ", ".join(f"{w}x{h}" for w, h in last_actual_sizes)
+                    last_actual_suffix = f" ({last_actual_desc})" if last_actual_desc else ""
                     raise ImageSizeMismatchError(
                         status_code=502,
-                        detail=f"Returned image size does not match {request_payload['size']} after 3 attempts.",
+                        detail=f"Returned image size{last_actual_suffix} does not match {request_payload['size']} after 3 attempts.",
                     )
             except HTTPException as exc:
                 route_error = exc
             else:
+                if expected_dimensions is not None and any(
+                    size != expected_dimensions for size in matched_actual_sizes
+                ):
+                    resized_from: list[tuple[int, int]] = []
+                    response_payload = await resize_images_to_dimensions(
+                        response_payload,
+                        expected_dimensions,
+                        gif_requested=gif_requested,
+                        resized_from=resized_from,
+                    )
+                    if resized_from:
+                        resized_desc = ", ".join(f"{w}x{h}" for w, h in resized_from)
+                        logger.info(
+                            "%s resized images %s -> %sx%s; provider=%s model=%s",
+                            operation_label,
+                            resized_desc,
+                            *expected_dimensions,
+                            route.provider,
+                            route.model,
+                        )
                 response = json_response(response_payload, downstream_status_code)
                 observation = _parse_image_terminal_observation(
                     owner, downstream_json, gateway_model=requested_model, route=route,

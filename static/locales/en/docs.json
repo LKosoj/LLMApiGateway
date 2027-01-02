@@ -24,7 +24,7 @@
         "title": "Decisions"
       },
       "videos": {
-        "hint": "Video generation models for /v1/videos.",
+        "hint": "Video generation and upscaling models for /v1/videos.",
         "title": "Video"
       },
       "images": {
@@ -122,9 +122,9 @@
       "text008": "Raw audio bytes with downstream",
       "text009": ". Streaming is not supported.",
       "text010": "Gateway model from the audio speech group. If not passed, gateway will return a catalog of all available TTS models.",
-      "text011": "JSON with a list of voices. Known Silero voices include",
+      "text011": "JSON with a list of voices. When available, it includes",
       "text012": "and",
-      "text013": "; other voices include only the available fields.",
+      "text013": ".",
       "text014": "Use",
       "text015": "Audio file for recognition.",
       "text016": "Gateway model from the audio transcriptions group.",
@@ -135,7 +135,7 @@
       "text021": "Controls decoding variability if the model supports the parameter.",
       "text022": "Query timestamps at the segment or word level, if supported by the model.",
       "text023": "OpenAI-compatible transcription response. Streaming is not supported.",
-      "llmEnhance": "Optional boolean for Silero and CosyVoice, enabled by default in these services. Set false to skip LLM text preparation and automatic delivery markup. Silero and CosyVoice still split long text into parts and assemble one audio file regardless of this parameter. The gateway forwards the value unchanged. For CosyVoice, emotion and style instructions from instructions (or the legacy instruct field) are also passed to the LLM to guide delivery markup. With llm_enhance=false, they apply only during speech synthesis. Other TTS services may not support this parameter.",
+      "llmEnhance": "Optional boolean for CosyVoice, enabled by default in CosyVoice. Set false to skip LLM text preparation and automatic delivery markup. CosyVoice still splits long text into parts and assembles one audio file regardless of this parameter. The gateway forwards the value unchanged. For CosyVoice, emotion and style instructions from instructions (or the legacy instruct field) are also passed to the LLM to guide delivery markup. With llm_enhance=false, they apply only during speech synthesis. Other TTS services may not support this parameter.",
       "text024": "Free-form text about the emotion and speaking style, if the model supports it (for example, Qwen3-TTS).",
       "tableHeader001": "Speaker split",
       "text025": "Models from the",
@@ -260,7 +260,8 @@
       "text018": ". Streaming is not supported.",
       "videoPromptExpansion": "For WAN via POST /v1/videos, the option below disables automatic provider-side prompt expansion. It is optional; omitting it preserves provider behavior. Send false as a JSON boolean, not a string.",
       "videoMischief": "accepts a prompt, a duration of 3 or 5 seconds, and one image in frame_images with type first_frame.",
-      "videoRouterAiCost": "For RouterAI video, billing contains the original RUB amount and usage.cost contains the converted USD amount. Responses omit X-Cost-USD."
+      "videoRouterAiCost": "For RouterAI video, billing contains the original RUB amount and usage.cost contains the converted USD amount. Responses omit X-Cost-USD.",
+      "videoMiniMaxH3": "supports clips from 4 to 26 seconds at 480p, 576p, 720p, 768p, 1080p and 2K. Request the desired output resolution. Studio automatically upscales from 480p when needed. Chained REF2VA reserves one reference slot (max 2 reference videos and 11 reference files total)."
     },
     "keys": {
       "heading": "Virtual key access",
@@ -513,6 +514,19 @@
       "text089": "with the report,",
       "text090": ", working",
       "text091": "and"
+    },
+    "upscaler": {
+      "kicker": "Video utility",
+      "heading": "Video upscaler",
+      "intro": "The llmgateway/ai-upscaler model upscales an existing MP4 to FullHD, 2K, or 4K. It is post-processing: the video is not regenerated, and the source audio is kept.",
+      "modelHint": "the Gateway upscaler model.",
+      "videoUrl": "Public HTTPS URL of the file or a data URI",
+      "videoUrlNote": "Private URLs and links requiring authorization are not supported.",
+      "resolutionHint": "sizes are for 16:9; portrait is rotated, other aspect ratios are preserved.",
+      "prompt": "Not required and not used.",
+      "pollTitle": "Response and downloading the file",
+      "pollText": "POST returns 202 and a task object with id, polling_url, and content_url. Poll polling_url until status=completed, then download the MP4 from content_url. Range is supported.",
+      "note": "The source audio is copied unchanged. Local upscaling costs 0. The input file can be up to 100 MiB. For 4K, prefer a source of at least 768p: from 480p the model does 4x and then stretches the frame further."
     }
   },
   "tabs": {
@@ -532,7 +546,8 @@
     "playground": "Playground",
     "rerank": "Rerank",
     "text": "Text",
-    "web": "Web"
+    "web": "Web",
+    "upscaler": "Upscaler"
   },
   "transport": {
     "insecureHttpWarning": "This page uses public HTTP. API keys and requests are not protected in transit."

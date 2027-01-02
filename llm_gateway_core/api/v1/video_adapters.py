@@ -7,6 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_
 
 MISCHIEF_MODEL = "llmgateway/mischief-1"
 HAPPYWAN_MODEL = "llmgateway/happywan"
+UPSCALER_MODEL = "llmgateway/ai-upscaler"
+STUDIO_H3_MODEL = "llmgateway/ai-minimax-h3"
+STUDIO_H3_RESOLUTIONS = ("480p", "576p", "720p", "768p", "1080p", "2k")
+STUDIO_H3_MAX_DURATION = 26
 
 
 class VideoReference(BaseModel):
@@ -45,11 +49,13 @@ class VideoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     model: str = Field(min_length=1)
-    prompt: str = Field(min_length=1)
+    prompt: str | None = Field(default=None, min_length=1)
+    video_url: str | None = None
     duration: StrictInt | None = Field(default=None, ge=2, le=45)
-    resolution: Literal["480p", "720p", "768p", "1080p", "2k"] | None = None
+    resolution: Literal["480p", "576p", "720p", "768p", "1080p", "2k", "4k"] | None = None
     aspect_ratio: Literal["16:9", "4:3", "1:1", "3:4", "9:16", "adaptive"] | None = None
     seed: StrictInt | None = None
+    turbo: StrictBool | None = None
     generate_audio: StrictBool = True
     provider_options: VideoProviderOptions | None = None
     frame_images: list[VideoReference] = Field(default_factory=list)
@@ -57,6 +63,28 @@ class VideoRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_media(self):
+        if self.model == UPSCALER_MODEL:
+            if not self.video_url or not self.video_url.strip():
+                raise ValueError("Upscaler requires a non-empty video_url")
+            if self.resolution not in ("1080p", "2k", "4k"):
+                raise ValueError("Upscaler resolution must be 1080p, 2k, or 4k")
+            if self.frame_images or self.input_references:
+                raise ValueError("Upscaler does not accept frame_images or input_references")
+            return self
+        if self.video_url is not None:
+            raise ValueError("video_url is supported only by the upscaler model")
+        if not self.prompt or not self.prompt.strip():
+            raise ValueError("prompt is required")
+        if self.turbo is not None and self.model != STUDIO_H3_MODEL:
+            raise ValueError("turbo is supported only by MiniMax-H3")
+        if self.model == STUDIO_H3_MODEL:
+            if self.resolution is not None and self.resolution not in STUDIO_H3_RESOLUTIONS:
+                raise ValueError("MiniMax-H3 supports resolution 480p, 576p, 720p, 768p, 1080p, or 2k")
+            if self.duration is not None:
+                if self.duration < 4:
+                    raise ValueError("MiniMax-H3 requires a duration of at least 4 seconds")
+                if self.duration > STUDIO_H3_MAX_DURATION:
+                    raise ValueError(f"MiniMax-H3 supports at most {STUDIO_H3_MAX_DURATION} seconds")
         for frame in self.frame_images:
             if frame.type != "image_url" or frame.frame_type is None:
                 raise ValueError("frame_images require image_url and frame_type")
@@ -87,6 +115,12 @@ class VideoRequest(BaseModel):
 
 
 def build_video_payload(body: VideoRequest, model: str, request_format: str | None) -> dict:
+    if request_format == "upscaler_videos":
+        return {
+            "model": model,
+            "video_url": body.video_url,
+            "resolution": body.resolution,
+        }
     if request_format in (None, "routerai_videos"):
         if model == "tbc/mischief-1":
             payload = body.model_dump(exclude_none=True, exclude_unset=True, exclude={"input_references"})
@@ -115,6 +149,8 @@ def build_video_payload(body: VideoRequest, model: str, request_format: str | No
             payload["output"][name] = getattr(body, name)
     if body.seed is not None:
         payload["seed"] = body.seed
+    if body.turbo is not None:
+        payload["turbo"] = body.turbo
     if body.provider_options is not None:
         payload["provider_options"] = body.provider_options.model_dump(exclude_none=True)
     media = []

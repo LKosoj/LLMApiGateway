@@ -83,8 +83,9 @@
     "topP": "Top-p",
     "maxTokens": "Максимум токенов",
     "instructions": "Инструкции (эмоция и стиль)",
-    "llmEnhance": "Улучшение речи через LLM (Silero / CosyVoice)",
+    "llmEnhance": "Улучшение речи через LLM (CosyVoice)",
     "minDuration": "Мин. длительность сегмента, с",
+    "voiceSearch": "Поиск по ID или описанию голоса",
     "voiceId": "ID голоса",
     "speechDialogue": "Диалог (несколько голосов)"
   },
@@ -144,6 +145,7 @@
     "fusionSuffix": "Fusion",
     "selectFirst": "Сначала выберите модель",
     "loadingVoices": "Загрузка голосов...",
+    "voiceNoMatches": "Голоса не найдены",
     "voiceUnavailable": "Список голосов недоступен",
     "selectProvider": "Сначала выберите провайдера",
     "loadingProviderModels": "Загрузка моделей провайдера...",

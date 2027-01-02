@@ -1213,6 +1213,20 @@ class AnthropicMessagesTests(unittest.TestCase):
                 )
                 self.assertEqual(response2.json()["input_tokens"], response_data["input_tokens"])
 
+                special_payload = {
+                    **anthropic_payload,
+                    "messages": [
+                        {"role": "user", "content": "Literal marker: <|endoftext|>"}
+                    ],
+                }
+                response_special = client.post(
+                    "/v1/messages/count_tokens",
+                    json=special_payload,
+                    headers={"Authorization": "Bearer test-gateway-key"},
+                )
+                self.assertEqual(response_special.status_code, 200)
+                self.assertGreater(response_special.json()["input_tokens"], 0)
+
     @patch("main.TokensUsageDB")
     @patch("main.create_shared_http_client")
     @patch("main.ConfigLoader")

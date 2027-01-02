@@ -249,7 +249,11 @@ def test_playground_manual_voice_skips_catalog_and_requires_id(page: Page, serve
 
     def voices(route):
         voice_requests.append(route.request.url)
-        route.fulfill(json={"data": [{"id": "catalog-voice", "name": "Catalog voice"}]})
+        route.fulfill(json={"data": [
+            {"id": "catalog-voice", "name": "Спокойная Женщина"},
+            {"id": "catalog-two", "name": "Рассказчик"},
+            {"id": "third", "name": "Спокойная речь"},
+        ]})
 
     def speech(route):
         speech_requests.append(route.request.post_data_json)
@@ -281,13 +285,34 @@ def test_playground_manual_voice_skips_catalog_and_requires_id(page: Page, serve
     page.select_option("#audioSpeechModel", "catalog-tts")
     expect(page.locator("#audioSpeechVoice")).to_be_enabled()
     expect(voice_id).to_be_hidden()
+    search = page.locator("#audioSpeechVoiceSearch")
+    options = page.locator("#audioSpeechVoice option:not([value=''])")
+    search.fill(" ")
+    expect(page.locator("#audioSpeechVoice")).to_have_value("")
+    search.fill("TALOG")
+    expect(options).to_have_count(2)
+    expect(page.locator("#audioSpeechVoice")).to_have_value("catalog-voice")
+    search.fill("окойная")
+    expect(options).to_have_count(2)
+    search.fill("TALOG  ОКОЙНАЯ")
+    expect(options).to_have_count(1)
+    expect(options).to_have_attribute("value", "catalog-voice")
+    search.fill("missing")
+    expect(options).to_have_count(0)
+    page.locator("#audioSpeechForm .run-button").click()
+    assert len(speech_requests) == 1
+    search.fill("TALOG  ОКОЙНАЯ")
     page.select_option("#audioSpeechVoice", "catalog-voice")
+    search.fill("")
+    expect(options).to_have_count(3)
+    expect(page.locator("#audioSpeechVoice")).to_have_value("catalog-voice")
     page.locator("#audioSpeechForm .run-button").click()
     expect(page.locator("#audioSpeechForm .run-button")).to_be_enabled()
     assert speech_requests[-1]["voice"] == "catalog-voice"
     assert len(voice_requests) == 1
 
     page.select_option("#audioSpeechModel", "manual-tts")
+    expect(search).to_be_hidden()
     expect(voice_id).to_be_visible()
     page.locator("#audioSpeechForm .run-button").click()
     expect(page.locator("#audioSpeechForm .run-button")).to_be_enabled()

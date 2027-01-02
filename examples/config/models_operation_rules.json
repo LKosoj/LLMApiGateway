@@ -241,32 +241,6 @@
   ],
   "audio_speech": [
     {
-      "gateway_model_name": "llmgateway/silero-tts",
-      "routes": [
-        {
-          "provider": "llm_ai",
-          "model": "silero-v5_5_ru",
-          "target_path": "/silero/audio/speech",
-          "voices_target_path": "/voices",
-          "custom_headers": {},
-          "custom_body_params": {}
-        }
-      ]
-    },
-    {
-      "gateway_model_name": "llmgateway/silero-en-tts",
-      "routes": [
-        {
-          "provider": "llm_ai",
-          "model": "silero-v3_en",
-          "target_path": "/silero/audio/speech",
-          "voices_target_path": "/voices",
-          "custom_headers": {},
-          "custom_body_params": {}
-        }
-      ]
-    },
-    {
       "gateway_model_name": "llmgateway/cosyvoice-tts",
       "routes": [
         {

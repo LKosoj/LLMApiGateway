@@ -33,6 +33,7 @@ SUPPORTED_REQUEST_FORMATS = frozenset(
         REQUEST_FORMAT_NVIDIA_RIVA_GRPC,
         "routerai_videos",
         "bettertoken_videos",
+        "upscaler_videos",
     }
 )
 SUPPORTED_RESPONSE_FORMATS = frozenset(

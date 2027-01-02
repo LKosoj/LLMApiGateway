@@ -40,7 +40,7 @@ class TokensEstimator:
     is_fallback: bool = False
 
     def encode(self, text: str) -> list[int]:
-        return self.encoding.encode(text)
+        return self.encoding.encode(text, disallowed_special=())
 
 
 @dataclass(frozen=True)

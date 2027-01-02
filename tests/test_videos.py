@@ -17,7 +17,9 @@ from llm_gateway_core.api.v1.rules_editor import (
     _build_structured_operation_rules_response,
     _serialize_structured_operation_rules,
 )
-from llm_gateway_core.api.v1.video_adapters import HAPPYWAN_MODEL, VideoRequest, build_video_payload, video_cost
+from llm_gateway_core.api.v1.video_adapters import (
+    HAPPYWAN_MODEL, STUDIO_H3_MODEL, UPSCALER_MODEL, VideoRequest, build_video_payload, video_cost,
+)
 from llm_gateway_core.config.loader import ConfigLoader, ProviderDetails
 from llm_gateway_core.config.schemas import ModelsOperationConfig
 from llm_gateway_core.db.api_keys_db import ApiKeysDB
@@ -52,6 +54,10 @@ MISCHIEF_BODY = dict(model=MISCHIEF, prompt='A bird flies', duration=3, frame_im
 MISCHIEF_ROUTES = [
     dict(provider='routerai', model='tbc/mischief-1', target_path='/videos', request_format='routerai_videos'),
 ]
+UPSCALER_ROUTES = [
+    dict(provider='studio', model='realesrgan-general-x4v3', target_path='/upscales', request_format='upscaler_videos'),
+]
+UPSCALER_RULES = {'videos_generations': {UPSCALER_MODEL: {'routes': UPSCALER_ROUTES}}}
 
 
 @asynccontextmanager
@@ -59,7 +65,7 @@ async def video_client(tmp_path, handler, *, key_id=7, rules=RULES):
     upstream = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     providers = {
         name: ProviderDetails(baseUrl=f'https://{name}.example/v1', apikey='test-key')
-        for name in ('bettertoken', 'routerai')
+        for name in ('bettertoken', 'routerai', 'studio')
     }
     providers["routerai"] = ProviderDetails(
         baseUrl="https://routerai.example/v1", apikey="test-key",
@@ -620,6 +626,120 @@ def test_minimax_h3_resolutions_pass_validation_and_bettertoken_payload(resoluti
     assert 'audio' not in payload
 
 
+@pytest.mark.parametrize('resolution', ['480p', '576p', '720p', '768p', '1080p', '2k'])
+@pytest.mark.parametrize('duration', [4, 26])
+@pytest.mark.parametrize('references', [False, True])
+def test_studio_minimax_h3_duration_limits(resolution, duration, references):
+    body = VideoRequest(
+        model=STUDIO_H3_MODEL, prompt='cat walking', duration=duration, resolution=resolution,
+        input_references=[{'type': 'image_url', 'image_url': {'url': 'https://example.com/ref.png'}}] if references else [],
+    )
+    payload = build_video_payload(body, 'MiniMax-H3', 'bettertoken_videos')
+    assert payload['duration'] == {'mode': 'fixed', 'seconds': duration}
+    assert payload['output']['resolution'] == resolution
+
+
+@pytest.mark.parametrize('resolution', ['480p', '576p', '720p', '768p', '1080p', '2k'])
+@pytest.mark.parametrize('duration', [3, 27])
+def test_studio_minimax_h3_rejects_invalid_duration(resolution, duration):
+    with pytest.raises(ValidationError, match='MiniMax-H3'):
+        VideoRequest(model=STUDIO_H3_MODEL, prompt='cat walking', duration=duration, resolution=resolution)
+
+
+@pytest.mark.parametrize('resolution', ['4k'])
+def test_studio_minimax_h3_rejects_unsupported_resolution(resolution):
+    with pytest.raises(ValidationError, match='supports resolution'):
+        VideoRequest(model=STUDIO_H3_MODEL, prompt='cat walking', resolution=resolution)
+
+
+@pytest.mark.parametrize('resolution', ['1080p', '2k', '4k'])
+def test_upscaler_uses_video_url_and_resolution(resolution):
+    body = VideoRequest(model=UPSCALER_MODEL, video_url='https://example.com/input.mp4', resolution=resolution)
+    assert body.prompt is None
+    assert build_video_payload(body, 'realesrgan-general-x4v3', 'upscaler_videos') == {
+        'model': 'realesrgan-general-x4v3',
+        'video_url': 'https://example.com/input.mp4',
+        'resolution': resolution,
+    }
+
+
+def test_generation_video_prompt_remains_required():
+    with pytest.raises(ValidationError, match='prompt is required'):
+        VideoRequest(model=MODEL, duration=5)
+
+
+def test_video_url_is_upscaler_only():
+    with pytest.raises(ValidationError, match='video_url is supported only by the upscaler model'):
+        VideoRequest(model=MODEL, prompt='A bird flies', video_url='https://example.com/input.mp4')
+
+
+@pytest.mark.parametrize('override', [
+    {'video_url': None},
+    {'video_url': ' '},
+    {'resolution': None},
+    {'resolution': '720p'},
+    {'resolution': '4K'},
+    {'frame_images': [FIRST_FRAME]},
+    {'input_references': [{'type': 'video_url', 'video_url': {'url': 'https://example.com/reference.mp4'}}]},
+])
+def test_upscaler_rejects_invalid_inputs(override):
+    body = dict(model=UPSCALER_MODEL, video_url='https://example.com/input.mp4', resolution='4k')
+    body.update(override)
+    with pytest.raises(ValidationError):
+        VideoRequest(**body)
+
+
+def test_upscaler_route_end_to_end_zero_cost_and_content(tmp_path):
+    models = {}
+    _add_gateway_operation_models(models, UPSCALER_RULES)
+    assert models[UPSCALER_MODEL]['type'] == 'video'
+
+    async def scenario():
+        def handler(request):
+            assert request.url.host == 'studio.example'
+            if request.method == 'POST':
+                assert request.url.path == '/v1/upscales'
+                assert json.loads(request.content) == {
+                    'model': 'realesrgan-general-x4v3',
+                    'video_url': 'https://example.com/input.mp4',
+                    'resolution': '4k',
+                }
+                return httpx.Response(202, json={'id': 'up-job', 'status': 'queued'})
+            if request.url.path == '/v1/upscales/up-job':
+                return httpx.Response(200, json={
+                    'id': 'up-job', 'status': 'completed', 'usage': {'cost': 0},
+                })
+            assert request.url.path == '/v1/upscales/up-job/content'
+            assert request.headers.get('range') == 'bytes=0-4'
+            return httpx.Response(
+                206, content=b'video',
+                headers={'content-type': 'video/mp4', 'content-range': 'bytes 0-4/5', 'accept-ranges': 'bytes'},
+            )
+
+        async with video_client(tmp_path, handler, rules=UPSCALER_RULES) as (client, services, events):
+            created = await client.post('/v1/videos', json={
+                'model': UPSCALER_MODEL,
+                'video_url': 'https://example.com/input.mp4',
+                'resolution': '4k',
+            })
+            assert created.status_code == 202, created.text
+            task = created.json()
+            assert task['status'] == 'queued'
+            status = await client.get(task['polling_url'])
+            assert status.status_code == 200
+            assert status.json()['status'] == 'completed'
+            assert status.json()['usage']['cost'] == 0
+            content = await client.get(task['content_url'], headers={'Range': 'bytes=0-4'})
+            assert content.status_code == 206
+            assert content.content == b'video'
+            assert content.headers['content-range'] == 'bytes 0-4/5'
+            job = await services.video_jobs_db.get(task['id'], 'key:7')
+            assert job['billing_payload']['usage']['cost'] == 0
+            assert events and all(event.usage.cost == 0 for event in events)
+
+    asyncio.run(scenario())
+
+
 HAPPYWAN_ROUTES = [
     dict(provider='bettertoken', model='happywan', target_path='/videos', request_format='bettertoken_videos'),
 ]
@@ -857,4 +977,29 @@ def test_download_requires_completed_status_before_fetching_content(tmp_path, st
             assert not events
             assert services.accounting_service.release.await_count == 2
 
+    asyncio.run(scenario())
+
+
+def test_video_recover_accepted_request_after_restart(tmp_path):
+    async def scenario():
+        alias = 'request_' + uuid4().hex
+        calls = []
+
+        def handler(request):
+            calls.append(request.method)
+            if request.method == 'POST':
+                assert request.headers['Idempotency-Key'] == alias
+                return httpx.Response(202, json={'id': 'bt-9', 'status': 'queued'})
+            assert request.url.path.endswith('/videos/bt-9')
+            return httpx.Response(200, json={'id': 'bt-9', 'status': 'in_progress'})
+
+        async with video_client(tmp_path, handler) as (client, _, _):
+            task = (await client.post('/v1/videos', json=BODY, headers={'Idempotency-Key': alias})).json()
+        async with video_client(tmp_path, handler, key_id=8) as (client, _, _):
+            assert (await client.get('/v1/videos/' + alias)).status_code == 404
+        async with video_client(tmp_path, handler) as (client, _, _):
+            recovered = await client.get('/v1/videos/' + alias)
+            assert recovered.status_code == 200
+            assert recovered.json()['id'] == task['id']
+            assert calls == ['POST', 'GET']
     asyncio.run(scenario())

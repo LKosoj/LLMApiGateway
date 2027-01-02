@@ -321,7 +321,11 @@ async def create_video(body: VideoRequest, request: Request):
                 "request_format": route.request_format,
                 "custom_headers": route.custom_headers,
             }
-            job = await store.create(_owner(request), body.model, stored_route, payload["id"])
+            request_id = request.headers.get("Idempotency-Key", "")
+            job = await store.create(
+                _owner(request), body.model, stored_route, payload["id"],
+                request_id=request_id if request_id.startswith("request_") else None,
+            )
             record_operation_route_attempt(
                 request, operation=OPERATION, gateway_model=body.model, provider=route.provider,
                 model=route.model, success=True, started_at=started_at,

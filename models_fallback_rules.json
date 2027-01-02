@@ -80,21 +80,6 @@
     "gateway_model_name": "llmgateway/light_model",
     "fallback_models": [
       {
-        "provider": "routerai",
-        "model": "qwen/qwen3-235b-a22b-2507",
-        "use_provider_order_as_fallback": false,
-        "custom_body_params": {},
-        "custom_headers": {},
-        "supports_vision": false,
-        "supports_tools": true,
-        "context_window": 262144,
-        "capabilities_autofilled": [
-          "context_window",
-          "supports_tools",
-          "supports_vision"
-        ]
-      },
-      {
         "provider": "openai_codex",
         "model": "gpt-6-luna-fast",
         "use_provider_order_as_fallback": false,
@@ -140,6 +125,21 @@
         ]
       },
       {
+        "provider": "routerai",
+        "model": "qwen/qwen3-235b-a22b-2507",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {},
+        "custom_headers": {},
+        "supports_vision": false,
+        "supports_tools": true,
+        "context_window": 262144,
+        "capabilities_autofilled": [
+          "context_window",
+          "supports_tools",
+          "supports_vision"
+        ]
+      },
+      {
         "provider": "z.ai",
         "model": "GLM-5.3-Flash",
         "use_provider_order_as_fallback": false,
@@ -170,6 +170,21 @@
           "context_window",
           "supports_tools",
           "supports_vision"
+        ]
+      },
+      {
+        "provider": "studio",
+        "model": "qwen4-35b-a3b",
+        "use_provider_order_as_fallback": false,
+        "custom_body_params": {
+          "reasoning_effort": "off"
+        },
+        "custom_headers": {},
+        "supports_vision": true,
+        "supports_tools": true,
+        "context_window": 400000,
+        "capabilities_autofilled": [
+          "context_window"
         ]
       }
     ],
@@ -267,7 +282,7 @@
         "model": "k3.2-flash",
         "use_provider_order_as_fallback": false,
         "custom_body_params": {
-          "temperature": 0.6
+          "temperature": 1
         },
         "custom_headers": {},
         "context_window": 1048576,
@@ -442,29 +457,6 @@
     "gateway_model_name": "llmgateway/high",
     "fallback_models": [
       {
-        "provider": "xingchiapi",
-        "model": "gpt-6.3-astra",
-        "use_provider_order_as_fallback": false,
-        "custom_body_params": {
-          "reasoning_effort": "medium"
-        },
-        "custom_headers": {
-          "User-Agent": "opencode/latest/2.6.7/cli",
-          "x-opencode-client": "cli",
-          "x-opencode-project": "ebba60c4c783e35328b07df56ec83de3f15a68e4",
-          "x-opencode-session": "ses_d544e00b5ffeDtrwzrnDKRzazj",
-          "x-opencode-session-id": "ses_d544e00b5ffeDtrwzrnDKRzazj",
-          "x-session-affinity": "ses_d544e00b5ffeDtrwzrnDKRzazj",
-          "x-session-id": "ses_d544e00b5ffeDtrwzrnDKRzazj"
-        },
-        "supports_vision": true,
-        "supports_tools": true,
-        "context_window": 1050000,
-        "capabilities_autofilled": [
-          "context_window"
-        ]
-      },
-      {
         "provider": "openai_codex",
         "model": "gpt-6.3-astra",
         "use_provider_order_as_fallback": false,
@@ -488,7 +480,7 @@
         "retry_delay": 1,
         "retry_count": 2,
         "custom_body_params": {
-          "temperature": 0.6
+          "temperature": 1
         },
         "custom_headers": {},
         "supports_vision": true,
@@ -677,31 +669,6 @@
         "use_provider_order_as_fallback": false,
         "custom_body_params": {},
         "custom_headers": {}
-      },
-      {
-        "provider": "xingchiapi",
-        "model": "gpt-6.3-astra",
-        "use_provider_order_as_fallback": false,
-        "custom_body_params": {
-          "reasoning_effort": "medium"
-        },
-        "custom_headers": {
-          "User-Agent": "opencode/latest/2.6.7/cli",
-          "x-opencode-client": "cli",
-          "x-opencode-project": "ebba60c4c783e35328b07df56ec83de3f15a68e4",
-          "x-opencode-session": "ses_d544e00b5ffeDtrwzrnDKRzazj",
-          "x-opencode-session-id": "ses_d544e00b5ffeDtrwzrnDKRzazj",
-          "x-session-affinity": "ses_d544e00b5ffeDtrwzrnDKRzazj",
-          "x-session-id": "ses_d544e00b5ffeDtrwzrnDKRzazj"
-        },
-        "supports_vision": true,
-        "supports_tools": true,
-        "context_window": 1050000,
-        "capabilities_autofilled": [
-          "context_window",
-          "supports_tools",
-          "supports_vision"
-        ]
       },
       {
         "provider": "openai_codex",
@@ -1177,7 +1144,9 @@
         "provider": "kimicode",
         "model": "k3.1-pro",
         "use_provider_order_as_fallback": false,
-        "custom_body_params": {},
+        "custom_body_params": {
+          "temperature": 1
+        },
         "custom_headers": {},
         "context_window": 1048576,
         "capabilities_autofilled": [
@@ -1209,27 +1178,17 @@
     "strategy": "ordered"
   },
   {
-    "gateway_model_name": "llmgateway/xastra",
+    "gateway_model_name": "llmgateway/qwen4",
     "fallback_models": [
       {
-        "provider": "xingchiapi",
-        "model": "gpt-6.3-astra",
+        "provider": "studio",
+        "model": "qwen4-35b-a3b",
         "use_provider_order_as_fallback": false,
-        "custom_body_params": {
-          "reasoning_effort": "medium"
-        },
-        "custom_headers": {
-          "User-Agent": "opencode/latest/2.6.7/cli",
-          "x-opencode-client": "cli",
-          "x-opencode-project": "ebba60c4c783e35328b07df56ec83de3f15a68e4",
-          "x-opencode-session": "ses_d544e00b5ffeDtrwzrnDKRzazj",
-          "x-opencode-session-id": "ses_d544e00b5ffeDtrwzrnDKRzazj",
-          "x-session-affinity": "ses_d544e00b5ffeDtrwzrnDKRzazj",
-          "x-session-id": "ses_d544e00b5ffeDtrwzrnDKRzazj"
-        },
+        "custom_body_params": {},
+        "custom_headers": {},
         "supports_vision": true,
         "supports_tools": true,
-        "context_window": 1050000,
+        "context_window": 400000,
         "capabilities_autofilled": [
           "context_window",
           "supports_tools",
@@ -1239,10 +1198,10 @@
     ],
     "rotate_models": false,
     "dynamic_penalty": false,
-    "strip_think_tags": false,
-    "compress_tool_results": false,
-    "tool_call_rescue": false,
-    "validate_response_schema": false,
+    "strip_think_tags": true,
+    "compress_tool_results": true,
+    "tool_call_rescue": true,
+    "validate_response_schema": true,
     "strategy": "ordered"
   }
 ]

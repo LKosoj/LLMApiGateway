@@ -83,13 +83,6 @@ PROTECTED_AUDIO_SPEECH_CUSTOM_PARAM_KEYS = frozenset({"input", "model"})
 AUDIO_VOICES_DEFAULT_TARGET_PATH = "/voices"
 MULTIPART_MAX_FIELDS = 64
 MULTIPART_MAX_SCALAR_PART_BYTES = 64 * 1024
-KNOWN_VOICE_METADATA: dict[str, dict[str, str]] = {
-    "aidar": {"gender": "male", "language": "ru"},
-    "eugene": {"gender": "male", "language": "ru"},
-    "baya": {"gender": "female", "language": "ru"},
-    "kseniya": {"gender": "female", "language": "ru"},
-    "xenia": {"gender": "female", "language": "ru"},
-}
 
 
 def _get_operation_runtime(
@@ -435,10 +428,6 @@ def _normalize_voice_item(item: object, source: str | None = None) -> dict[str, 
 
     if source:
         voice["source"] = source
-
-    metadata = KNOWN_VOICE_METADATA.get(str(voice["id"]).lower())
-    if metadata:
-        voice.update(metadata)
 
     return voice
 
